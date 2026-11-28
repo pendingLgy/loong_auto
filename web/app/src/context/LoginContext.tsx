@@ -1,4 +1,4 @@
-import {type Accessor, createSignal} from "solid-js";
+import {type Accessor, createSignal, onSettled} from "solid-js";
 
 import {type AuthSession, clearAuthSession, readAuthSession, saveAuthSession} from "../store/auth";
 import {createSimpleContext} from "./ContextHelper";
@@ -12,6 +12,7 @@ async function hashUserToken(user: AuthSession["user"]): Promise<string> {
 }
 
 export interface LoginContextValue {
+  ready: Accessor<boolean>;
   loginSession: Accessor<AuthSession | null>;
   loginUser: Accessor<AuthSession["user"] | null>;
   loginAuthenticated: Accessor<boolean>;
@@ -24,6 +25,7 @@ const loginCtx = createSimpleContext<LoginContextValue>({
   gate: true,
   init: () => {
     const [loginSession, setLoginSession] = createSignal<AuthSession | null>(readAuthSession());
+    const [ready, setReady] = createSignal(false);
 
     const completeLoginFunc = async (next: Omit<AuthSession, "user_token">) => {
       const userToken = await hashUserToken(next.user);
@@ -39,7 +41,12 @@ const loginCtx = createSimpleContext<LoginContextValue>({
 
     const loginAuthenticated = () => loginSession() !== null;
 
+    onSettled(() => {
+       setReady(true)
+    });
+
     return {
+      ready,
       loginSession,
       loginUser: () => loginSession()?.user ?? null,
       loginAuthenticated,

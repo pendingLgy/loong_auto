@@ -158,7 +158,7 @@ export function ChatPromptInput(props: ChatPromptInputProps) {
 
   return (
     <div
-      class="shrink-0 border-t border-slate-200 bg-white/90 p-4 backdrop-blur dark:border-slate-800 dark:bg-slate-900/90">
+      class="shrink-0 border-slate-200 bg-white/90 p-4 backdrop-blur dark:border-slate-800 dark:bg-slate-900/90">
       <div
         class="relative grid gap-2 rounded-xl border border-slate-300 bg-white p-2 shadow-sm transition focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950">
         <Show when={props.attachments?.length}>
@@ -303,12 +303,7 @@ export function ChatPromptInput(props: ChatPromptInputProps) {
                 </button>
                 <Show when={modelMenuOpen()}>
                   <div
-                    class="fixed inset-0 z-[55]"
-                    aria-hidden="true"
-                    onClick={() => setModelMenuOpen(false)}
-                  />
-                  <div
-                    class="absolute bottom-full right-0 z-[60] mb-1 min-w-48 rounded-lg border border-slate-200 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
+                    class="absolute"
                     onClick={() => setModelMenuOpen(false)}
                   >
                     {props.model_view}

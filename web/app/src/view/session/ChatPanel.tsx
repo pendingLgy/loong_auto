@@ -4,6 +4,7 @@ import {ChatAssistantMessage, ChatUserMessage} from "@loong/ui";
 
 import {useLocaleContext} from "../../context/LocaleContext";
 import {useServerContext} from "../../context/ServerContext";
+import {ComposePromptEdit} from "./ComposePromptEdit";
 
 export interface ChatPanelProps {
   conversationId?: string;
@@ -93,6 +94,12 @@ export function ChatPanel(props: ChatPanelProps) {
             </For>
           </div>
         </Show>
+      </div>
+
+      <div class="shrink-0">
+        <div class="mx-auto w-full max-w-3xl">
+          <ComposePromptEdit conversationId={props.conversationId} />
+        </div>
       </div>
     </div>
   );

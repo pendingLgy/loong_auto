@@ -1,7 +1,7 @@
 import {createRouter} from "@solidjs/router";
 
 import {MainLayout} from "../layout/MainLayout";
-import {ChatPanel} from "./ChatPanel";
+import {NewSession} from "./NewSession";
 import {ConversationRoute} from "./ConversationRoute";
 
 export const Router = createRouter({
@@ -10,7 +10,7 @@ export const Router = createRouter({
       path: "/",
       component: MainLayout,
       children: [
-        {path: "/", component: ChatPanel},
+        {path: "/", component: NewSession},
         {path: "/chat/:conversationId", component: ConversationRoute},
       ],
     },

@@ -9,7 +9,7 @@ import {PlusIcon} from "../../../assets/icons/PlusIcon";
 import {useLocaleContext} from "../../../context/LocaleContext";
 import {useLoginContext} from "../../../context/LoginContext";
 import {useServerContext} from "../../../context/ServerContext";
-import {EVENT_NAMES, workspaceEvents} from "../../../event";
+import {useSessionContext} from "../../../context/SessionContext";
 import {ProjectDialog} from "../../project/ProjectDialog";
 import {untrack} from "@solidjs/web";
 
@@ -18,6 +18,7 @@ export function SideNavCenter() {
   const {t} = useLocaleContext();
   const {serverApiClient} = useServerContext();
   const {loginSession} = useLoginContext();
+  const {sessionLoadFunc, sessionClearFunc} = useSessionContext();
   const navigate = useNavigate();
   const [workspaceValue, setWorkspaceValue] = createSignal("");
   const [workspaces, setWorkspaces] = createSignal<WorkspaceResponse[]>([]);
@@ -113,7 +114,7 @@ export function SideNavCenter() {
     if (!loginSession()) {
       setWorkspaces([]);
       setWorkspaceValue("");
-      workspaceEvents.emit(EVENT_NAMES.workspace.selected, {workspaceId: ""});
+      sessionClearFunc();
       return;
     }
     setWorkspaceLoading(true);
@@ -125,7 +126,6 @@ export function SideNavCenter() {
       const next = rows.some((workspace) => workspace.id === workspaceValue())
         ? workspaceValue() : rows[0]?.id ?? "";
       setWorkspaceValue(next);
-      workspaceEvents.emit(EVENT_NAMES.workspace.selected, {workspaceId: next});
     } catch (reason) {
       setWorkspaceError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -150,7 +150,7 @@ export function SideNavCenter() {
       if (!value) {
         setWorkspaces([]);
         setWorkspaceValue("");
-        workspaceEvents.emit(EVENT_NAMES.workspace.selected, {workspaceId: ""});
+        sessionClearFunc();
         setWorkspaceError(null);
         return;
       }
@@ -185,7 +185,7 @@ export function SideNavCenter() {
       });
     await loadWorkspaces();
     setWorkspaceValue(saved.id);
-    workspaceEvents.emit(EVENT_NAMES.workspace.selected, {workspaceId: saved.id});
+    void sessionLoadFunc(saved.id);
     setEditingWorkspace(null);
   };
 
@@ -242,7 +242,7 @@ export function SideNavCenter() {
               value={untrack(() => workspaceValue())}
               onSelect={(id) => {
                 setWorkspaceValue(id);
-                workspaceEvents.emit(EVENT_NAMES.workspace.selected, {workspaceId: id});
+                void sessionLoadFunc(id);
               }}
               class="!overflow-visible"
             />

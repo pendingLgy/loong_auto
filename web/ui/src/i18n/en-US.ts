@@ -18,6 +18,7 @@ export const enUS = {
   "chat.reject": "Reject",
   "chat.copied": "Copied",
   "chat.modelPlaceholder": "Provider/Model",
+  "model.search": "Search models…",
   "chat.permission": "Permission",
   "chat.permission.read": "View only",
   "chat.permission.edit": "Editable",

@@ -5,8 +5,6 @@ import {SideNavHeader} from "./SideNavHeader";
 import {Accessor, Show} from "solid-js";
 import {SettingsDialog} from "../../setting/SettingsDialog";
 import {useSideNavContext} from "../../../context/SideNavContext";
-import {ServerConfigDialog} from "../../server/ServerConfigDialog";
-import {useServerContext} from "../../../context/ServerContext";
 
 
 export interface SideNavProps {
@@ -27,14 +25,6 @@ export function SideNav(props: SideNavProps) {
     serverConfigOpen,
     setServerConfigOpen,
   } = useSideNavContext()
-
-  const server = useServerContext();
-
-  const save = async (url: string, token: string) => {
-    const ok = await server.saveAndConnectFunc(url, token);
-    if (ok) setServerConfigOpen(false)
-    return ok;
-  };
 
   return (
     <>
@@ -62,15 +52,6 @@ export function SideNav(props: SideNavProps) {
         onOpenChange={setExitConfirm}
       />
 
-      <Show when={serverConfigOpen()}>
-        <ServerConfigDialog
-          checking={server.serverChecking}
-          closable={server.serverConfigured}
-          onClose={close}
-          onTest={server.testConnectionFunc}
-          onSave={save}
-        />
-      </Show>
 
     </>
   );

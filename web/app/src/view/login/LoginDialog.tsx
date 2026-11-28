@@ -1,4 +1,4 @@
-import {createSignal, Show} from "solid-js";
+import {createSignal, ParentProps, Show} from "solid-js";
 import {Dialog} from "@kobalte/core/dialog";
 
 import {useLocaleContext} from "../../context/LocaleContext";
@@ -50,12 +50,12 @@ function toSession(response: LoginResponse): LoginSessionInput {
 
 
 /** 未登录且服务端已配置时显示登录弹窗。 */
-export function ShowLoginDialog() {
+export function ShowLoginDialog(props: ParentProps) {
   const {serverConfigured} = useServerContext();
   const {loginAuthenticated, completeLoginFunc} = useLoginContext();
 
   return (
-    <Show when={!loginAuthenticated() && serverConfigured()}>
+    <Show when={!loginAuthenticated() && serverConfigured()} fallback={props.children}>
       <LoginDialog onComplete={completeLoginFunc} />
     </Show>
   );

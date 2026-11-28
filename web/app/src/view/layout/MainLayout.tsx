@@ -1,4 +1,4 @@
-import {For, Show, createSignal, onCleanup} from "solid-js";
+import {For, Show} from "solid-js";
 import type {ParentProps} from "solid-js";
 import {useNavigate, useParams} from "@solidjs/router";
 
@@ -6,10 +6,8 @@ import {PanelIcon} from "../../assets/icons/PanelIcon";
 import {useLayoutContext} from "../../context/LayoutContext";
 import {SideNav} from "./side_nav/SideNav";
 import {SideNavProvider} from "../../context/SideNavContext";
-import {useServerContext} from "../../context/ServerContext";
-import {EVENT_NAMES, workspaceEvents} from "../../event";
-import type {SessionResponse} from "@loong/web-api";
 import {useLocaleContext} from "../../context/LocaleContext";
+import {useSessionContext} from "../../context/SessionContext";
 
 
 function LeftDropView() {
@@ -53,51 +51,10 @@ function RightDropView() {
 
 function MainPanel(props: ParentProps) {
   const {layoutSettings, setLeftOpenFunc, setRightOpenFunc} = useLayoutContext();
-  const {serverApiClient} = useServerContext();
+  const {sessionItems, sessionLoading, sessionError} = useSessionContext();
   const {t} = useLocaleContext();
   const params = useParams<{conversationId?: string}>();
   const navigate = useNavigate();
-  const [sessionItems, setSessionItems] = createSignal<SessionResponse[]>([]);
-  const [sessionLoading, setSessionLoading] = createSignal(false);
-  const [sessionError, setSessionError] = createSignal<string | null>(null);
-  let sessionRequestId = 0;
-
-  const loadSessions = async (workspaceId: string) => {
-    const currentRequest = ++sessionRequestId;
-    if (!workspaceId) {
-      setSessionItems([]);
-      setSessionLoading(false);
-      setSessionError(null);
-      return;
-    }
-
-    setSessionLoading(true);
-    setSessionError(null);
-    try {
-      const result = await serverApiClient().session.list({
-        workspace_id: workspaceId,
-        page: 1,
-        page_size: 100,
-      });
-      if (currentRequest === sessionRequestId) setSessionItems(result.rows ?? []);
-    } catch (reason) {
-      if (currentRequest === sessionRequestId) {
-        setSessionItems([]);
-        setSessionError(reason instanceof Error ? reason.message : String(reason));
-      }
-    } finally {
-      if (currentRequest === sessionRequestId) setSessionLoading(false);
-    }
-  };
-
-  const offWorkspace = workspaceEvents.on(EVENT_NAMES.workspace.selected, (event) => {
-    void loadSessions(event.workspaceId);
-  });
-  onCleanup(() => {
-    offWorkspace();
-    sessionRequestId += 1;
-  });
-
   const left_open = () => layoutSettings().left_open;
   const right_open = () => layoutSettings().right_open;
 

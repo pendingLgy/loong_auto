@@ -1,12 +1,13 @@
-import {Accessor, createEffect, createSignal, Show} from "solid-js";
+import {Accessor, createEffect, createSignal, Match, ParentProps, Show, Switch} from "solid-js";
 import {useLocaleContext} from "../../context/LocaleContext";
 import {useServerContext} from "../../context/ServerContext";
 import {toErrorMessage} from "../../runtime/http_client_wrap";
 import {Dialog} from "@kobalte/core/dialog";
 import {Button} from "@kobalte/core/button";
+import {SessionExpiredDialog} from "./SessionExpiredModal";
 
 /** 服务端配置弹窗宿主。 */
-export function ServerConfigModal() {
+export function ServerConfig(props: ParentProps) {
   const server = useServerContext();
   const [open, setOpen] = createSignal(false);
 
@@ -35,15 +36,23 @@ export function ServerConfigModal() {
   };
 
   return (
-    <Show when={open()}>
-      <ServerConfigDialog
-        checking={server.serverChecking}
-        closable={server.serverConfigured}
-        onClose={close}
-        onTest={server.testConnectionFunc}
-        onSave={save}
-      />
-    </Show>
+    <>
+      <Switch fallback={props.children}>
+        <Match when={server.serverSessionExpired()}>
+          <SessionExpiredDialog/>
+        </Match>
+        <Match when={open()}>
+          <ServerConfigDialog
+            checking={server.serverChecking}
+            closable={server.serverConfigured}
+            onClose={close}
+            onTest={server.testConnectionFunc}
+            onSave={save}
+          />
+        </Match>
+      </Switch>
+    </>
+
   );
 }
 
