@@ -12,7 +12,7 @@ export function ServerConfigModal() {
 
   createEffect(
     () => ({
-      ready: server.serverReady(),
+      ready: server.ready(),
       configured: server.serverConfigured(),
       connectionFailed: server.serverConnectionFailed(),
     }),
@@ -82,7 +82,6 @@ export function ServerConfigDialog(props: ServerConfigDialogProps) {
   };
 
   const save = async () => {
-    debugger
     setError("");
     setMessage("");
     try {

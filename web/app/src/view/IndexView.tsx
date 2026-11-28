@@ -2,7 +2,7 @@ import {LayoutProvider} from "../context/LayoutContext";
 import {LoginProvider} from "../context/LoginContext";
 import {ServerProvider} from "../context/ServerContext";
 import {SessionExpiredModal} from "./server/SessionExpiredModal";
-import {MainLayout} from "./layout/MainLayout";
+import {Router} from "./session/router";
 import {ShowLoginDialog} from "./login/LoginDialog";
 import {ServerConfigModal} from "./server/ServerConfigDialog";
 
@@ -15,7 +15,7 @@ export function IndexView() {
       <LoginProvider>
         <ShowLoginDialog />
         <LayoutProvider>
-          <MainLayout/>
+          <Router/>
         </LayoutProvider>
       </LoginProvider>
     </ServerProvider>

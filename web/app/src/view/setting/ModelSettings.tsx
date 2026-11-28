@@ -5,6 +5,7 @@ import {useLocaleContext} from "../../context/LocaleContext";
 import {useServerContext} from "../../context/ServerContext";
 import {ModelConfigDialog} from "./ModelConfigDialog";
 import {toErrorMessage} from "../../runtime/http_client_wrap";
+import {untrack} from "@solidjs/web";
 
 /** 已配置供应商及其支持模型的启用状态。 */
 export function ModelSettings() {
@@ -120,7 +121,7 @@ export function ModelSettings() {
       <Show when={selected()}>
         {(provider) => (
           <ModelConfigDialog
-            provider={provider()}
+            provider={ untrack(()=>provider())}
             onClose={() => setSelected(null)}
             onSaved={() => void load()}
           />

@@ -2,9 +2,11 @@ import {ExitClientDialog} from "../../user/ExitClientDialog";
 import {SideNavCenter} from "./SideNavCenter";
 import {SideNavFooter} from "./SideNavFooter";
 import {SideNavHeader} from "./SideNavHeader";
-import {Accessor} from "solid-js";
+import {Accessor, Show} from "solid-js";
 import {SettingsDialog} from "../../setting/SettingsDialog";
 import {useSideNavContext} from "../../../context/SideNavContext";
+import {ServerConfigDialog} from "../../server/ServerConfigDialog";
+import {useServerContext} from "../../../context/ServerContext";
 
 
 export interface SideNavProps {
@@ -17,7 +19,22 @@ export function SideNav(props: SideNavProps) {
 
   const left_width = props.left_width;
   const left_open = props.left_open;
-  const {settingsOpen, setSettingsOpen, exitConfirm, setExitConfirm} = useSideNavContext()
+  const {
+    settingsOpen,
+    setSettingsOpen,
+    exitConfirm,
+    setExitConfirm,
+    serverConfigOpen,
+    setServerConfigOpen,
+  } = useSideNavContext()
+
+  const server = useServerContext();
+
+  const save = async (url: string, token: string) => {
+    const ok = await server.saveAndConnectFunc(url, token);
+    if (ok) setServerConfigOpen(false)
+    return ok;
+  };
 
   return (
     <>
@@ -44,6 +61,16 @@ export function SideNav(props: SideNavProps) {
         open={exitConfirm}
         onOpenChange={setExitConfirm}
       />
+
+      <Show when={serverConfigOpen()}>
+        <ServerConfigDialog
+          checking={server.serverChecking}
+          closable={server.serverConfigured}
+          onClose={close}
+          onTest={server.testConnectionFunc}
+          onSave={save}
+        />
+      </Show>
 
     </>
   );

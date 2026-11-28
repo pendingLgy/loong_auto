@@ -16,7 +16,7 @@ import {createSimpleContext} from "./ContextHelper";
 
 
 export interface ServerContextValue {
-  serverReady: Accessor<boolean>;
+  ready: Accessor<boolean>;
   serverUrl: Accessor<string>;
   serverSecurityToken: Accessor<string>;
   serverConfigured: Accessor<boolean>;
@@ -39,7 +39,7 @@ const serverCtx = createSimpleContext<ServerContextValue>({
     const {locale, t} = useLocaleContext();
     const initial = readServerConfig();
 
-    const [serverReady, setServerReady] = createSignal(false);
+    const [ready, setReady] = createSignal(false);
     const [serverUrl, setServerUrl] = createSignal(initial?.url ?? DEFAULT_SERVER_URL);
     const [serverSecurityToken, setServerSecurityToken] = createSignal(initial?.security_token ?? "");
     const [serverConfigured, setServerConfigured] = createSignal(initial !== null);
@@ -130,12 +130,12 @@ const serverCtx = createSimpleContext<ServerContextValue>({
 
     onSettled(() => {
       void checkConnectionFunc().finally(() => {
-        setServerReady(true);
+        setReady(true);
       });
     });
 
     return {
-      serverReady,
+      ready,
       serverUrl,
       serverSecurityToken,
       serverConfigured,

@@ -25,6 +25,7 @@ export function SideNavHeader() {
     serverOpen,
     setServerOpen,
     setExitConfirm,
+    setServerConfigOpen,
   } = useSideNavContext();
   let localeMenu: HTMLDivElement | undefined;
   let serverMenu: HTMLDivElement | undefined;
@@ -104,7 +105,7 @@ export function SideNavHeader() {
               type="button"
               onClick={() => {
                 setServerOpen(false);
-                serverEvents.emit(EVENT_NAMES.server.openConfig, {});
+                setServerConfigOpen(true);
               }}
               class="rounded-md bg-indigo-500 px-2 py-1.5 text-[11px] font-medium text-white outline-none transition hover:bg-indigo-600 focus-visible:ring-2 focus-visible:ring-indigo-500/40"
             >

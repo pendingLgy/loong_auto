@@ -1,4 +1,5 @@
 import {createEffect, createMemo, createSignal, onSettled, Show} from "solid-js";
+import {useNavigate} from "@solidjs/router";
 
 import {Menu, type MenuItem, type WorkspaceSaveData} from "@loong/ui";
 import type {WorkspaceResponse} from "@loong/web-api";
@@ -8,14 +9,16 @@ import {PlusIcon} from "../../../assets/icons/PlusIcon";
 import {useLocaleContext} from "../../../context/LocaleContext";
 import {useLoginContext} from "../../../context/LoginContext";
 import {useServerContext} from "../../../context/ServerContext";
-import {useSideNavContext} from "../../../context/SideNavContext";
+import {EVENT_NAMES, workspaceEvents} from "../../../event";
 import {ProjectDialog} from "../../project/ProjectDialog";
+import {untrack} from "@solidjs/web";
 
 /** 左侧导航中间区域：新对话、工作区与扩展内容。 */
 export function SideNavCenter() {
   const {t} = useLocaleContext();
   const {serverApiClient} = useServerContext();
   const {loginSession} = useLoginContext();
+  const navigate = useNavigate();
   const [workspaceValue, setWorkspaceValue] = createSignal("");
   const [workspaces, setWorkspaces] = createSignal<WorkspaceResponse[]>([]);
   const [workspaceLoading, setWorkspaceLoading] = createSignal(false);
@@ -110,6 +113,7 @@ export function SideNavCenter() {
     if (!loginSession()) {
       setWorkspaces([]);
       setWorkspaceValue("");
+      workspaceEvents.emit(EVENT_NAMES.workspace.selected, {workspaceId: ""});
       return;
     }
     setWorkspaceLoading(true);
@@ -118,9 +122,10 @@ export function SideNavCenter() {
       const result = await serverApiClient().workspace.list({page: 1, page_size: 100});
       const rows = result.rows ?? [];
       setWorkspaces(rows);
-      setWorkspaceValue((current) => rows.some((workspace) => workspace.id === current)
-        ? current
-        : rows[0]?.id ?? "");
+      const next = rows.some((workspace) => workspace.id === workspaceValue())
+        ? workspaceValue() : rows[0]?.id ?? "";
+      setWorkspaceValue(next);
+      workspaceEvents.emit(EVENT_NAMES.workspace.selected, {workspaceId: next});
     } catch (reason) {
       setWorkspaceError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -145,6 +150,7 @@ export function SideNavCenter() {
       if (!value) {
         setWorkspaces([]);
         setWorkspaceValue("");
+        workspaceEvents.emit(EVENT_NAMES.workspace.selected, {workspaceId: ""});
         setWorkspaceError(null);
         return;
       }
@@ -179,6 +185,7 @@ export function SideNavCenter() {
       });
     await loadWorkspaces();
     setWorkspaceValue(saved.id);
+    workspaceEvents.emit(EVENT_NAMES.workspace.selected, {workspaceId: saved.id});
     setEditingWorkspace(null);
   };
 
@@ -187,7 +194,7 @@ export function SideNavCenter() {
       <div class="flex min-h-0 min-w-[200px] flex-1 flex-col gap-4 overflow-hidden p-4">
         <button
           type="button"
-          onClick={() => {}}
+          onClick={() => navigate("/")}
           class="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-md border border-indigo-200 bg-indigo-50 px-3 text-[13px] font-medium text-indigo-600 outline-none transition hover:bg-indigo-100 focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300 dark:hover:bg-indigo-500/20"
         >
           <span class="text-base leading-none" aria-hidden="true">+</span>
@@ -231,9 +238,12 @@ export function SideNavCenter() {
         <div class={`min-h-0 flex-1 pr-1 ${workspaceMenu() ? "overflow-visible" : "overflow-y-auto"}`}>
           <Show when={!workspaceLoading()}>
             <Menu
-              items={workspaceItems()}
-              value={workspaceValue()}
-              onSelect={setWorkspaceValue}
+              items={untrack(() => workspaceItems())}
+              value={untrack(() => workspaceValue())}
+              onSelect={(id) => {
+                setWorkspaceValue(id);
+                workspaceEvents.emit(EVENT_NAMES.workspace.selected, {workspaceId: id});
+              }}
               class="!overflow-visible"
             />
           </Show>
