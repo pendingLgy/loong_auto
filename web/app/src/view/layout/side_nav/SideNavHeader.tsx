@@ -9,13 +9,16 @@ import { ThemeIcon } from "../../../assets/icons/ThemeIcon";
 import { useGlobalContext } from "../../../context/GlobalContext";
 import { useLocaleContext } from "../../../context/LocaleContext";
 import { useServerContext } from "../../../context/ServerContext";
+import { EVENT_NAMES, serverEvents } from "../../../event";
 import { useSideNavContext } from "../../../context/SideNavContext";
+
+
 
 /** 左侧导航顶部：客户端、语言与主题。 */
 export function SideNavHeader() {
   const {resolvedTheme, toggleTheme} = useGlobalContext();
   const {locale, setLocale, t} = useLocaleContext();
-  const {serverUrl, securityToken, connected, setDialogOpen} = useServerContext();
+  const {serverUrl, serverSecurityToken, serverConnected} = useServerContext();
   const {
     localeOpen,
     setLocaleOpen,
@@ -51,11 +54,11 @@ export function SideNavHeader() {
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-1.5">
                 <span
-                  class={`h-1.5 w-1.5 rounded-full ${connected() ? "bg-emerald-500" : "bg-slate-400"}`}
+                  class={`h-1.5 w-1.5 rounded-full ${serverConnected() ? "bg-emerald-500" : "bg-slate-400"}`}
                   aria-hidden="true"
                 />
                 <span class="text-[12px] font-medium text-slate-700 dark:text-slate-200">
-                  {connected()
+                  {serverConnected()
                     ? t("server.connected", "已连接")
                     : t("server.disconnected", "未连接")}
                 </span>
@@ -91,7 +94,7 @@ export function SideNavHeader() {
                 {t("server.token", "访问令牌")}
               </span>
               <span class="text-slate-600 dark:text-slate-300">
-                {securityToken()
+                {serverSecurityToken()
                   ? t("server.tokenConfigured", "已配置")
                   : t("server.tokenMissing", "未配置")}
               </span>
@@ -101,7 +104,7 @@ export function SideNavHeader() {
               type="button"
               onClick={() => {
                 setServerOpen(false);
-                setDialogOpen(true);
+                serverEvents.emit(EVENT_NAMES.server.openConfig, {});
               }}
               class="rounded-md bg-indigo-500 px-2 py-1.5 text-[11px] font-medium text-white outline-none transition hover:bg-indigo-600 focus-visible:ring-2 focus-visible:ring-indigo-500/40"
             >

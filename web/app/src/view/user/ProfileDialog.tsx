@@ -11,11 +11,11 @@ export interface ProfileDialogProps {
 /** 个人信息弹窗。 */
 export function ProfileDialog(props: ProfileDialogProps) {
   const {t} = useLocaleContext();
-  const {user} = useLoginContext();
+  const {loginUser} = useLoginContext();
 
   const rows = () => [
-    [t("user.profile.username", "用户名"), user()?.username ?? "-"],
-    [t("user.profile.name", "显示名称"), user()?.name ?? "-"],
+    [t("user.profile.username", "用户名"), loginUser()?.username ?? "-"],
+    [t("user.profile.name", "显示名称"), loginUser()?.name ?? "-"],
   ];
 
   return (

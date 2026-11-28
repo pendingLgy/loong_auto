@@ -1,19 +1,29 @@
 import { Dialog } from "@kobalte/core/dialog";
 
 import { useLocaleContext } from "../../context/LocaleContext";
+import {useLoginContext} from "../../context/LoginContext";
+import {useServerContext} from "../../context/ServerContext";
+import {Accessor} from "solid-js";
 
 export interface ExitClientDialogProps {
-  open: boolean;
+  open: Accessor<boolean>;
   onOpenChange: (open: boolean) => void;
-  onConfirm: () => void;
 }
 
 /** 退出当前客户端确认弹窗。 */
 export function ExitClientDialog(props: ExitClientDialogProps) {
   const {t} = useLocaleContext();
+  const {clearSessionFunc} = useLoginContext();
+  const {disconnectServerFunc} = useServerContext();
+
+  const logout_client = () =>{
+    clearSessionFunc()
+    disconnectServerFunc()
+    props.onOpenChange(false);
+  }
 
   return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange} modal>
+    <Dialog open={props.open()} onOpenChange={props.onOpenChange} modal>
       <Dialog.Portal>
         <Dialog.Overlay class="fixed inset-0 z-[60] bg-slate-950/40 backdrop-blur-sm" />
         <Dialog.Content class="fixed left-1/2 top-1/2 z-[60] w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-xl border border-slate-200 bg-white p-5 shadow-xl outline-none dark:border-slate-700 dark:bg-slate-900">
@@ -29,10 +39,7 @@ export function ExitClientDialog(props: ExitClientDialogProps) {
             </Dialog.CloseButton>
             <button
               type="button"
-              onClick={() => {
-                props.onConfirm();
-                props.onOpenChange(false);
-              }}
+              onClick={() => logout_client()}
               class="rounded-lg bg-red-600 px-3 py-1.5 text-[13px] font-medium text-white outline-none transition hover:bg-red-500 focus-visible:ring-2 focus-visible:ring-red-500/40"
             >
               {t("server.exitConfirm", "退出")}

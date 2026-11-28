@@ -1,9 +1,51 @@
-import {Accessor, createSignal, Show} from "solid-js";
+import {Accessor, createEffect, createSignal, Show} from "solid-js";
 import {useLocaleContext} from "../../context/LocaleContext";
 import {useServerContext} from "../../context/ServerContext";
 import {toErrorMessage} from "../../runtime/http_client_wrap";
 import {Dialog} from "@kobalte/core/dialog";
 import {Button} from "@kobalte/core/button";
+
+/** 服务端配置弹窗宿主。 */
+export function ServerConfigModal() {
+  const server = useServerContext();
+  const [open, setOpen] = createSignal(false);
+
+  createEffect(
+    () => ({
+      ready: server.serverReady(),
+      configured: server.serverConfigured(),
+      connectionFailed: server.serverConnectionFailed(),
+    }),
+    (state) => {
+      if (state.ready && (!state.configured || state.connectionFailed)) {
+        setOpen(true);
+      }
+    },
+  );
+
+  const close = () => {
+    setOpen(false);
+    server.clearConnectionFailedFunc();
+  };
+
+  const save = async (url: string, token: string) => {
+    const ok = await server.saveAndConnectFunc(url, token);
+    if (ok) setOpen(false);
+    return ok;
+  };
+
+  return (
+    <Show when={open()}>
+      <ServerConfigDialog
+        checking={server.serverChecking}
+        closable={server.serverConfigured}
+        onClose={close}
+        onTest={server.testConnectionFunc}
+        onSave={save}
+      />
+    </Show>
+  );
+}
 
 export interface ServerConfigDialogProps {
   checking: Accessor<boolean>;
@@ -17,10 +59,10 @@ export interface ServerConfigDialogProps {
 /** 本地网关配置弹窗。 */
 export function ServerConfigDialog(props: ServerConfigDialogProps) {
   const {locale, t} = useLocaleContext();
-  const {serverUrl, securityToken} = useServerContext();
+  const {serverUrl, serverSecurityToken} = useServerContext();
 
   const [url, setUrl] = createSignal(serverUrl);
-  const [token, setToken] = createSignal(securityToken);
+  const [token, setToken] = createSignal(serverSecurityToken);
   const [error, setError] = createSignal("");
   const [message, setMessage] = createSignal("");
 

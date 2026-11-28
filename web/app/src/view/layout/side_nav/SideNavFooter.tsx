@@ -1,4 +1,4 @@
-import { Show, createSignal } from "solid-js";
+import {Show, createSignal, Setter} from "solid-js";
 
 import { createEventListener } from "@solid-primitives/event-listener";
 import { Menu, type MenuItem } from "@loong/ui";
@@ -10,16 +10,17 @@ import { UserIcon } from "../../../assets/icons/UserIcon";
 import { useLoginContext } from "../../../context/LoginContext";
 import { useLocaleContext } from "../../../context/LocaleContext";
 import { useServerContext } from "../../../context/ServerContext";
-import { useSideNavContext } from "../../../context/SideNavContext";
 import { ChangePasswordDialog } from "../../user/ChangePasswordDialog";
 import { ProfileDialog } from "../../user/ProfileDialog";
+import {useSideNavContext} from "../../../context/SideNavContext";
 
 /** 左侧导航底部：用户菜单与设置入口。 */
 export function SideNavFooter() {
-  const {user, session, clearSession} = useLoginContext();
+  const {loginUser, loginSession, clearSessionFunc} = useLoginContext();
   const {t} = useLocaleContext();
-  const {api_client_proxy} = useServerContext();
+  const {serverApiClient} = useServerContext();
   const {setSettingsOpen} = useSideNavContext();
+
   const [userMenuOpen, setUserMenuOpen] = createSignal(false);
   const [profileOpen, setProfileOpen] = createSignal(false);
   const [passwordOpen, setPasswordOpen] = createSignal(false);
@@ -30,10 +31,10 @@ export function SideNavFooter() {
   });
 
   const displayName = () =>
-    user()?.name || user()?.username || t("user.guest", "未登录");
+    loginUser()?.name || loginUser()?.username || t("user.guest", "未登录");
   const displayDescription = () =>
-    user()?.name
-      ? user()?.username ?? t("user.localDescription", "本地账户")
+    loginUser()?.name
+      ? loginUser()?.username ?? t("user.localDescription", "本地账户")
       : t("user.localDescription", "本地账户");
   const avatarText = () => displayName().trim().charAt(0).toUpperCase() || "U";
 
@@ -58,13 +59,13 @@ export function SideNavFooter() {
 
   const logout = async () => {
     try {
-      if (session()) {
-        await api_client_proxy().auth.logout();
+      if (loginSession()) {
+        await serverApiClient().auth.logout();
       }
     } catch {
       // 网关退出失败不阻塞本地会话清理。
     } finally {
-      clearSession();
+      clearSessionFunc();
     }
   };
 

@@ -14,9 +14,8 @@ import {ProjectDialog} from "../../project/ProjectDialog";
 /** 左侧导航中间区域：新对话、工作区与扩展内容。 */
 export function SideNavCenter() {
   const {t} = useLocaleContext();
-  const {api_client_proxy} = useServerContext();
-  const {session} = useLoginContext();
-  const {left, onNewConversation} = useSideNavContext();
+  const {serverApiClient} = useServerContext();
+  const {loginSession} = useLoginContext();
   const [workspaceValue, setWorkspaceValue] = createSignal("");
   const [workspaces, setWorkspaces] = createSignal<WorkspaceResponse[]>([]);
   const [workspaceLoading, setWorkspaceLoading] = createSignal(false);
@@ -108,7 +107,7 @@ export function SideNavCenter() {
   }));
 
   const loadWorkspaces = async () => {
-    if (!session()) {
+    if (!loginSession()) {
       setWorkspaces([]);
       setWorkspaceValue("");
       return;
@@ -116,7 +115,7 @@ export function SideNavCenter() {
     setWorkspaceLoading(true);
     setWorkspaceError(null);
     try {
-      const result = await api_client_proxy().workspace.list({page: 1, page_size: 100});
+      const result = await serverApiClient().workspace.list({page: 1, page_size: 100});
       const rows = result.rows ?? [];
       setWorkspaces(rows);
       setWorkspaceValue((current) => rows.some((workspace) => workspace.id === current)
@@ -134,11 +133,11 @@ export function SideNavCenter() {
 
   onSettled(() => {
     mounted = true;
-    if (session()) void loadWorkspaces();
+    if (loginSession()) void loadWorkspaces();
   });
 
   createEffect(
-    () => session(),
+    () => loginSession(),
     (value) => {
       const initial = firstSessionEffect;
       firstSessionEffect = false;
@@ -160,7 +159,7 @@ export function SideNavCenter() {
 
   const removeWorkspace = async (workspace: WorkspaceResponse) => {
     try {
-      await api_client_proxy().workspace.remove({id: workspace.id});
+      await serverApiClient().workspace.remove({id: workspace.id});
       await loadWorkspaces();
     } catch (reason) {
       setWorkspaceError(reason instanceof Error ? reason.message : String(reason));
@@ -170,11 +169,11 @@ export function SideNavCenter() {
   const saveWorkspace = async (data: WorkspaceSaveData) => {
     const editing = editingWorkspace();
     const saved = editing
-      ? await api_client_proxy().workspace.update({
+      ? await serverApiClient().workspace.update({
         id: editing.id,
         request: {name: data.name, path: data.paths},
       })
-      : await api_client_proxy().workspace.create({
+      : await serverApiClient().workspace.create({
         name: data.name,
         path: data.paths,
       });
@@ -188,7 +187,7 @@ export function SideNavCenter() {
       <div class="flex min-h-0 min-w-[200px] flex-1 flex-col gap-4 overflow-hidden p-4">
         <button
           type="button"
-          onClick={onNewConversation}
+          onClick={() => {}}
           class="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-md border border-indigo-200 bg-indigo-50 px-3 text-[13px] font-medium text-indigo-600 outline-none transition hover:bg-indigo-100 focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300 dark:hover:bg-indigo-500/20"
         >
           <span class="text-base leading-none" aria-hidden="true">+</span>
@@ -248,7 +247,6 @@ export function SideNavCenter() {
               {workspaceError()}
             </p>
           </Show>
-          {left()}
         </div>
       </div>
 

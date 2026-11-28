@@ -1,18 +1,7 @@
-import {type Accessor, createSignal, Show,} from "solid-js";
+import {type Accessor, createSignal} from "solid-js";
 
-import {type AuthSession, clearAuthSession, readAuthSession, saveAuthSession,} from "../store/auth";
-import {useServerContext} from "./ServerContext";
-import {LoginDialog} from "../view/login/LoginDialog";
+import {type AuthSession, clearAuthSession, readAuthSession, saveAuthSession} from "../store/auth";
 import {createSimpleContext} from "./ContextHelper";
-
-
-interface LoginContextValue {
-  session: Accessor<AuthSession | null>;
-  user: Accessor<AuthSession["user"] | null>;
-  clearSession: () => void;
-  authenticated: Accessor<boolean>;
-  completeLogin: (session: Omit<AuthSession, "user_token">) => Promise<void>;
-}
 
 async function hashUserToken(user: AuthSession["user"]): Promise<string> {
   const data = new TextEncoder().encode(`${user.id}:${user.username}`);
@@ -22,50 +11,43 @@ async function hashUserToken(user: AuthSession["user"]): Promise<string> {
     .join("");
 }
 
+export interface LoginContextValue {
+  loginSession: Accessor<AuthSession | null>;
+  loginUser: Accessor<AuthSession["user"] | null>;
+  loginAuthenticated: Accessor<boolean>;
+  clearSessionFunc: () => void;
+  completeLoginFunc: (session: Omit<AuthSession, "user_token">) => Promise<void>;
+}
 
 const loginCtx = createSimpleContext<LoginContextValue>({
-  name: "",
+  name: "LoginContext",
   gate: true,
   init: () => {
-    const [session, setSession] = createSignal<AuthSession | null>(readAuthSession());
+    const [loginSession, setLoginSession] = createSignal<AuthSession | null>(readAuthSession());
 
-
-    const completeLogin = async (next: Omit<AuthSession, "user_token">) => {
+    const completeLoginFunc = async (next: Omit<AuthSession, "user_token">) => {
       const userToken = await hashUserToken(next.user);
       const session = {...next, user_token: userToken};
-      setSession(session);
+      setLoginSession(session);
       saveAuthSession(session);
     };
 
-    const clearSession = () => {
+    const clearSessionFunc = () => {
       clearAuthSession();
-      setSession(null);
+      setLoginSession(null);
     };
 
-    const authenticated = () => session() !== null;
-    return {
-      session,
-      user: () => session()?.user ?? null,
-      clearSession,
-      authenticated,
-      completeLogin
-    }
+    const loginAuthenticated = () => loginSession() !== null;
 
-  }
+    return {
+      loginSession,
+      loginUser: () => loginSession()?.user ?? null,
+      loginAuthenticated,
+      clearSessionFunc,
+      completeLoginFunc,
+    };
+  },
 });
 
-export const useLoginContext = loginCtx.use
-export const LoginProvider = loginCtx.provider
-
-
-export function ShowLoginDialog() {
-
-  const {configured} = useServerContext();
-  const {authenticated, completeLogin} = useLoginContext()
-  return (
-    <Show when={!authenticated() && configured()}>
-      <LoginDialog onComplete={completeLogin}/>
-    </Show>
-  );
-}
-
+export const useLoginContext = loginCtx.use;
+export const LoginProvider = loginCtx.provider;

@@ -15,14 +15,14 @@ export interface SupplierConfigDialogProps {
 /** 供应商配置弹窗：别名、URL 与 API Key。 */
 export function SupplierConfigDialog(props: SupplierConfigDialogProps) {
   const {locale, t} = useLocaleContext();
-  const {api_client_proxy} = useServerContext();
+  const {serverApiClient} = useServerContext();
   const [alias, setAlias] = createSignal(props.supplier.alias || props.supplier.provider);
   const [url, setUrl] = createSignal(props.supplier.base_url ?? "");
   const [apiKey, setApiKey] = createSignal("");
   const [saving, setSaving] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
 
-  const client = api_client_proxy();
+  const client = serverApiClient();
 
   const save = async (event: SubmitEvent) => {
     event.preventDefault();

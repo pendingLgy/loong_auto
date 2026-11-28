@@ -102,7 +102,7 @@ function SupplierCard(props: {
 /** 供应商配置列表，按已配置 / 未配置分组。 */
 export function SupplierSettings() {
   const {locale, t} = useLocaleContext();
-  const {api_client_proxy} = useServerContext();
+  const {serverApiClient} = useServerContext();
   const [configuredSuppliers, setConfiguredSuppliers] = createSignal<SupplierConfigResponse[]>([]);
   const [unconfiguredSuppliers, setUnconfiguredSuppliers] = createSignal<SupplierConfigResponse[]>([]);
   const [loading, setLoading] = createSignal(false);
@@ -123,8 +123,8 @@ export function SupplierSettings() {
     try {
 
       const [configuredResult, allResult] = await Promise.all([
-        api_client_proxy().supplierConfig.listConfigured(),
-        api_client_proxy().supplierConfig.list(),
+        serverApiClient().supplierConfig.listConfigured(),
+        serverApiClient().supplierConfig.list(),
       ]);
       setConfiguredSuppliers(configuredResult.map(toSupplierConfig));
       setUnconfiguredSuppliers(

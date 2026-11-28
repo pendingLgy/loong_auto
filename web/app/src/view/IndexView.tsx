@@ -1,7 +1,10 @@
 import {LayoutProvider} from "../context/LayoutContext";
-import {LoginProvider, ShowLoginDialog} from "../context/LoginContext";
-import {ServerConfigModal, ServerProvider, SessionExpiredModal} from "../context/ServerContext";
+import {LoginProvider} from "../context/LoginContext";
+import {ServerProvider} from "../context/ServerContext";
+import {SessionExpiredModal} from "./server/SessionExpiredModal";
 import {MainLayout} from "./layout/MainLayout";
+import {ShowLoginDialog} from "./login/LoginDialog";
+import {ServerConfigModal} from "./server/ServerConfigDialog";
 
 /** Web 首页视图。 */
 export function IndexView() {
@@ -12,7 +15,7 @@ export function IndexView() {
       <LoginProvider>
         <ShowLoginDialog />
         <LayoutProvider>
-          <MainLayout title="首页"/>
+          <MainLayout/>
         </LayoutProvider>
       </LoginProvider>
     </ServerProvider>

@@ -2,7 +2,6 @@ import { Show, createEffect, createSignal } from "solid-js";
 import { useUiI18n } from "../src";
 
 import { ChatAssistantMessagePreview } from "./components/chat/ChatAssistantMessagePreview";
-import { ChatMessageListPreview } from "./components/chat/ChatMessageListPreview";
 import { ChatPromptInputPreview } from "./components/chat/ChatPromptInputPreview";
 import { ChatUserMessagePreview } from "./components/chat/ChatUserMessagePreview";
 import { MenuPreview } from "./components/menu/MenuPreview";
@@ -46,8 +45,8 @@ export function App() {
     && ["preview", "doc", "error"].includes(saved.workspaceView)
     ? saved.workspaceView : "preview";
   const chatView = saved?.chatView
-    && ["message", "user", "assistant", "input"].includes(saved.chatView)
-    ? saved.chatView : "message";
+    && ["user", "assistant", "input"].includes(saved.chatView)
+    ? saved.chatView : "assistant";
   const [activeState, setActive] = createSignal<PreviewKey>(active);
   const [categoryState, setCategory] = createSignal<MenuCategory>(category);
   const [workspaceViewState, setWorkspaceView] = createSignal<WorkspaceView>(workspaceView);
@@ -133,9 +132,6 @@ export function App() {
             </Show>
           </Show>
           <Show when={activeState() === "chat"}>
-            <Show when={chatViewState() === "message"}>
-              <ChatMessageListPreview />
-            </Show>
             <Show when={chatViewState() === "user"}>
               <ChatUserMessagePreview />
             </Show>

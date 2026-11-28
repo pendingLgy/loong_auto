@@ -1,5 +1,4 @@
-import {type Accessor, createMemo, createSignal, onCleanup, onSettled, Show,} from "solid-js";
-import {Dialog} from "@kobalte/core/dialog";
+import {type Accessor, createMemo, createSignal, onSettled} from "solid-js";
 import {type ApiConfig, DEFAULT_API_CONFIG} from "../runtime/http";
 
 import {createWrappedApiClient} from "../runtime/http_client_wrap";
@@ -14,24 +13,23 @@ import {
   saveServerConfig,
 } from "../store/server";
 import {createSimpleContext} from "./ContextHelper";
-import {ServerConfigDialog} from "../view/server/ServerConfigDialog";
 
 
 export interface ServerContextValue {
-  ready: Accessor<boolean>;
+  serverReady: Accessor<boolean>;
   serverUrl: Accessor<string>;
-  securityToken: Accessor<string>;
-  configured: Accessor<boolean>;
-  connected: Accessor<boolean>;
-  checking: Accessor<boolean>;
-  dialogOpen: Accessor<boolean>;
-  setDialogOpen: (open: boolean) => void;
-  checkConnection: () => Promise<boolean>;
-  testConnection: (url: string, token: string) => Promise<boolean>;
-  saveAndConnect: (url: string, token: string) => Promise<boolean>;
-  disconnectServer: () => void;
-  sessionExpired: Accessor<boolean>;
-  api_client_proxy: Accessor<ReturnType<typeof createWrappedApiClient>>;
+  serverSecurityToken: Accessor<string>;
+  serverConfigured: Accessor<boolean>;
+  serverConnected: Accessor<boolean>;
+  serverChecking: Accessor<boolean>;
+  serverConnectionFailed: Accessor<boolean>;
+  clearConnectionFailedFunc: () => void;
+  checkConnectionFunc: () => Promise<boolean>;
+  testConnectionFunc: (url: string, token: string) => Promise<boolean>;
+  saveAndConnectFunc: (url: string, token: string) => Promise<boolean>;
+  disconnectServerFunc: () => void;
+  serverSessionExpired: Accessor<boolean>;
+  serverApiClient: Accessor<ReturnType<typeof createWrappedApiClient>>;
 }
 
 const serverCtx = createSimpleContext<ServerContextValue>({
@@ -41,20 +39,20 @@ const serverCtx = createSimpleContext<ServerContextValue>({
     const {locale, t} = useLocaleContext();
     const initial = readServerConfig();
 
-    const [ready, setReady] = createSignal(false);
+    const [serverReady, setServerReady] = createSignal(false);
     const [serverUrl, setServerUrl] = createSignal(initial?.url ?? DEFAULT_SERVER_URL);
-    const [securityToken, setSecurityToken] = createSignal(initial?.security_token ?? "");
+    const [serverSecurityToken, setServerSecurityToken] = createSignal(initial?.security_token ?? "");
     const [serverConfigured, setServerConfigured] = createSignal(initial !== null);
-    const [connected, setConnected] = createSignal(false);
-    const [checking, setChecking] = createSignal(false);
-    const [dialogOpen, setDialogOpen] = createSignal(false);
-    const [sessionExpired, setSessionExpired] = createSignal(false);
+    const [serverConnected, setServerConnected] = createSignal(false);
+    const [serverChecking, setServerChecking] = createSignal(false);
+    const [serverConnectionFailed, setServerConnectionFailed] = createSignal(false);
+    const [serverSessionExpired, setServerSessionExpired] = createSignal(false);
     const [baseConfig, setBaseConfig] = createSignal<Partial<ApiConfig>>({});
 
-    const handleSessionExpired = () => {
-      if (sessionExpired()) return;
+    const handleSessionExpiredFunc = () => {
+      if (serverSessionExpired()) return;
       clearAuthSession();
-      setSessionExpired(true);
+      setServerSessionExpired(true);
     };
 
     const apiConfig = createMemo<ApiConfig>(() => ({
@@ -64,18 +62,18 @@ const serverCtx = createSimpleContext<ServerContextValue>({
       translate: t,
     }));
 
-    const api_client_proxy = createMemo(() =>
+    const serverApiClient = createMemo(() =>
       createWrappedApiClient({
         override: apiConfig(),
         onError: (_msg) => {
         },
-        onSessionExpired: handleSessionExpired,
+        onSessionExpired: handleSessionExpiredFunc,
       }),
     );
 
-    const testConnection = async (url: string, token: string): Promise<boolean> => {
+    const testConnectionFunc = async (url: string, token: string): Promise<boolean> => {
       const prevConfig = baseConfig();
-      setChecking(true);
+      setServerChecking(true);
       await setBaseConfig({
         ...prevConfig,
         baseUrl: url,
@@ -85,146 +83,75 @@ const serverCtx = createSimpleContext<ServerContextValue>({
       });
 
       try {
-        await api_client_proxy().health.securityToken();
-        setConnected(true);
+        await serverApiClient().health.securityToken();
+        setServerConnected(true);
+        setServerConnectionFailed(false);
         return true;
       } catch (error) {
-        setConnected(false);
+        setServerConnected(false);
+        setServerConnectionFailed(true);
         setBaseConfig(prevConfig);
         throw error;
       } finally {
-        setChecking(false);
+        setServerChecking(false);
       }
     };
 
-    const checkConnection = async (): Promise<boolean> => {
-      if (!serverConfigured()) {
-        setDialogOpen(true);
-        return false;
-      }
+    const checkConnectionFunc = async (): Promise<boolean> => {
+      if (!serverConfigured()) return false;
       try {
-        const ok = await testConnection(serverUrl(), securityToken());
-        if (!ok) setDialogOpen(true);
-        return ok;
+        return await testConnectionFunc(serverUrl(), serverSecurityToken());
       } catch {
-        setDialogOpen(true);
+        setServerConnectionFailed(true);
         return false;
       }
     };
 
-    const saveAndConnect = async (url: string, token: string): Promise<boolean> => {
-      const ok = await testConnection(url, token);
+    const saveAndConnectFunc = async (url: string, token: string): Promise<boolean> => {
+      const ok = await testConnectionFunc(url, token);
       if (!ok) return false;
       const saved = saveServerConfig({url, security_token: token});
       setServerUrl(saved.url);
-      setSecurityToken(saved.security_token);
+      setServerSecurityToken(saved.security_token);
       setServerConfigured(true);
-      setDialogOpen(false);
+      setServerConnectionFailed(false);
       return true;
     };
 
-    const disconnectServer = (): void => {
+    const disconnectServerFunc = (): void => {
       clearServerConfig();
       setServerUrl(DEFAULT_SERVER_URL);
-      setSecurityToken("");
+      setServerSecurityToken("");
       setServerConfigured(false);
-      setConnected(false);
+      setServerConnected(false);
+      setServerConnectionFailed(false);
       setBaseConfig({locale: locale(), translate: t});
-      setDialogOpen(true);
     };
 
     onSettled(() => {
-      void checkConnection().finally(() => {
-        setReady(true);
+      void checkConnectionFunc().finally(() => {
+        setServerReady(true);
       });
     });
 
     return {
-      ready,
+      serverReady,
       serverUrl,
-      securityToken,
-      configured: serverConfigured,
-      connected,
-      checking,
-      dialogOpen,
-      setDialogOpen,
-      checkConnection,
-      testConnection,
-      saveAndConnect,
-      disconnectServer,
-      sessionExpired,
-      api_client_proxy,
+      serverSecurityToken,
+      serverConfigured,
+      serverConnected,
+      serverChecking,
+      serverConnectionFailed,
+      clearConnectionFailedFunc: () => setServerConnectionFailed(false),
+      checkConnectionFunc,
+      testConnectionFunc,
+      saveAndConnectFunc,
+      disconnectServerFunc,
+      serverSessionExpired,
+      serverApiClient,
     };
   },
 });
 
 export const useServerContext = serverCtx.use
 export const ServerProvider = serverCtx.provider
-
-export function ServerConfigModal() {
-  const server = useServerContext();
-
-  return (
-    <Show when={server.dialogOpen()}>
-      <ServerConfigDialog
-        checking={server.checking}
-        closable={server.configured}
-        onClose={() => server.setDialogOpen(false)}
-        onTest={server.testConnection}
-        onSave={server.saveAndConnect}
-      />
-    </Show>
-  );
-}
-
-
-/** 登录过期提示弹窗：倒计时结束后刷新页面。 */
-export function SessionExpiredModal() {
-  const server = useServerContext();
-
-  return (
-    <Show when={server.sessionExpired()}>
-      <SessionExpiredDialog />
-    </Show>
-  );
-}
-
-function SessionExpiredDialog() {
-  const {t} = useLocaleContext();
-  const [seconds, setSeconds] = createSignal(3);
-
-  const timer = window.setInterval(() => {
-    setSeconds((current) => {
-      if (current <= 1) {
-        window.clearInterval(timer);
-        window.location.reload();
-        return 0;
-      }
-      return current - 1;
-    });
-  }, 1000);
-  onCleanup(() => window.clearInterval(timer));
-
-  return (
-    <Dialog open modal>
-      <Dialog.Portal>
-        <Dialog.Overlay class="fixed inset-0 z-[90] bg-slate-950/50 backdrop-blur-sm" />
-        <Dialog.Content
-          class="fixed left-1/2 top-1/2 z-[90] w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-xl border border-slate-200 bg-white p-5 shadow-xl outline-none dark:border-slate-700 dark:bg-slate-900"
-          onPointerDownOutside={(event) => event.preventDefault()}
-          onEscapeKeyDown={(event) => event.preventDefault()}
-        >
-          <Dialog.Title class="m-0 text-base font-semibold">
-            {t("login.expiredTitle", "登录已过期")}
-          </Dialog.Title>
-          <Dialog.Description class="mt-2 text-[13px] leading-relaxed text-slate-500 dark:text-slate-400">
-            {t("login.expired", "登录过期，请重新登录。")}
-          </Dialog.Description>
-          <p class="mt-4 text-[13px] font-medium text-slate-600 dark:text-slate-300">
-            {t("login.expiredReload", "{seconds} 秒后刷新页面", {seconds: seconds()})}
-          </p>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog>
-  );
-}

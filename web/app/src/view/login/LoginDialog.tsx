@@ -6,6 +6,7 @@ import {useServerContext} from "../../context/ServerContext";
 import {type LoginResponse} from "@loong/web-api";
 import {AuthSession, readAuthSession, saveAuthSession} from "../../store/auth";
 import {toErrorMessage} from "../../runtime/http_client_wrap";
+import {useLoginContext} from "../../context/LoginContext";
 
 type LoginSessionInput = Omit<AuthSession, "user_token">;
 
@@ -48,6 +49,18 @@ function toSession(response: LoginResponse): LoginSessionInput {
 }
 
 
+/** 未登录且服务端已配置时显示登录弹窗。 */
+export function ShowLoginDialog() {
+  const {serverConfigured} = useServerContext();
+  const {loginAuthenticated, completeLoginFunc} = useLoginContext();
+
+  return (
+    <Show when={!loginAuthenticated() && serverConfigured()}>
+      <LoginDialog onComplete={completeLoginFunc} />
+    </Show>
+  );
+}
+
 export interface LoginDialogProps {
   onComplete: (session: LoginSessionInput) => Promise<void>;
 }
@@ -55,7 +68,7 @@ export interface LoginDialogProps {
 /** 未登录时的登录 / 注册弹窗。 */
 export function LoginDialog(props:LoginDialogProps) {
   const {locale, t} = useLocaleContext();
-  const {api_client_proxy} = useServerContext();
+  const {serverApiClient} = useServerContext();
   const [mode, setMode] = createSignal<"login" | "register">("login");
   const [username, setUsername] = createSignal("");
   const [password, setPassword] = createSignal("");
@@ -65,7 +78,7 @@ export function LoginDialog(props:LoginDialogProps) {
   const [fieldErrors, setFieldErrors] = createSignal<LoginFieldErrors>({});
   const [loading, setLoading] = createSignal(false);
 
-  const client = () => api_client_proxy();
+  const client = () => serverApiClient();
 
   const switchMode = (next: "login" | "register") => {
     if (next === "register") {

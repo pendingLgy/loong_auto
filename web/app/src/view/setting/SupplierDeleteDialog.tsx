@@ -15,7 +15,7 @@ export interface SupplierDeleteDialogProps {
 /** 移除供应商配置确认弹窗。 */
 export function SupplierDeleteDialog(props: SupplierDeleteDialogProps) {
   const {locale, t} = useLocaleContext();
-  const {api_client_proxy} = useServerContext();
+  const {serverApiClient} = useServerContext();
   const [deleting, setDeleting] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
 
@@ -23,7 +23,7 @@ export function SupplierDeleteDialog(props: SupplierDeleteDialogProps) {
     setDeleting(true);
     setError(null);
     try {
-      await api_client_proxy().supplierConfig.remove({provider: props.supplier.provider});
+      await serverApiClient().supplierConfig.remove({provider: props.supplier.provider});
       props.onDeleted();
       props.onClose();
     } catch (reason) {

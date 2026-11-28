@@ -21,6 +21,7 @@
     "eventsource-parser": "catalog:",
     "solid-js": "catalog:",
     "@solid-primitives/event-listener": "catalog:",
+    "@solid-primitives/event-bus": "catalog:",
     "@loong/web-api": "workspace:*"
   },
   "devDependencies": {

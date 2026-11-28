@@ -9,7 +9,7 @@ import {toErrorMessage} from "../../runtime/http_client_wrap";
 /** 已配置供应商及其支持模型的启用状态。 */
 export function ModelSettings() {
   const {locale, t} = useLocaleContext();
-  const {api_client_proxy} = useServerContext();
+  const {serverApiClient} = useServerContext();
   const [providers, setProviders] = createSignal<SupplierProviderModelsResponse[]>([]);
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
@@ -19,7 +19,7 @@ export function ModelSettings() {
     setLoading(true);
     setError(null);
     try {
-      const result = await api_client_proxy().supplierConfig.listModels();
+      const result = await serverApiClient().supplierConfig.listModels();
       setProviders(result);
     } catch (reason) {
       setError(toErrorMessage(reason));

@@ -1,4 +1,4 @@
-import { Show, createSignal, onCleanup } from "solid-js";
+import {Show, createSignal, onCleanup, Accessor} from "solid-js";
 import { Dialog } from "@kobalte/core/dialog";
 import { Tabs } from "@kobalte/core/tabs";
 
@@ -10,7 +10,7 @@ import { ModelSettings } from "./ModelSettings";
 import { SupplierSettings } from "./SupplierSettings";
 
 export interface SettingsDialogProps {
-  open: boolean;
+  open: Accessor<boolean>;
   onOpenChange: (open: boolean) => void;
 }
 
@@ -35,7 +35,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
   onCleanup(() => window.clearTimeout(switchTimer));
 
   return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange} modal>
+    <Dialog open={props.open()} onOpenChange={props.onOpenChange} modal>
       <Dialog.Portal>
         <Dialog.Overlay class="fixed inset-0 z-[60] bg-slate-950/40 backdrop-blur-sm" />
         <Dialog.Content class="fixed left-1/2 top-1/2 z-[60] flex h-[600px] max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-4xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl outline-none dark:border-slate-700 dark:bg-slate-900">

@@ -10,13 +10,13 @@ const MIN_RIGHT_WIDTH = 240;
 
 export type ResizeSide = "left" | "right";
 
-interface LayoutContextValue {
-  layout: Accessor<LayoutSettings>;
-  setLeftWidth: (width: number) => void;
-  setRightWidth: (width: number) => void;
-  setLeftOpen: (open: boolean) => void;
-  setRightOpen: (open: boolean) => void;
-  startResize: (side: ResizeSide, event: PointerEvent) => void;
+export interface LayoutContextValue {
+  layoutSettings: Accessor<LayoutSettings>;
+  setLeftWidthFunc: (width: number) => void;
+  setRightWidthFunc: (width: number) => void;
+  setLeftOpenFunc: (open: boolean) => void;
+  setRightOpenFunc: (open: boolean) => void;
+  startResizeFunc: (side: ResizeSide, event: PointerEvent) => void;
 }
 
 
@@ -25,18 +25,18 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 const layoutCtx = createSimpleContext<LayoutContextValue>({
-  name: "",
+  name: "LayoutContext",
   gate: false,
   init: () => {
-    const [layout, setLayout] = createSignal<LayoutSettings>(readLayout());
+    const [layoutSettings, setLayoutSettings] = createSignal<LayoutSettings>(readLayout());
     const update = (next: LayoutSettings) => {
-      setLayout(next);
+      setLayoutSettings(next);
       saveLayout(next);
     };
-    const setLeftWidth = (width: number) => update({...layout(), left_width: width});
-    const setRightWidth = (width: number) => update({...layout(), right_width: width});
-    const setLeftOpen = (open: boolean) => update({...layout(), left_open: open});
-    const setRightOpen = (open: boolean) => update({...layout(), right_open: open});
+    const setLeftWidthFunc = (width: number) => update({...layoutSettings(), left_width: width});
+    const setRightWidthFunc = (width: number) => update({...layoutSettings(), right_width: width});
+    const setLeftOpenFunc = (open: boolean) => update({...layoutSettings(), left_open: open});
+    const setRightOpenFunc = (open: boolean) => update({...layoutSettings(), right_open: open});
 
 
     const [drag, setDrag] = createSignal<{
@@ -45,12 +45,12 @@ const layoutCtx = createSimpleContext<LayoutContextValue>({
       startWidth: number;
     } | null>(null);
 
-    const startResize = (side: ResizeSide, event: PointerEvent) => {
+    const startResizeFunc = (side: ResizeSide, event: PointerEvent) => {
       event.preventDefault();
       setDrag({
         side,
         startX: event.clientX,
-        startWidth: side === "left" ? layout().left_width : layout().right_width,
+        startWidth: side === "left" ? layoutSettings().left_width : layoutSettings().right_width,
       });
     };
 
@@ -61,23 +61,23 @@ const layoutCtx = createSimpleContext<LayoutContextValue>({
       const delta = event.clientX - current.startX;
       if (current.side === "left") {
         const max = window.innerWidth - MIN_CENTER_WIDTH
-          - (layout().right_open ? layout().right_width : 0) - 40;
-        setLeftWidth(clamp(current.startWidth + delta, MIN_LEFT_WIDTH, max));
+          - (layoutSettings().right_open ? layoutSettings().right_width : 0) - 40;
+        setLeftWidthFunc(clamp(current.startWidth + delta, MIN_LEFT_WIDTH, max));
       } else {
-        const max = window.innerWidth - MIN_CENTER_WIDTH - layout().left_width - 40;
-        setRightWidth(clamp(current.startWidth - delta, MIN_RIGHT_WIDTH, max));
+        const max = window.innerWidth - MIN_CENTER_WIDTH - layoutSettings().left_width - 40;
+        setRightWidthFunc(clamp(current.startWidth - delta, MIN_RIGHT_WIDTH, max));
       }
     });
 
     createEventListener(window, "pointerup", () => setDrag(null));
 
     return {
-      layout,
-      setLeftWidth,
-      setRightWidth,
-      setLeftOpen,
-      setRightOpen,
-      startResize,
+      layoutSettings,
+      setLeftWidthFunc,
+      setRightWidthFunc,
+      setLeftOpenFunc,
+      setRightOpenFunc,
+      startResizeFunc,
     }
   }
 })

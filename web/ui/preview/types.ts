@@ -4,4 +4,4 @@ export type MenuCategory = "basic" | "default" | "states" | "custom" | "nested" 
 
 export type WorkspaceView = "preview" | "doc" | "error";
 
-export type ChatView = "message" | "user" | "assistant" | "input";
+export type ChatView = "user" | "assistant" | "input";

@@ -114,14 +114,6 @@ export function PreviewNav(props: PreviewNavProps) {
           <div class="ml-3 grid gap-0.5 border-l border-slate-200 pl-2 dark:border-slate-700">
             <button
               type="button"
-              onClick={() => props.onChatViewChange("message")}
-              aria-current={props.chatView === "message" ? "page" : undefined}
-              class={itemClass(props.chatView === "message", true)}
-            >
-              ChatMessageList
-            </button>
-            <button
-              type="button"
               onClick={() => props.onChatViewChange("user")}
               aria-current={props.chatView === "user" ? "page" : undefined}
               class={itemClass(props.chatView === "user", true)}

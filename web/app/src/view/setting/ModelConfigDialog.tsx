@@ -16,7 +16,7 @@ export interface ModelConfigDialogProps {
 /** 启用 / 停用供应商模型。 */
 export function ModelConfigDialog(props: ModelConfigDialogProps) {
   const {locale, t} = useLocaleContext();
-  const {api_client_proxy} = useServerContext();
+  const {serverApiClient} = useServerContext();
   const [models, setModels] = createSignal(
     props.provider.models.map((model) => ({
       model: model.model,
@@ -43,7 +43,7 @@ export function ModelConfigDialog(props: ModelConfigDialogProps) {
     setSaving(true);
     setError(null);
     try {
-      const client = api_client_proxy();
+      const client = serverApiClient();
       await Promise.all(changed.map((model) => client.supplierConfig.saveOption({
         provider: props.provider.provider,
         model: model.model,
