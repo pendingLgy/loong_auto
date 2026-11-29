@@ -16,8 +16,9 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
   const [model, setModel] = createSignal("");
   const [thinkingLevel, setThinkingLevel] = createSignal("");
 
-  onSettled(() => {
-    void serverApiClient().supplierConfig.listModels().then((result) => {
+  const loadModels = async () => {
+    try {
+      const result = await serverApiClient().supplierConfig.listModels();
       const mapped: ProviderProps[] = result
         .map((item) => ({
           provider: item.provider,
@@ -34,17 +35,30 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
         .filter((item) => item.models.length > 0);
 
       setProviders(mapped);
+
+      const currentModel = mapped
+        .find((item) => item.provider === provider())
+        ?.models.find((item) => item.model === model());
+      if (currentModel) {
+        if (!currentModel.thinking_levels.includes(thinkingLevel())) {
+          setThinkingLevel(currentModel.thinking_levels[0] ?? "");
+        }
+        return;
+      }
+
       const firstProvider = mapped[0];
       const firstModel = firstProvider?.models[0];
       setProvider(firstProvider?.provider ?? "");
       setModel(firstModel?.model ?? "");
       setThinkingLevel(firstModel?.thinking_levels[0] ?? "");
-    }).catch(() => {
+    } catch {
       setProviders([]);
-    });
+    }
+  };
+
+  onSettled(() => {
+    void loadModels();
   });
-
-
 
   return (
     <ChatPromptInput
@@ -64,6 +78,7 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
             setThinkingLevel(levels[0] ?? "");
           }}
           onThinkingSelect={setThinkingLevel}
+          onProvidersRefresh={() => void loadModels()}
         />
       )}
     />

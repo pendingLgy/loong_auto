@@ -1,22 +1,11 @@
+import {Icon} from "./Icon";
+import svg from "./user.svg?raw";
+
 export interface IconProps {
   class?: string;
 }
 
 /** 用户图标。 */
 export function UserIcon(props: IconProps) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="1.75"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      aria-hidden="true"
-      class={props.class}
-    >
-      <circle cx="12" cy="8" r="4" />
-      <path d="M4 21a8 8 0 0 1 16 0" />
-    </svg>
-  );
+  return <Icon svg={svg} class={props.class} />;
 }
