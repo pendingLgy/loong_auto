@@ -3,6 +3,7 @@ import {ChatPromptInput, type ProviderProps} from "@loong/ui";
 
 import {useServerContext} from "../../context/ServerContext";
 import {ModelSelector} from "./ModelSelector";
+import {WorkspaceSelector} from "./WorkspaceSelector";
 
 export interface ComposePromptEditProps {
   conversationId?: string;
@@ -66,6 +67,7 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
       provider={provider()}
       model={model()}
       thinking_level={thinkingLevel()}
+      workspace_view={<WorkspaceSelector />}
       model_view={(
         <ModelSelector
           providers={providers()}

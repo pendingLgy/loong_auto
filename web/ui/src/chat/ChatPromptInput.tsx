@@ -48,6 +48,8 @@ export interface ChatPromptInputProps {
   permissionReadLabel?: string;
   permissionEditLabel?: string;
   permissionFullLabel?: string;
+  /** 工作区选择子组件。 */
+  workspace_view?: JSX.Element;
   /** 模型选择子组件。 */
   model_view?: JSX.Element;
   providers?: ProviderProps[];
@@ -236,6 +238,11 @@ export function ChatPromptInput(props: ChatPromptInputProps) {
                   {props.more_view}
                 </div>
               </Show>
+            </Show>
+            <Show when={props.workspace_view}>
+              <div class="relative min-w-0 shrink">
+                {props.workspace_view}
+              </div>
             </Show>
             <div class="relative shrink-0">
               <button
