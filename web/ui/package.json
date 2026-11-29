@@ -32,7 +32,8 @@
     "@tanstack/solid-virtual": "catalog:",
     "fuzzysort": "catalog:",
     "qr-scanner": "catalog:",
-    "solid-js": "catalog:"
+    "solid-js": "catalog:",
+    "@solid-primitives/event-listener": "catalog:"
   },
   "devDependencies": {
     "@tailwindcss/vite": "catalog:",

@@ -1,4 +1,5 @@
-import {createSignal, Match, Show, Switch} from "solid-js";
+import {createSignal, For, Match, Show, Switch} from "solid-js";
+import {createEventListener} from "@solid-primitives/event-listener";
 import {Dialog} from "@kobalte/core/dialog";
 import type {ProviderProps} from "@loong/ui";
 
@@ -22,10 +23,45 @@ export interface ModelSelectorProps {
 /** 挂载在 ChatPromptInput.model_view 上的模型选择弹窗。 */
 export function ModelSelector(props: ModelSelectorProps) {
   const {t} = useLocaleContext();
-  const [open, setOpen] = createSignal(true);
+  const [open, setOpen] = createSignal(false);
   const [manageView, setManageView] = createSignal(false);
   const [manageLeaving, setManageLeaving] = createSignal(false);
+  const [thinkingOpen, setThinkingOpen] = createSignal(false);
   let contentRef: HTMLDivElement | undefined;
+  let triggerRef: HTMLButtonElement | undefined;
+  let thinkingRef: HTMLDivElement | undefined;
+
+  const currentProvider = () => props.providers.find((item) => item.provider === props.provider)
+    ?? props.providers[0];
+  const currentModel = () => currentProvider()?.models.find((item) => item.model === props.model)
+    ?? currentProvider()?.models[0];
+  const modelText = () => [
+    currentProvider()?.provider_alias || currentProvider()?.provider_name,
+    currentModel()?.model,
+  ].filter(Boolean).join("/") || t("chat.modelPlaceholder", "供应商/模型");
+  const thinkingLevels = () => currentModel()?.thinking_levels ?? [];
+  const thinkingLabel = () => props.thinkingLevel || thinkingLevels()[0] || "";
+
+  createEventListener(
+    () => open() ? document : undefined,
+    "pointerdown",
+    (event) => {
+      const target = event.target as Node;
+      if (contentRef?.contains(target) || triggerRef?.contains(target)) return;
+      setOpen(false);
+    },
+    {capture: true},
+  );
+
+  createEventListener(
+    () => thinkingOpen() ? document : undefined,
+    "pointerdown",
+    (event) => {
+      if (thinkingRef?.contains(event.target as Node)) return;
+      setThinkingOpen(false);
+    },
+    {capture: true},
+  );
 
   const openManagement = () => {
     setManageLeaving(false);
@@ -47,7 +83,71 @@ export function ModelSelector(props: ModelSelectorProps) {
   };
 
   return (
-    <Dialog open={open()} onOpenChange={setOpen} modal>
+    <>
+      <div class="flex min-w-0 items-center gap-1">
+        <button
+          ref={triggerRef}
+          type="button"
+          onClick={() => setOpen((value) => !value)}
+          aria-label={modelText()}
+          aria-haspopup="dialog"
+          aria-expanded={open() ? "true" : "false"}
+          title={modelText()}
+          class="inline-flex h-9 max-w-100 min-w-0 items-center gap-1 rounded-lg px-2 text-[11px] text-slate-500 outline-none transition hover:bg-slate-100 hover:text-slate-700 focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+        >
+          <span class="truncate">{modelText()}</span>
+          <span class="shrink-0 text-[9px] opacity-60" aria-hidden="true">▾</span>
+        </button>
+
+        <Show when={thinkingLevels().length}>
+          <div ref={thinkingRef} class="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setThinkingOpen((value) => !value)}
+              aria-label={thinkingLabel()}
+              aria-haspopup="menu"
+              aria-expanded={thinkingOpen() ? "true" : "false"}
+              title={thinkingLabel()}
+              class="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-[11px] text-slate-500 outline-none transition hover:bg-slate-100 hover:text-slate-700 focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            >
+              {thinkingLabel()}
+              <span class="text-[9px] opacity-60" aria-hidden="true">▾</span>
+            </button>
+            <Show when={thinkingOpen()}>
+              <div
+                class="fixed inset-0 z-[55]"
+                aria-hidden="true"
+                onClick={() => setThinkingOpen(false)}
+              />
+              <div
+                role="menu"
+                class="absolute bottom-full left-1/2 z-[60] mb-1 w-24 -translate-x-1/2 rounded-lg border border-slate-200 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
+              >
+                <For each={thinkingLevels()}>
+                  {(level) => (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        props.onThinkingSelect(level);
+                        setThinkingOpen(false);
+                      }}
+                      class="flex h-8 w-full items-center justify-between rounded-md px-2 text-left text-[12px] text-slate-600 outline-none transition hover:bg-slate-100 focus-visible:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                    >
+                      <span>{level}</span>
+                      <Show when={thinkingLabel() === level}>
+                        <span class="text-indigo-500" aria-hidden="true">✓</span>
+                      </Show>
+                    </button>
+                  )}
+                </For>
+              </div>
+            </Show>
+          </div>
+        </Show>
+      </div>
+
+      <Dialog open={open()} onOpenChange={setOpen} modal>
       <Dialog.Portal>
         <Dialog.Overlay class="fixed inset-0 z-[90] bg-slate-950/50 backdrop-blur-sm" />
         <Dialog.Content
@@ -144,6 +244,7 @@ export function ModelSelector(props: ModelSelectorProps) {
           </Switch>
         </Dialog.Content>
       </Dialog.Portal>
-    </Dialog>
+      </Dialog>
+    </>
   );
 }

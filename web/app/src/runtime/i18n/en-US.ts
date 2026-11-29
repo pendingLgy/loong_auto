@@ -36,6 +36,7 @@ export const enUS = {
   "chat.conversationHint": "This conversation is loaded from the route parameter.",
   "chat.emptyTitle": "Start a new conversation",
   "chat.emptyDescription": "Enter a prompt below to start chatting with the model.",
+  "chat.modelPlaceholder": "Supplier/model",
   "chat.prompt": "Prompt",
   "chat.promptPlaceholder": "Enter a prompt…",
   "chat.send": "Send",

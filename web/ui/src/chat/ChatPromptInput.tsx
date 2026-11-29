@@ -1,7 +1,8 @@
 import {createSignal, For, Show} from "solid-js";
+import {createEventListener} from "@solid-primitives/event-listener";
 import type {JSX} from "@solidjs/web";
 
-import {PauseIcon, PlusIcon, SendIcon} from "../assets/icons";
+import {PauseIcon, SendIcon} from "../assets/icons";
 import {useUiI18n} from "../i18n";
 
 
@@ -65,39 +66,8 @@ export interface ChatPromptInputProps {
 export function ChatPromptInput(props: ChatPromptInputProps) {
   const {t} = useUiI18n();
   const [hasContent, setHasContent] = createSignal(false);
-  const [attachMenuOpen, setAttachMenuOpen] = createSignal(false);
   const [permissionMenuOpen, setPermissionMenuOpen] = createSignal(false);
-  const [modelMenuOpen, setModelMenuOpen] = createSignal(false);
-  const providers = () => props.providers ?? [];
-  const currentProvider = () => providers().find((item) => item.provider === props.provider)
-    ?? providers()[0];
-  const currentModel = () => currentProvider()?.models.find((item) => item.model === props.model)
-    ?? currentProvider()?.models[0];
-  const [thinkingMenuOpen, setThinkingMenuOpen] = createSignal(false);
-  const [selectedThinkingLevel, setSelectedThinkingLevel] = createSignal<string | null>(
-    props.thinking_level && (currentModel()?.thinking_levels ?? []).includes(props.thinking_level)
-      ? props.thinking_level : null,
-  );
-  const thinkingLevels = () => currentModel()?.thinking_levels ?? [];
-  const thinkingLevel = () => {
-    const selected = selectedThinkingLevel();
-    return selected && thinkingLevels().includes(selected)
-      ? selected : thinkingLevels()[0] ?? "";
-  };
-  const providerName = () => {
-    const provider = currentProvider();
-    return provider?.provider_alias
-      || provider?.provider_name
-      || provider?.provider
-      || props.provider;
-  };
-
-  const modelName = () => currentModel()?.model || props.model;
-
-  const modelText = () => [providerName(), modelName()]
-    .filter(Boolean)
-    .join("/") || t("chat.modelPlaceholder", "供应商/模型");
-
+  let permissionRef: HTMLDivElement | undefined;
   const [internalPermission, setInternalPermission] = createSignal<ChatPermission>(props.defaultPermission ?? "read");
   const permission = () => props.permission ?? internalPermission();
   const permissionOptions = () => [
@@ -112,6 +82,16 @@ export function ChatPromptInput(props: ChatPromptInputProps) {
     props.onPermissionChange?.(value);
     setPermissionMenuOpen(false);
   };
+
+  createEventListener(
+    () => permissionMenuOpen() ? document : undefined,
+    "pointerdown",
+    (event) => {
+      if (permissionRef?.contains(event.target as Node)) return;
+      setPermissionMenuOpen(false);
+    },
+    {capture: true},
+  );
   let editor: HTMLDivElement | undefined;
 
   const readText = () => editor?.innerText.trim() ?? "";
@@ -212,45 +192,20 @@ export function ChatPromptInput(props: ChatPromptInputProps) {
         <div class="flex min-h-9 items-center justify-between gap-2">
           <div class="flex min-w-0 flex-1 items-center gap-1">
             <Show when={props.more_view}>
-              <button
-                type="button"
-                onClick={() => {
-                  setPermissionMenuOpen(false);
-                  setAttachMenuOpen((open) => !open);
-                }}
-                aria-label={t("common.more", "更多")}
-                aria-haspopup="menu"
-                aria-expanded={attachMenuOpen() ? "true" : "false"}
-                title={t("common.more", "更多")}
-                class="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-500 outline-none transition hover:bg-slate-100 hover:text-slate-700 focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-              >
-                <PlusIcon
-                  class={`h-4 w-4 transition-transform ${attachMenuOpen() ? "rotate-45" : ""}`}/>
-              </button>
-              <Show when={attachMenuOpen()}>
-                <div
-                  class="fixed inset-0 z-[55]"
-                  aria-hidden="true"
-                  onClick={() => setAttachMenuOpen(false)}
-                />
-                <div
-                  class="absolute bottom-full left-0 z-[60] mb-2 min-w-40 rounded-lg border border-slate-200 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-slate-900">
-                  {props.more_view}
-                </div>
-              </Show>
+              <div class="relative min-w-0 shrink">
+                {props.more_view}
+              </div>
             </Show>
             <Show when={props.workspace_view}>
               <div class="relative min-w-0 shrink">
                 {props.workspace_view}
               </div>
             </Show>
-            <div class="relative shrink-0">
+
+            <div ref={permissionRef} class="relative shrink-0">
               <button
                 type="button"
-                onClick={() => {
-                  setAttachMenuOpen(false);
-                  setPermissionMenuOpen((open) => !open);
-                }}
+                onClick={() => setPermissionMenuOpen((open) => !open)}
                 aria-label={props.permissionLabel ?? t("chat.permission", "操作权限")}
                 aria-haspopup="menu"
                 aria-expanded={permissionMenuOpen() ? "true" : "false"}
@@ -289,86 +244,13 @@ export function ChatPromptInput(props: ChatPromptInputProps) {
                 </div>
               </Show>
             </div>
+
             <Show when={props.model_view}>
               <div class="relative min-w-0 shrink">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAttachMenuOpen(false);
-                    setPermissionMenuOpen(false);
-                    setThinkingMenuOpen(false);
-                    setModelMenuOpen((open) => !open);
-                  }}
-                  aria-label={modelText()}
-                  aria-haspopup="menu"
-                  aria-expanded={modelMenuOpen() ? "true" : "false"}
-                  title={modelText()}
-                  class="inline-flex h-9 max-w-36 min-w-0 items-center gap-1 rounded-lg px-2 text-[11px] text-slate-500 outline-none transition hover:bg-slate-100 hover:text-slate-700 focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                >
-                  <span class="truncate">{modelText()}</span>
-                  <span class="shrink-0 text-[9px] opacity-60" aria-hidden="true">▾</span>
-                </button>
-                <Show when={modelMenuOpen()}>
-                  <div
-                    class="absolute"
-                    onClick={() => setModelMenuOpen(false)}
-                  >
-                    {props.model_view}
-                  </div>
-                </Show>
+                {props.model_view}
               </div>
-
-              <Show when={currentModel()?.thinking && thinkingLevels().length}>
-                <div class="relative shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAttachMenuOpen(false);
-                      setPermissionMenuOpen(false);
-                      setModelMenuOpen(false);
-                      setThinkingMenuOpen((open) => !open);
-                    }}
-                    aria-label={thinkingLevel()}
-                    aria-haspopup="menu"
-                    aria-expanded={thinkingMenuOpen() ? "true" : "false"}
-                    title={thinkingLevel()}
-                    class="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-[11px] text-slate-500 outline-none transition hover:bg-slate-100 hover:text-slate-700 focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                  >
-                    {thinkingLevel()}
-                  </button>
-                  <Show when={thinkingMenuOpen()}>
-                    <div
-                      class="fixed inset-0 z-[55]"
-                      aria-hidden="true"
-                      onClick={() => setThinkingMenuOpen(false)}
-                    />
-                    <div
-                      role="menu"
-                      class="absolute bottom-full left-1/2 z-[60] mb-1 w-24 -translate-x-1/2 rounded-lg border border-slate-200 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
-                    >
-                      <For each={thinkingLevels()}>
-                        {(level) => (
-                          <button
-                            type="button"
-                            role="menuitem"
-                            onClick={() => {
-                              setSelectedThinkingLevel(level);
-                              setThinkingMenuOpen(false);
-                            }}
-                            class="flex h-8 w-full items-center justify-between rounded-md px-2 text-left text-[12px] text-slate-600 outline-none transition hover:bg-slate-100 focus-visible:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-                          >
-                            <span>{level}</span>
-                            <Show when={thinkingLevel() === level}>
-                              <span class="text-indigo-500" aria-hidden="true">✓</span>
-                            </Show>
-                          </button>
-                        )}
-                      </For>
-                    </div>
-                  </Show>
-                </div>
-              </Show>
             </Show>
+
           </div>
 
           <button
