@@ -2,7 +2,7 @@ import {createSignal, For, Show} from "solid-js";
 import {createEventListener} from "@solid-primitives/event-listener";
 import type {JSX} from "@solidjs/web";
 
-import {PauseIcon, SendIcon} from "../assets/icons";
+import {CloseIcon, PauseIcon, SendIcon} from "../assets/icons";
 import {useUiI18n} from "../i18n";
 
 
@@ -149,15 +149,15 @@ export function ChatPromptInput(props: ChatPromptInputProps) {
               {(attachment) => (
                 <span
                   class="inline-flex max-w-48 items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                  <span class="min-w-0 truncate">{attachment.name}</span>
+                  <span class="min-w-0 truncate leading-none">{attachment.name}</span>
                   <Show when={props.onRemoveAttachment}>
                     <button
                       type="button"
                       aria-label={t("chat.removeAttachment", "移除 {name}", {name: attachment.name})}
                       onClick={() => props.onRemoveAttachment?.(attachment.id)}
-                      class="shrink-0 text-slate-400 outline-none transition hover:text-slate-700 focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:hover:text-slate-200"
+                      class="inline-flex h-4 w-4 shrink-0 items-center justify-center text-slate-400 outline-none transition hover:text-slate-700 focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:hover:text-slate-200"
                     >
-                      ✕
+                      <CloseIcon class="h-3.5 w-3.5" />
                     </button>
                   </Show>
                 </span>

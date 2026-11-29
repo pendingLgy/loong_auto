@@ -1,4 +1,5 @@
 export {CheckIcon} from "./CheckIcon";
+export {CloseIcon} from "./CloseIcon";
 export {Icon, type IconProps} from "./Icon";
 export {ChevronRightIcon} from "./ChevronRightIcon";
 export {CopyIcon} from "./CopyIcon";

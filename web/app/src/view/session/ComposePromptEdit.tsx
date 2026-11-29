@@ -1,8 +1,9 @@
 import {createSignal, onSettled} from "solid-js";
-import {ChatPromptInput, type ProviderProps} from "@loong/ui";
+import {ChatPromptInput, type ChatAttachment, type ProviderProps} from "@loong/ui";
 
 import {useServerContext} from "../../context/ServerContext";
 import {ModelSelector} from "./ModelSelector";
+import {MoreMenu} from "./MoreMenu";
 import {WorkspaceSelector} from "./WorkspaceSelector";
 
 export interface ComposePromptEditProps {
@@ -16,6 +17,17 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
   const [provider, setProvider] = createSignal("");
   const [model, setModel] = createSignal("");
   const [thinkingLevel, setThinkingLevel] = createSignal("");
+  const [attachments, setAttachments] = createSignal<ChatAttachment[]>([]);
+
+  const addFiles = (files: File[]) => {
+    setAttachments((current) => [
+      ...current,
+      ...files.map((file) => ({
+        id: crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+        name: file.name,
+      })),
+    ]);
+  };
 
   const loadModels = async () => {
     try {
@@ -67,6 +79,10 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
       provider={provider()}
       model={model()}
       thinking_level={thinkingLevel()}
+      attachments={attachments()}
+      onRemoveAttachment={(id) => setAttachments((current) =>
+        current.filter((attachment) => attachment.id !== id))}
+      more_view={<MoreMenu onFiles={addFiles} />}
       workspace_view={<WorkspaceSelector />}
       model_view={(
         <ModelSelector
