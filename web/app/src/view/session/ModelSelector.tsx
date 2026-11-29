@@ -31,10 +31,8 @@ export function ModelSelector(props: ModelSelectorProps) {
   let triggerRef: HTMLButtonElement | undefined;
   let thinkingRef: HTMLDivElement | undefined;
 
-  const currentProvider = () => props.providers.find((item) => item.provider === props.provider)
-    ?? props.providers[0];
-  const currentModel = () => currentProvider()?.models.find((item) => item.model === props.model)
-    ?? currentProvider()?.models[0];
+  const currentProvider = () => props.providers.find((item) => item.provider === props.provider);
+  const currentModel = () => currentProvider()?.models.find((item) => item.model === props.model);
   const modelText = () => [
     currentProvider()?.provider_alias || currentProvider()?.provider_name,
     currentModel()?.model,

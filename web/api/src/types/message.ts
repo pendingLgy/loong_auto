@@ -15,6 +15,7 @@ export interface MessageResponse {
 }
 
 export interface MessageListRequest {
+  session_id: string;
   page?: number;
   page_size?: number;
 }

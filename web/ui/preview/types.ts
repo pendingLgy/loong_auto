@@ -1,4 +1,4 @@
-export type PreviewKey = "menu" | "workspace" | "chat" | "theme";
+export type PreviewKey = "menu" | "workspace" | "chat" | "message" | "theme";
 
 export type MenuCategory = "basic" | "default" | "states" | "custom" | "nested" | "props";
 

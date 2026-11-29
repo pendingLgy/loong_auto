@@ -11,7 +11,6 @@ export const EVENT_ENDPOINTS = {
   ),
   submit: defineEndpoint<
     {
-      clientId: string;
       sessionId: string;
       request: AddMessageRequest;
       headers?: EventSubmitHeadersRequest;

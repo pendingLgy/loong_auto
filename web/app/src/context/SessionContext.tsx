@@ -3,6 +3,10 @@ import type {SessionResponse} from "@loong/web-api";
 
 import {createSimpleContext} from "./ContextHelper";
 import {useServerContext} from "./ServerContext";
+import {useLoginContext} from "./LoginContext";
+import {createChatExecutor, type ChatExecutor} from "../runtime/session";
+import {readAuthSession} from "../store/auth";
+import {readServerConfig} from "../store/server";
 
 export interface SessionContextValue {
   sessionItems: Accessor<SessionResponse[]>;
@@ -10,13 +14,36 @@ export interface SessionContextValue {
   sessionError: Accessor<string | null>;
   sessionLoadFunc: (workspaceId: string) => Promise<void>;
   sessionClearFunc: () => void;
+  sessionChatExecutor: ChatExecutor;
 }
 
 const sessionCtx = createSimpleContext<SessionContextValue>({
   name: "SessionContext",
   gate: true,
   init: () => {
-    const {serverApiClient} = useServerContext();
+    const {serverApiClient, serverUrl} = useServerContext();
+    const {loginUser} = useLoginContext();
+
+    const sessionChatExecutor = createChatExecutor({
+      apiClient: () => serverApiClient(),
+      serverUrl: () => serverUrl(),
+      identity: () => {
+        const user = loginUser();
+        return {tenantId: user?.tenant_id ?? "", userId: user?.id ?? ""};
+      },
+      headers: () => {
+        const auth = readAuthSession();
+        const config = readServerConfig();
+        const headers: Record<string, string> = {
+          Origin: window.location.origin,
+        };
+        if (auth?.access_token) headers.Authorization = `Bearer ${auth.access_token}`;
+        if (auth?.user_token) headers["X-User-Token"] = auth.user_token;
+        if (config?.security_token) headers["X-Security-Token"] = config.security_token;
+        return headers;
+      },
+    });
+
     const [sessionItems, setSessionItems] = createSignal<SessionResponse[]>([]);
     const [sessionLoading, setSessionLoading] = createSignal(false);
     const [sessionError, setSessionError] = createSignal<string | null>(null);
@@ -59,6 +86,7 @@ const sessionCtx = createSimpleContext<SessionContextValue>({
 
     onCleanup(() => {
       requestId += 1;
+      sessionChatExecutor.stop();
     });
 
     return {
@@ -67,6 +95,7 @@ const sessionCtx = createSimpleContext<SessionContextValue>({
       sessionError,
       sessionLoadFunc,
       sessionClearFunc,
+      sessionChatExecutor,
     };
   },
 });

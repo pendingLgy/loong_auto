@@ -7,6 +7,7 @@ import { ChatUserMessagePreview } from "./components/chat/ChatUserMessagePreview
 import { MenuPreview } from "./components/menu/MenuPreview";
 import { PreviewNav } from "./components/nav/PreviewNav";
 import { ThemePreview } from "./components/theme/ThemePreview";
+import { MessageTipsPreview } from "./components/messages/MessageTipsPreview";
 import { WorkspaceDoc } from "./components/workspace/WorkspaceDoc";
 import { WorkspaceErrorPreview } from "./components/workspace/WorkspaceErrorPreview";
 import { WorkspacePreview } from "./components/workspace/WorkspacePreview";
@@ -36,7 +37,7 @@ export function App() {
     document.documentElement.classList.contains("dark"),
   );
   const saved = readSelection();
-  const active = saved?.active && ["menu", "workspace", "chat", "theme"].includes(saved.active)
+  const active = saved?.active && ["menu", "workspace", "chat", "message", "theme"].includes(saved.active)
     ? saved.active : "menu";
   const category = saved?.category
     && ["basic", "default", "states", "custom", "nested", "props"].includes(saved.category)
@@ -141,6 +142,10 @@ export function App() {
             <Show when={chatViewState() === "input"}>
               <ChatPromptInputPreview />
             </Show>
+          </Show>
+
+          <Show when={activeState() === "message"}>
+            <MessageTipsPreview />
           </Show>
 
           <Show when={activeState() === "theme"}>

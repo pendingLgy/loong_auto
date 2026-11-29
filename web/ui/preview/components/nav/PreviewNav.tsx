@@ -141,6 +141,15 @@ export function PreviewNav(props: PreviewNavProps) {
 
         <button
           type="button"
+          onClick={() => props.onActiveChange("message")}
+          aria-current={props.active === "message" ? "page" : undefined}
+          class={itemClass(props.active === "message")}
+        >
+          MessageTips
+        </button>
+
+        <button
+          type="button"
           onClick={() => props.onActiveChange("theme")}
           aria-current={props.active === "theme" ? "page" : undefined}
           class={itemClass(props.active === "theme")}

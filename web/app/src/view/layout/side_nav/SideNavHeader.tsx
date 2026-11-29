@@ -9,7 +9,6 @@ import { ThemeIcon } from "../../../assets/icons/ThemeIcon";
 import { useGlobalContext } from "../../../context/GlobalContext";
 import { useLocaleContext } from "../../../context/LocaleContext";
 import { useServerContext } from "../../../context/ServerContext";
-import { EVENT_NAMES, serverEvents } from "../../../event";
 import { useSideNavContext } from "../../../context/SideNavContext";
 
 

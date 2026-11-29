@@ -1,5 +1,6 @@
 export const enUS = {
   "common.more": "More",
+  "common.close": "Close",
   "chat.emptyTitle": "Start a new conversation",
   "chat.emptyDescription": "Enter a prompt below to start chatting with the model.",
   "chat.prompt": "Prompt",

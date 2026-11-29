@@ -5,3 +5,5 @@ export {UiI18nProvider, useUiI18n, type UiLocale, type UiMessageKey, type UiTran
 export {ChatUserMessage, type ChatUserMessageProps} from "./chat/ChatUserMessage";
 export {ChatAssistantMessage, type ChatApprovalFile, type ChatApprovalStatus, type ChatAssistantMessageProps, type ChatTool} from "./chat/ChatAssistantMessage";
 export {ChatMarkdown, type ChatMarkdownProps} from "./chat/ChatMarkdown";
+
+export {MessageTips, type MessageTipsProps, type MessageTipsType} from "./messages/MessageTips";

@@ -32,10 +32,7 @@ export function ChatPanel(props: ChatPanelProps) {
 
       setLoading(true);
       setError(null);
-      void serverApiClient().message.list({
-        sessionId: conversationId,
-        params: {page: 1, page_size: 100},
-      }).then((result) => {
+      void serverApiClient().message.list({session_id: conversationId, page: 1, page_size: 100}).then((result) => {
         if (currentRequest === requestId) setMessages(result.rows ?? []);
       }).catch((reason) => {
         if (currentRequest === requestId) {
