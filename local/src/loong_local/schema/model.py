@@ -6,6 +6,7 @@ from loong_contracts.common.tool_constant import ToolTaskStatus
 from pydantic import BaseModel, ConfigDict, Field
 
 from loong_local.commons.constant import WorkspaceModelType
+from loong_local.schema.request import BigIntId
 
 
 class PendingToolTaskModel(BaseModel):
@@ -36,6 +37,7 @@ class SessionConfigModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     session_id: str = Field(description="业务会话ID")
+    workspace_id: BigIntId = Field(description="工作目录id")
     workspace_mode: WorkspaceModelType = Field(default=WorkspaceModelType.READ_ONLY, description="放行模式")
     workspaces: list[str] = Field(default_factory=list, description="允许的工作目录列表")
     created_at: datetime | None = Field(default=None, description="创建时间")

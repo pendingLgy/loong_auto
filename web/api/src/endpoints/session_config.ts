@@ -6,19 +6,25 @@ import type {
 } from "../types";
 
 export const SESSION_CONFIG_ENDPOINTS = {
-  get: defineEndpoint<void, SessionConfigResponse>(
+  get: defineEndpoint<{sessionId: string}, SessionConfigResponse>(
     "GET",
     "/api/session-configs/{sessionId}",
   ),
-  save: defineEndpoint<SessionConfigSaveRequest, SessionConfigResponse>(
+  save: defineEndpoint<
+    {sessionId: string; request: SessionConfigSaveRequest},
+    SessionConfigResponse
+  >(
     "PUT",
     "/api/session-configs/{sessionId}",
   ),
-  update: defineEndpoint<SessionConfigUpdateRequest, SessionConfigResponse>(
+  update: defineEndpoint<
+    {sessionId: string; request: SessionConfigUpdateRequest},
+    SessionConfigResponse
+  >(
     "PATCH",
     "/api/session-configs/{sessionId}",
   ),
-  remove: defineEndpoint<void, void>(
+  remove: defineEndpoint<{sessionId: string}, void>(
     "DELETE",
     "/api/session-configs/{sessionId}",
   ),

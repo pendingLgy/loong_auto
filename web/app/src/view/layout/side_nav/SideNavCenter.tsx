@@ -2,7 +2,7 @@ import {createEffect, createMemo, createSignal, onSettled, Show} from "solid-js"
 import {useNavigate} from "@solidjs/router";
 
 import {Menu, type MenuItem, type WorkspaceSaveData} from "@loong/ui";
-import type {WorkspaceResponse} from "@loong/web-api";
+import type {SessionResponse, WorkspaceResponse} from "@loong/web-api";
 
 import {MoreIcon} from "../../../assets/icons/MoreIcon";
 import {PlusIcon} from "../../../assets/icons/PlusIcon";
@@ -22,6 +22,7 @@ export function SideNavCenter() {
   const navigate = useNavigate();
   const [workspaceValue, setWorkspaceValue] = createSignal("");
   const [workspaces, setWorkspaces] = createSignal<WorkspaceResponse[]>([]);
+  const [sessionsByWorkspace, setSessionsByWorkspace] = createSignal<Record<string, SessionResponse[]>>({});
   const [workspaceLoading, setWorkspaceLoading] = createSignal(false);
   const [workspaceError, setWorkspaceError] = createSignal<string | null>(null);
   const [projectOpen, setProjectOpen] = createSignal(false);
@@ -34,6 +35,10 @@ export function SideNavCenter() {
     return {
       key: workspace.id,
       itemClass: "group relative",
+      children: (sessionsByWorkspace()[workspace.id] ?? []).map((session) => ({
+        key: `session:${session.session_id || session.id}`,
+        label: session.session_title?.trim() || session.session_id || session.id,
+      })),
       slot: (
         <span class="flex w-full min-w-0 items-center gap-2">
           <span class="min-w-0 flex-1 truncate">{label}</span>
@@ -113,6 +118,7 @@ export function SideNavCenter() {
   const loadWorkspaces = async () => {
     if (!loginSession()) {
       setWorkspaces([]);
+      setSessionsByWorkspace({});
       setWorkspaceValue("");
       sessionClearFunc();
       return;
@@ -126,11 +132,23 @@ export function SideNavCenter() {
       const next = rows.some((workspace) => workspace.id === workspaceValue())
         ? workspaceValue() : rows[0]?.id ?? "";
       setWorkspaceValue(next);
+
+      const sessionEntries = await Promise.all(rows.map(async (workspace) => {
+        const sessions = await serverApiClient().session.list({
+          workspace_id: workspace.id,
+          page: 1,
+          page_size: 100,
+        });
+        return [workspace.id, sessions.rows ?? []] as const;
+      }));
+      setSessionsByWorkspace(Object.fromEntries(sessionEntries));
     } catch (reason) {
       setWorkspaceError(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setWorkspaceLoading(false);
     }
+
+    
   };
 
   let mounted = false;
@@ -149,6 +167,7 @@ export function SideNavCenter() {
       if (initial || !mounted) return;
       if (!value) {
         setWorkspaces([]);
+        setSessionsByWorkspace({});
         setWorkspaceValue("");
         sessionClearFunc();
         setWorkspaceError(null);
@@ -241,6 +260,10 @@ export function SideNavCenter() {
               items={untrack(() => workspaceItems())}
               value={untrack(() => workspaceValue())}
               onSelect={(id) => {
+                if (id.startsWith("session:")) {
+                  navigate(`/chat/${id.slice("session:".length)}`);
+                  return;
+                }
                 setWorkspaceValue(id);
                 void sessionLoadFunc(id);
               }}

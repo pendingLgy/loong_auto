@@ -1,4 +1,4 @@
-import {For, Show, createSignal, onSettled} from "solid-js";
+import {For, Show, createEffect, createSignal, onSettled} from "solid-js";
 import {createEventListener} from "@solid-primitives/event-listener";
 import type {WorkspaceResponse} from "@loong/web-api";
 
@@ -9,6 +9,8 @@ import {toErrorMessage} from "../../runtime/http_client_wrap";
 import {ProjectDialog} from "../project/ProjectDialog";
 
 export interface WorkspaceSelectorProps {
+  workspaces?: WorkspaceResponse[];
+  value?: string;
   onSelect?: (workspace: WorkspaceResponse) => void;
 }
 
@@ -30,7 +32,10 @@ export function WorkspaceSelector(props: WorkspaceSelectorProps) {
     setError(null);
     try {
       const result = await serverApiClient().workspace.list({page: 1, page_size: 100});
-      setWorkspaces(result.rows ?? []);
+      const rows = result.rows ?? [];
+      setWorkspaces(rows);
+      const match = rows.find((workspace) => workspace.id === props.value);
+      if (match) setSelected(match);
     } catch (reason) {
       setError(toErrorMessage(reason));
     } finally {
@@ -39,8 +44,28 @@ export function WorkspaceSelector(props: WorkspaceSelectorProps) {
   };
 
   onSettled(() => {
+    if (props.workspaces?.length) {
+      setWorkspaces(props.workspaces);
+      return;
+    }
     void load();
   });
+
+  createEffect(
+    () => props.workspaces,
+    (value) => {
+      if (value?.length) setWorkspaces(value);
+    },
+  );
+
+  createEffect(
+    () => props.value,
+    (value: string | undefined) => {
+      if (!value) return;
+      const match = workspaces().find((workspace) => workspace.id === value);
+      if (match) setSelected(match);
+    },
+  );
 
   createEventListener(
     () => open() ? document : undefined,

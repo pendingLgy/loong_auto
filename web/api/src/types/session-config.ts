@@ -5,6 +5,7 @@ export type WorkspaceMode = "read_only" | "workspace_write" | "full";
 /** session_config 接口返回的会话配置。 */
 export interface SessionConfigResponse {
   session_id: string;
+  workspace_id: string;
   workspace_mode: WorkspaceMode;
   workspaces: string[];
   created_at: string | null;

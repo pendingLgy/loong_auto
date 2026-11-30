@@ -2,21 +2,26 @@ import type {ApiClient} from "../http";
 
 /** 本地聊天消息。 */
 export interface LocalChatMessage {
-  id: string;
-  sessionId: string;
+  id: string | null;
+  session_id: string;
+  model: string | null;
+  created: number | null;
   role: string;
-  content: string;
+  finish_reason: string | null;
   status: string;
+  content: string;
+  tool_calls: Array<Record<string, unknown>> | null;
+  tool_call_id: string | null;
   history: boolean;
-  createdAt: string;
+  streaming: boolean;
 }
 
 /** 待发送消息。 */
 export interface PendingChatMessage {
-  messageId: string;
-  sessionId: string;
-  workspaceId: string;
-  sessionTitle: string;
+  message_id: string;
+  session_id: string;
+  workspace_id: string;
+  session_title: string;
   provider: string;
   model: string;
   content: string;
@@ -24,9 +29,9 @@ export interface PendingChatMessage {
 
 /** 入队参数。 */
 export interface EnqueueChatMessage {
-  sessionId: string;
-  workspaceId: string;
-  sessionTitle: string;
+  session_id: string;
+  workspace_id: string;
+  session_title: string;
   provider: string;
   model: string;
   content: string;
@@ -35,9 +40,18 @@ export interface EnqueueChatMessage {
 /** SSE 事件中的消息。 */
 export interface LoopChatMessage {
   id?: string;
+  model?: string;
+  created?: number;
   role?: string;
-  content?: string;
+  raw?: Record<string, unknown>;
+  finish_reason?: string;
   status?: string;
+  input_tokens?: number;
+  output_tokens?: number;
+  total_tokens?: number;
+  content?: string;
+  tool_calls?: Array<Record<string, unknown>>;
+  tool_call_id?: string;
   [key: string]: unknown;
 }
 
@@ -55,8 +69,8 @@ export interface LoopEvent {
 }
 
 export interface ChatIdentity {
-  tenantId: string;
-  userId: string;
+  tenant_id: string;
+  user_id: string;
 }
 
 export interface ChatExecutorOptions {
@@ -64,9 +78,7 @@ export interface ChatExecutorOptions {
   serverUrl: () => string;
   headers?: () => HeadersInit;
   identity: () => ChatIdentity;
-  storage?: Storage;
   onError?: (message: string) => void;
-  onChange?: () => void;
 }
 
 export interface ChatExecutor {
@@ -76,4 +88,26 @@ export interface ChatExecutor {
   isStreaming: () => boolean;
   pendingCount: () => number;
   messages: (sessionId: string) => LocalChatMessage[];
+  subscribe: (sessionId: string, listener: () => void) => () => void;
+}
+
+
+export enum MessageRoles {
+    SYSTEM = "system",
+    USER = "user",
+    ASSISTANT = "assistant",
+    TOOL = "tool",
+}
+
+export enum MessageStatus {
+    CONNECTED = "connected",
+    HEARTBEAT = "heartbeat",
+
+    START = "start",
+    RUNNING = "running",
+    TOOL_CALLING = "tool_calling",
+    TOOL_APPROVAL_REQUIRED = "tool_approval_required",
+    TOOL_CALLED = "tool_called",
+    STOP = "stop",
+    ALL_MESSAGES = "all_messages",
 }

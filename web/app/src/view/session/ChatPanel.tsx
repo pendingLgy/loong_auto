@@ -1,59 +1,224 @@
-import {For, Show, createEffect, createSignal, onCleanup} from "solid-js";
-import type {MessageResponse} from "@loong/web-api";
-import {ChatAssistantMessage, ChatUserMessage} from "@loong/ui";
+import {Accessor, createEffect, createSignal, For, onCleanup, onSettled, Show, createStore, reconcile} from "solid-js";
+
+import type {MessageResponse, WorkspaceResponse} from "@loong/web-api";
+import {ChatAssistantMessage, type ChatPermission, ChatUserMessage} from "@loong/ui";
 
 import {useLocaleContext} from "../../context/LocaleContext";
 import {useServerContext} from "../../context/ServerContext";
+import {useSessionContext} from "../../context/SessionContext";
 import {ComposePromptEdit} from "./ComposePromptEdit";
+import {readSessionConfig} from "../../store/session-config";
+import type {LocalChatMessage} from "../../runtime/session";
+
+
+const messageTime = (value: string | number | null) => {
+    if (!value) return 0;
+    const numeric = Number(value);
+    if (!Number.isNaN(numeric)) {
+      return numeric < 1_000_000_000_000 ? numeric * 1000 : numeric;
+    }
+    const time = Date.parse(String(value));
+    return Number.isNaN(time) ? 0 : time;
+  };
+
+const messageDate = (value: string | number | null) => {
+  const time = messageTime(value);
+  return time ? new Date(time).toISOString() : new Date().toISOString();
+};
+
+interface StreamingAssistantMessageProps {
+  content: string;
+  createdAt: string;
+  streaming: boolean;
+}
+
+/** 按 SSE 增量逐字显示助手消息。 */
+/** 按 SSE 增量逐字显示助手消息。 */
+function StreamingAssistantMessage(props: StreamingAssistantMessageProps) {
+  // 流式开始时若为空则从 "" 开始追赶；已有内容时也从当前起点平滑推进
+  const [shown, setShown] = createSignal(props.streaming ? "" : props.content);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const clearTimer = () => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  };
+
+  createEffect(
+    () => [props.content, props.streaming] as const,
+    ([content, streaming]) => {
+      clearTimer();
+
+      const current = shown();
+
+      // 非流式状态（如历史消息或流已结束），直接完整展示
+      if (!streaming) {
+        if (current !== content) {
+          setShown(content);
+        }
+        return;
+      }
+
+      // 目标文本变短（如重置或切换会话），直接对齐
+      if (content.length < current.length) {
+        setShown(content);
+        return;
+      }
+
+      // 已经追上当前已收到的全部内容，等待下一条 SSE 增量
+      if (current.length >= content.length) {
+        return;
+      }
+
+      const step = () => {
+        const latestContent = props.content;
+        const latestCurrent = shown();
+
+        if (!props.streaming) {
+          setShown(latestContent);
+          clearTimer();
+          return;
+        }
+
+        if (latestContent.length < latestCurrent.length) {
+          setShown(latestContent);
+          clearTimer();
+          return;
+        }
+
+        if (latestCurrent.length < latestContent.length) {
+          // 积压较多时适当加快步长，防止流结束后尾巴拖太久
+          const backlog = latestContent.length - latestCurrent.length;
+          const delta = backlog > 40 ? Math.ceil(backlog / 10) : 1;
+          setShown(latestContent.slice(0, latestCurrent.length + delta));
+          timer = setTimeout(step, 16);
+        } else {
+          clearTimer();
+        }
+      };
+
+      timer = setTimeout(step, 16);
+      onCleanup(clearTimer);
+    },
+  );
+
+  onCleanup(clearTimer);
+
+  return <ChatAssistantMessage content={shown()} createdAt={props.createdAt} />;
+}
 
 export interface ChatPanelProps {
-  conversationId?: string;
+  conversationId: string;
 }
 
 /** 对话主面板；按动态路由中的对话 ID 加载消息。 */
 export function ChatPanel(props: ChatPanelProps) {
   const {t} = useLocaleContext();
   const {serverApiClient} = useServerContext();
-  const [messages, setMessages] = createSignal<MessageResponse[]>([]);
+  const {sessionChatExecutor} = useSessionContext();
+
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
-  let requestId = 0;
+  const [workspace, setWorkspace] = createSignal<WorkspaceResponse>({} as WorkspaceResponse);
+  const [permission, setPermission] = createSignal<ChatPermission>("read");
+  const [provider, setProvider] = createSignal("");
+  const [model, setModel] = createSignal("");
+  const [thinkingLevel, setThinkingLevel] = createSignal("");
+  const [configError, setConfigError] = createSignal<string | null>(null);
+  const [sessionId, setSessionId] = createSignal<string>(props.conversationId);
+
+  const permissionFromMode = (mode: string): ChatPermission =>
+    mode === "full" ? "full" : mode === "workspace_write" ? "edit" : "read";
+
+  const loadSelectedOption = async (sessionId: string) => {
+    setConfigError(null);
+    try {
+      const storeSessionConfig = readSessionConfig(sessionId)
+
+      const sessionConfigResponse = await serverApiClient().sessionConfig.get({sessionId});
+      const workspaceResponse = await serverApiClient().workspace.get({id:sessionConfigResponse.workspace_id});
+
+      setPermission(permissionFromMode(sessionConfigResponse.workspace_mode));
+      setWorkspace(workspaceResponse);
+
+      if (storeSessionConfig) {
+        setProvider(storeSessionConfig.provider);
+        setModel(storeSessionConfig.model);
+        setThinkingLevel(storeSessionConfig.thinking_level)
+      } else {
+        // local db not save
+        setProvider("");
+        setThinkingLevel("")
+      }
+
+    } catch (reason) {
+      setConfigError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
+
+  const loadingHistoryList = async (sessionId: string) => {
+    const messageResponse = await serverApiClient().message.list({
+        session_id: sessionId,
+        page: 1,
+        page_size: 100,
+      })
+
+    // const rows = messageResponse.rows ?? [];
+    // setMessages([...rows].sort((left, right) =>
+    //       messageTime(left.created) - messageTime(right.created)));
+  }
+
+  const [dataReady,setDateReady] = createSignal(false)
+
+  const [messages, setMessages] = createSignal<LocalChatMessage[]>(
+    props.conversationId ? [...(sessionChatExecutor.messages(props.conversationId) ?? [])] : []
+  );
 
   createEffect(
-    () => props.conversationId,
+    () => props.conversationId?.trim() ?? "",
     (conversationId) => {
-      const currentRequest = ++requestId;
       if (!conversationId) {
         setMessages([]);
-        setLoading(false);
-        setError(null);
         return;
       }
 
-      setLoading(true);
-      setError(null);
-      void serverApiClient().message.list({session_id: conversationId, page: 1, page_size: 100}).then((result) => {
-        if (currentRequest === requestId) setMessages(result.rows ?? []);
-      }).catch((reason) => {
-        if (currentRequest === requestId) {
-          setMessages([]);
-          setError(reason instanceof Error ? reason.message : String(reason));
-        }
-      }).finally(() => {
-        if (currentRequest === requestId) setLoading(false);
+      const syncMessages = () => {
+        setMessages([...(sessionChatExecutor.messages(conversationId) ?? [])]);
+      };
+
+      syncMessages();
+      const unsubscribe = sessionChatExecutor.subscribe(conversationId,syncMessages);
+
+      onCleanup(() => {
+        unsubscribe();
       });
-    },
+    }
   );
 
-  onCleanup(() => {
-    requestId += 1;
-  });
+  onSettled(() => {
+    if (!props.conversationId) {
+      return;
+    }
+    setDateReady(false);
+    void Promise.all([
+      loadSelectedOption(props.conversationId),
+      loadingHistoryList(props.conversationId),
+    ])
+      .then(() => {
+        setDateReady(true);
+      })
+      .catch((error) => {
+        console.error("Failed to load conversation data:", error);
+      });
+  })
 
   return (
     <div class="flex h-full min-h-0 flex-col">
       <div class="min-h-0 flex-1 overflow-y-auto p-4">
         <Show
-          when={messages().length}
+          when={dataReady()}
           fallback={(
             <div class="grid h-full place-items-center">
               <div class="grid max-w-md gap-1 text-center">
@@ -77,14 +242,15 @@ export function ChatPanel(props: ChatPanelProps) {
                 message.role === "user"
                   ? (
                     <ChatUserMessage
-                      content={message.content ?? ""}
-                      createdAt={message.created ?? new Date().toISOString()}
+                      content={message.content}
+                      createdAt={messageDate(message.created)}
                     />
                   )
                   : (
-                    <ChatAssistantMessage
-                      content={message.content ?? ""}
-                      createdAt={message.created ?? new Date().toISOString()}
+                    <StreamingAssistantMessage
+                      content={message.content}
+                      createdAt={messageDate(message.created)}
+                      streaming={message.streaming}
                     />
                   )
               )}
@@ -95,7 +261,16 @@ export function ChatPanel(props: ChatPanelProps) {
 
       <div class="shrink-0">
         <div class="mx-auto w-full max-w-3xl">
-          <ComposePromptEdit conversationId={props.conversationId} />
+          <Show when={dataReady()} fallback={<div>加载中...</div>}>
+            <ComposePromptEdit
+              conversationId={sessionId()}
+              selectedWorkspace={workspace()}
+              selectedPermission={permission()}
+              selectedProvider={provider()}
+              selectedModel={model()}
+              selectedThinkingLevel={thinkingLevel()}
+            />
+          </Show>
         </div>
       </div>
     </div>

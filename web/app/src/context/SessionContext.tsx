@@ -1,4 +1,4 @@
-import {type Accessor, createSignal, onCleanup} from "solid-js";
+import {type Accessor, createSignal, onCleanup, onSettled} from "solid-js";
 import type {SessionResponse} from "@loong/web-api";
 
 import {createSimpleContext} from "./ContextHelper";
@@ -29,7 +29,7 @@ const sessionCtx = createSimpleContext<SessionContextValue>({
       serverUrl: () => serverUrl(),
       identity: () => {
         const user = loginUser();
-        return {tenantId: user?.tenant_id ?? "", userId: user?.id ?? ""};
+        return {tenant_id: user?.tenant_id ?? "", user_id: user?.id ?? ""};
       },
       headers: () => {
         const auth = readAuthSession();
@@ -88,6 +88,13 @@ const sessionCtx = createSimpleContext<SessionContextValue>({
       requestId += 1;
       sessionChatExecutor.stop();
     });
+
+    onSettled(() => {
+      const queueSize = sessionChatExecutor.pendingCount()
+      if(queueSize > 0){
+        sessionChatExecutor.start()
+      }
+    })
 
     return {
       sessionItems,

@@ -1,10 +1,10 @@
-import {createSignal, onSettled, Show} from "solid-js";
+import {Accessor, createEffect, createSignal, onSettled, Show} from "solid-js";
 import {useNavigate} from "@solidjs/router";
 import {
-  ChatPromptInput,
-  MessageTips,
   type ChatAttachment,
   type ChatPermission,
+  ChatPromptInput,
+  MessageTips,
   type ProviderProps,
 } from "@loong/ui";
 import type {WorkspaceResponse} from "@loong/web-api";
@@ -16,9 +16,15 @@ import {useServerContext} from "../../context/ServerContext";
 import {ModelSelector} from "./ModelSelector";
 import {MoreMenu} from "./MoreMenu";
 import {WorkspaceSelector} from "./WorkspaceSelector";
+import {saveSessionConfig} from "../../store/session-config";
 
 export interface ComposePromptEditProps {
-  conversationId?: string;
+  conversationId: string;
+  selectedWorkspace: WorkspaceResponse;
+  selectedPermission: ChatPermission;
+  selectedProvider: string;
+  selectedModel: string;
+  selectedThinkingLevel: string;
 }
 
 /** 会话输入区：加载已启用模型并挂载模型 / thinking 选择。 */
@@ -28,15 +34,22 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
   const {sessionChatExecutor} = useSessionContext();
   const {t} = useLocaleContext();
   const navigate = useNavigate();
-  const [providers, setProviders] = createSignal<ProviderProps[]>([]);
-  const [provider, setProvider] = createSignal("");
-  const [model, setModel] = createSignal("");
-  const [thinkingLevel, setThinkingLevel] = createSignal("");
-  const [attachments, setAttachments] = createSignal<ChatAttachment[]>([]);
-  const [workspace, setWorkspace] = createSignal<WorkspaceResponse | null>(null);
-  const [permission, setPermission] = createSignal<ChatPermission>("read");
-  const [sendError, setSendError] = createSignal<string | null>(null);
+
   const [sessionId] = createSignal(props.conversationId ?? crypto.randomUUID());
+
+  const [selectedProvider, setSelectedProvider] = createSignal(props.selectedProvider);
+  const [selectedModel, setSelectedModel] = createSignal(props.selectedModel);
+  const [selectedThinkingLevel, setSelectedThinkingLevel] = createSignal(props.selectedThinkingLevel);
+  const [selectedWorkspace, setSelectedWorkspace] = createSignal<WorkspaceResponse>(props.selectedWorkspace);
+  const [selectedPermission, setSelectedPermission] = createSignal<ChatPermission>(props.selectedPermission ?? "read");
+
+  const [attachments, setAttachments] = createSignal<ChatAttachment[]>([]);
+
+  const [sendError, setSendError] = createSignal<string | null>(null);
+
+  const [workspaces, setWorkspaces] = createSignal<WorkspaceResponse[]>([]);
+  const [providers, setProviders] = createSignal<ProviderProps[]>([]);
+
   let sessionCreated = Boolean(props.conversationId);
 
   const showSendError = (message: string) => {
@@ -45,25 +58,40 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
   };
 
   const sendPrompt = async (content: string) => {
-    const currentWorkspace = workspace();
     const user = loginUser();
+    if (!user) {
+      showSendError(t("login.expired", "登录过期，请重新登录。"));
+      return;
+    }
+    const currentWorkspace = selectedWorkspace();
     if (!currentWorkspace) {
       showSendError(t("chat.workspaceRequired", "请选择工作区"));
       return;
     }
-    if (!permission()) {
+    if (!selectedPermission()) {
       showSendError(t("chat.permissionRequired", "请选择操作权限"));
       return;
     }
-    if (!provider() || !model()) {
+    if (!selectedProvider() || !selectedModel()) {
       showSendError(t("chat.modelRequired", "请选择模型"));
       return;
     }
-    if (!user) return;
 
     const title = content.slice(0, 10) || "New chat";
     if (!sessionCreated) {
       try {
+
+        await serverApiClient().sessionConfig.save({
+          sessionId: sessionId(),
+          request: {
+            workspace_id: currentWorkspace.id,
+            workspace_mode: selectedPermission() === "full"
+              ? "full"
+              : selectedPermission() === "edit" ? "workspace_write" : "read_only",
+            workspaces: currentWorkspace.path,
+          },
+        });
+
         await serverApiClient().session.create({
           session_id: sessionId(),
           session_title: title,
@@ -76,15 +104,23 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
       }
     }
 
-    sessionChatExecutor.start()
+    saveSessionConfig(sessionId(), {
+      workspace_id: selectedWorkspace().id,
+      permission: selectedPermission(),
+      provider: selectedProvider(),
+      model: selectedModel(),
+      thinking_level: selectedThinkingLevel(),
+    })
+
     sessionChatExecutor.enqueue({
-      sessionId: sessionId(),
-      workspaceId: currentWorkspace.id,
-      sessionTitle: title,
-      provider: provider(),
-      model: model(),
+      session_id: sessionId(),
+      workspace_id: currentWorkspace.id,
+      session_title: title,
+      provider: selectedProvider(),
+      model: selectedModel(),
       content,
     });
+
     if (props.conversationId !== sessionId()) {
       navigate(`/chat/${sessionId()}`, {replace: !props.conversationId});
     }
@@ -119,35 +155,19 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
         .filter((item) => item.models.length > 0);
 
       setProviders(mapped);
-
-      const currentModel = mapped
-        .find((item) => item.provider === provider())
-        ?.models.find((item) => item.model === model());
-      if (currentModel) {
-        if (!currentModel.thinking_levels.includes(thinkingLevel())) {
-          setThinkingLevel(currentModel.thinking_levels[0] ?? "");
-        }
-        return;
-      }
-
-      if (!props.conversationId) {
-        setProvider("");
-        setModel("");
-        setThinkingLevel("");
-        return;
-      }
-
-      const firstProvider = mapped[0];
-      const firstModel = firstProvider?.models[0];
-      setProvider(firstProvider?.provider ?? "");
-      setModel(firstModel?.model ?? "");
-      setThinkingLevel(firstModel?.thinking_levels[0] ?? "");
     } catch {
       setProviders([]);
     }
   };
 
+  const loadWorkSpaces = async () => {
+    const result = await serverApiClient().workspace.list({page: 1, page_size: 100});
+    const rows = result.rows ?? [];
+    setWorkspaces(rows);
+  }
+
   onSettled(() => {
+    void loadWorkSpaces();
     void loadModels();
   });
 
@@ -164,33 +184,37 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
         )}
       </Show>
       <ChatPromptInput
-      providers={providers()}
-      provider={provider()}
-      model={model()}
-      thinking_level={thinkingLevel()}
-      attachments={attachments()}
-      onRemoveAttachment={(id) => setAttachments((current) =>
-        current.filter((attachment) => attachment.id !== id))}
-      onSend={(content) => void sendPrompt(content)}
-      permission={permission()}
-      onPermissionChange={setPermission}
-      more_view={<MoreMenu onFiles={addFiles} />}
-      workspace_view={<WorkspaceSelector onSelect={setWorkspace} />}
-      model_view={(
-        <ModelSelector
-          providers={providers()}
-          provider={provider()}
-          model={model()}
-          thinkingLevel={thinkingLevel()}
-          onModelSelect={(providerId, modelId, levels) => {
-            setProvider(providerId);
-            setModel(modelId);
-            setThinkingLevel(levels[0] ?? "");
-          }}
-          onThinkingSelect={setThinkingLevel}
-          onProvidersRefresh={() => void loadModels()}
-        />
-      )}
+        providers={providers()}
+        provider={selectedProvider()}
+        model={selectedModel()}
+        thinking_level={selectedThinkingLevel()}
+        attachments={attachments()}
+        onRemoveAttachment={(id) => setAttachments((current) =>
+          current.filter((attachment) => attachment.id !== id))}
+        onSend={(content) => void sendPrompt(content)}
+        permission={selectedPermission()}
+        onPermissionChange={setSelectedPermission}
+        more_view={<MoreMenu onFiles={addFiles}/>}
+        workspace_view={<WorkspaceSelector
+          workspaces={workspaces()}
+          value={selectedWorkspace()?.id}
+          onSelect={setSelectedWorkspace}
+        />}
+        model_view={(
+          <ModelSelector
+            providers={providers()}
+            provider={selectedProvider()}
+            model={selectedModel()}
+            thinkingLevel={selectedThinkingLevel()}
+            onModelSelect={(providerId, modelId, levels) => {
+              setSelectedProvider(providerId);
+              setSelectedModel(modelId);
+              setSelectedThinkingLevel(levels[0] ?? "");
+            }}
+            onThinkingSelect={setSelectedThinkingLevel}
+            onProvidersRefresh={() => void loadModels()}
+          />
+        )}
       />
     </div>
   );

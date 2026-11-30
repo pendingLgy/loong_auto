@@ -7,6 +7,7 @@ from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, HTTPException, Request
 from loong_contracts.response import BaseResponse
 from loong_contracts.utils import Response
+from loong_local.commons.constant import WorkspaceModelType
 
 from loong_local.schema.model import SessionConfigModel
 from loong_local.schema.request import SessionConfigSaveRequest, SessionConfigUpdateRequest
@@ -27,8 +28,7 @@ async def get_session_config(
         session_config_service: SessionConfigService = Depends(Provide["SessionConfigService"]),
 ):
     config = await session_config_service.get(session_id, user_token=request.state.user_token)
-    if config is None:
-        raise HTTPException(status_code=404, detail=f"会话配置不存在：{session_id}")
+
     return Response.ok(request, config)
 
 
@@ -44,7 +44,7 @@ async def save_session_config(
         session_id,
         user_token=request.state.user_token,
         workspace_id=body.workspace_id,
-        policy_model=WorkspaceMode(body.workspace_mode.value),
+        policy_model=WorkspaceModelType(body.workspace_mode.value),
         workspaces=body.workspaces,
     )
     return Response.ok(request, saved)
@@ -69,7 +69,7 @@ async def update_session_config(
         session_id,
         user_token=request.state.user_token,
         workspace_id=0,
-        policy_model=WorkspaceMode(mode),
+        policy_model=WorkspaceModelType(mode),
         workspaces=workspaces,
     )
     return Response.ok(request, saved)

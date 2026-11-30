@@ -7,6 +7,7 @@ from loong_contracts.utils.datetime_util import utcnow
 from sqlalchemy import delete, insert, select, update
 
 from loong_local import schema
+from loong_local.commons.constant import WorkspaceModelType
 from loong_local.db import AsyncSqliteDB
 from loong_local.schema.model import SessionConfigModel
 from loong_local.tools.security import WorkspaceMode, WorkspacePolicy
@@ -52,7 +53,7 @@ class SessionConfigService:
             *,
             user_token: str,
             workspace_id: int,
-            policy_model: WorkspaceMode,
+            policy_model: WorkspaceModelType,
             workspaces: Sequence[str | Path],
     ) -> SessionConfigModel:
         if not session_id:
@@ -87,7 +88,6 @@ class SessionConfigService:
                     )
                 )
             else:
-                existing["created_at"]
                 await session.execute(
                     update(self.session_configs_table)
                     .where(
@@ -100,8 +100,9 @@ class SessionConfigService:
                 )
 
         return SessionConfigModel(
+            workspace_id=workspace_id,
             session_id=session_id,
-            workspace_mode=policy_model.value,
+            workspace_mode=WorkspaceModelType(policy_model.value),
             workspaces=[str(Path(workspace)) for workspace in workspaces],
             created_at=now,
             updated_at=now,

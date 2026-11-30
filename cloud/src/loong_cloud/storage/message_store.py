@@ -46,7 +46,7 @@ class MessageStore:
             )
         )).mappings().first()
 
-        history_messages = [Message.model_validate(item) for item in (history["messages"] or [])]
+        history_messages = [Message.model_validate(item) for item in (history["messages"] or [])] if history else []
         latest_messages = [*history_messages, *message]
 
         serialized = [message.model_dump(mode="json") for message in latest_messages]
