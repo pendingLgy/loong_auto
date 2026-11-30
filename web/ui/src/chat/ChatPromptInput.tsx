@@ -139,8 +139,7 @@ export function ChatPromptInput(props: ChatPromptInputProps) {
   };
 
   return (
-    <div
-      class="shrink-0 border-slate-200 bg-white/90 p-4 backdrop-blur dark:border-slate-800 dark:bg-slate-900/90">
+    <div class="">
       <div
         class="relative grid gap-2 rounded-xl border border-slate-300 bg-white p-2 shadow-sm transition focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950">
         <Show when={props.attachments?.length}>

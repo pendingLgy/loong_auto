@@ -264,11 +264,11 @@ export function ChatPanel(props: ChatPanelProps) {
   })
 
   return (
-    <div class="flex h-full min-h-0 flex-col">
+    <div class="relative flex h-full min-h-0 flex-col">
       <div
         ref={observeScroll}
         onScroll={onScroll}
-        class="min-h-0 flex-1 overflow-y-auto p-4"
+        class="min-h-0 flex-1 overflow-y-auto p-4 pb-48"
       >
         <Show
           when={dataReady()}
@@ -342,8 +342,8 @@ export function ChatPanel(props: ChatPanelProps) {
         </Show>
       </div>
 
-      <div class="shrink-0">
-        <div class="mx-auto w-full max-w-3xl">
+      <div class="pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-white via-white/95 to-transparent px-4 pb-4 pt-8 dark:from-slate-950 dark:via-slate-950/95">
+        <div class="pointer-events-auto mx-auto w-full max-w-[calc(48rem+25px)] pr-[5px]">
           <Show when={dataReady()} fallback={<div>加载中...</div>}>
             <ComposePromptEdit
               conversationId={sessionId()}
