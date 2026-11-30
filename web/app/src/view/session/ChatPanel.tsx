@@ -1,6 +1,6 @@
-import {Accessor, createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show} from "solid-js";
+import {createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show} from "solid-js";
 
-import type {MessageResponse, WorkspaceResponse} from "@loong/web-api";
+import type {WorkspaceResponse} from "@loong/web-api";
 import {ChatAssistantMessage, type ChatPermission, ChatUserMessage} from "@loong/ui";
 
 import {useLocaleContext} from "../../context/LocaleContext";
@@ -9,6 +9,7 @@ import {useSessionContext} from "../../context/SessionContext";
 import {ComposePromptEdit} from "./ComposePromptEdit";
 import {readSessionConfig} from "../../store/session-config";
 import type {LocalChatMessage} from "../../runtime/session";
+import {ThreeDotsLoadingIcon} from "../../assets/icons/ThreeDotsLoadingIcon";
 import {createVirtualList} from "@solid-primitives/virtual";
 
 
@@ -135,7 +136,13 @@ export function ChatPanel(props: ChatPanelProps) {
 
   const scrollToBottom = () => {
     requestAnimationFrame(() => {
-      if (scrollRef) scrollRef.scrollTop = scrollRef.scrollHeight;
+      requestAnimationFrame(() => {
+        if (!scrollRef) return;
+        scrollRef.scrollTo({
+          top: scrollRef.scrollHeight,
+          behavior: "auto",
+        });
+      });
     });
   };
 
@@ -199,8 +206,30 @@ export function ChatPanel(props: ChatPanelProps) {
     props.conversationId ? [...(sessionChatExecutor.messages(props.conversationId) ?? [])] : []
   );
 
+  const rows = createMemo<LocalChatMessage[]>(() => {
+    const list = messages();
+    if (list[list.length - 1]?.role !== "user") return list;
+    return [
+      ...list,
+      {
+        id: "__loading__",
+        session_id: props.conversationId,
+        model: null,
+        created: Math.floor(Date.now() / 1000),
+        role: "loading",
+        finish_reason: null,
+        status: "running",
+        content: "",
+        tool_calls: null,
+        tool_call_id: null,
+        history: false,
+        streaming: false,
+      },
+    ];
+  });
+
   const [virtual, onScroll, helpers] = createVirtualList({
-    items: messages,
+    items: rows,
     rootHeight,
     estimatedRowHeight: 120,
     overscanCount: 4,
@@ -212,7 +241,7 @@ export function ChatPanel(props: ChatPanelProps) {
   });
 
   createEffect(
-    () => messages().length,
+    () => rows().length,
     (count) => {
       if (count === 0) return;
       requestAnimationFrame(() => helpers.scrollToIndex(count - 1));
@@ -306,7 +335,7 @@ export function ChatPanel(props: ChatPanelProps) {
               >
                 <For each={visibleIndexes()}>
                   {(rowIndex) => {
-                    const message = () => messages()[rowIndex];
+                    const message = () => rows()[rowIndex];
                     return (
                       <div
                         ref={(element) => helpers.measureElement(element)}
@@ -316,19 +345,34 @@ export function ChatPanel(props: ChatPanelProps) {
                         <Show when={message()}>
                           {(current) => (
                             <Show
-                              when={current().role === "user"}
+                              when={current().role !== "loading"}
                               fallback={(
-                                <StreamingAssistantMessage
-                                  content={current().content}
-                                  createdAt={messageDate(current().created)}
-                                  streaming={current().streaming}
-                                />
+                                <div class="flex justify-start px-1 py-1">
+                                  <div
+                                    role="status"
+                                    aria-label="正在生成"
+                                    class="grid h-8 w-8 place-items-center text-indigo-500"
+                                  >
+                                    <ThreeDotsLoadingIcon class="h-6 w-6" />
+                                  </div>
+                                </div>
                               )}
                             >
-                              <ChatUserMessage
-                                content={current().content}
-                                createdAt={messageDate(current().created)}
-                              />
+                              <Show
+                                when={current().role === "user"}
+                                fallback={(
+                                  <StreamingAssistantMessage
+                                    content={current().content}
+                                    createdAt={messageDate(current().created)}
+                                    streaming={current().streaming}
+                                  />
+                                )}
+                              >
+                                <ChatUserMessage
+                                  content={current().content}
+                                  createdAt={messageDate(current().created)}
+                                />
+                              </Show>
                             </Show>
                           )}
                         </Show>
@@ -344,16 +388,18 @@ export function ChatPanel(props: ChatPanelProps) {
 
       <div class="pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-white via-white/95 to-transparent px-4 pb-4 pt-8 dark:from-slate-950 dark:via-slate-950/95">
         <div class="pointer-events-auto mx-auto w-full max-w-[calc(48rem+25px)] pr-[5px]">
-          <Show when={dataReady()} fallback={<div>加载中...</div>}>
-            <ComposePromptEdit
-              conversationId={sessionId()}
-              selectedWorkspace={workspace()}
-              selectedPermission={permission()}
-              selectedProvider={provider()}
-              selectedModel={model()}
-              selectedThinkingLevel={thinkingLevel()}
-            />
-          </Show>
+          <div class="min-w-0 flex-1">
+            <Show when={dataReady()}>
+              <ComposePromptEdit
+                conversationId={sessionId()}
+                selectedWorkspace={workspace()}
+                selectedPermission={permission()}
+                selectedProvider={provider()}
+                selectedModel={model()}
+                selectedThinkingLevel={thinkingLevel()}
+              />
+            </Show>
+          </div>
         </div>
       </div>
     </div>
