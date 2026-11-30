@@ -1,4 +1,4 @@
-import {Accessor, createEffect, createSignal, For, onCleanup, onSettled, Show, createStore, reconcile} from "solid-js";
+import {Accessor, createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show} from "solid-js";
 
 import type {MessageResponse, WorkspaceResponse} from "@loong/web-api";
 import {ChatAssistantMessage, type ChatPermission, ChatUserMessage} from "@loong/ui";
@@ -9,6 +9,7 @@ import {useSessionContext} from "../../context/SessionContext";
 import {ComposePromptEdit} from "./ComposePromptEdit";
 import {readSessionConfig} from "../../store/session-config";
 import type {LocalChatMessage} from "../../runtime/session";
+import {createVirtualList} from "@solid-primitives/virtual";
 
 
 const messageTime = (value: string | number | null) => {
@@ -128,6 +129,28 @@ export function ChatPanel(props: ChatPanelProps) {
   const [thinkingLevel, setThinkingLevel] = createSignal("");
   const [configError, setConfigError] = createSignal<string | null>(null);
   const [sessionId, setSessionId] = createSignal<string>(props.conversationId);
+  let scrollRef: HTMLDivElement | undefined;
+  let scrollObserver: ResizeObserver | undefined;
+  const [rootHeight, setRootHeight] = createSignal(0);
+
+  const scrollToBottom = () => {
+    requestAnimationFrame(() => {
+      if (scrollRef) scrollRef.scrollTop = scrollRef.scrollHeight;
+    });
+  };
+
+  const observeScroll = (element: HTMLDivElement) => {
+    scrollRef = element;
+    scrollObserver?.disconnect();
+    scrollObserver = new ResizeObserver(() => {
+      setRootHeight(element.clientHeight);
+      scrollToBottom();
+    });
+    scrollObserver.observe(element);
+    setRootHeight(element.clientHeight);
+  };
+
+  onCleanup(() => scrollObserver?.disconnect());
 
   const permissionFromMode = (mode: string): ChatPermission =>
     mode === "full" ? "full" : mode === "workspace_write" ? "edit" : "read";
@@ -176,6 +199,32 @@ export function ChatPanel(props: ChatPanelProps) {
     props.conversationId ? [...(sessionChatExecutor.messages(props.conversationId) ?? [])] : []
   );
 
+  const [virtual, onScroll, helpers] = createVirtualList({
+    items: messages,
+    rootHeight,
+    estimatedRowHeight: 120,
+    overscanCount: 4,
+  });
+
+  const visibleIndexes = createMemo(() => {
+    const state = virtual();
+    return state.visibleItems.map((_, index) => state.firstIndex + index);
+  });
+
+  createEffect(
+    () => messages().length,
+    (count) => {
+      if (count === 0) return;
+      requestAnimationFrame(() => helpers.scrollToIndex(count - 1));
+      scrollToBottom();
+    },
+  );
+
+  // createEffect(
+  //   () => virtual().containerHeight,
+  //   () => scrollToBottom(),
+  // );
+
   createEffect(
     () => props.conversationId?.trim() ?? "",
     (conversationId) => {
@@ -185,7 +234,7 @@ export function ChatPanel(props: ChatPanelProps) {
       }
 
       const syncMessages = () => {
-        setMessages([...(sessionChatExecutor.messages(conversationId) ?? [])]);
+        setMessages((sessionChatExecutor.messages(conversationId) ?? []).map((message) => ({...message})));
       };
 
       syncMessages();
@@ -216,7 +265,11 @@ export function ChatPanel(props: ChatPanelProps) {
 
   return (
     <div class="flex h-full min-h-0 flex-col">
-      <div class="min-h-0 flex-1 overflow-y-auto p-4">
+      <div
+        ref={observeScroll}
+        onScroll={onScroll}
+        class="min-h-0 flex-1 overflow-y-auto p-4"
+      >
         <Show
           when={dataReady()}
           fallback={(
@@ -236,25 +289,55 @@ export function ChatPanel(props: ChatPanelProps) {
             </div>
           )}
         >
-          <div class="mx-auto flex w-full max-w-3xl flex-col gap-5">
-            <For each={messages()}>
-              {(message) => (
-                message.role === "user"
-                  ? (
-                    <ChatUserMessage
-                      content={message.content}
-                      createdAt={messageDate(message.created)}
-                    />
-                  )
-                  : (
-                    <StreamingAssistantMessage
-                      content={message.content}
-                      createdAt={messageDate(message.created)}
-                      streaming={message.streaming}
-                    />
-                  )
-              )}
-            </For>
+          <div class="mx-auto w-full max-w-3xl">
+            <div
+              style={{
+                height: `${virtual().containerHeight}px`,
+                position: "relative",
+              }}
+            >
+              <div
+                style={{
+                  position: "absolute",
+                  top: `${virtual().viewerTop}px`,
+                  left: 0,
+                  width: "100%",
+                }}
+              >
+                <For each={visibleIndexes()}>
+                  {(rowIndex) => {
+                    const message = () => messages()[rowIndex];
+                    return (
+                      <div
+                        ref={(element) => helpers.measureElement(element)}
+                        data-index={rowIndex}
+                        class="pb-5"
+                      >
+                        <Show when={message()}>
+                          {(current) => (
+                            <Show
+                              when={current().role === "user"}
+                              fallback={(
+                                <StreamingAssistantMessage
+                                  content={current().content}
+                                  createdAt={messageDate(current().created)}
+                                  streaming={current().streaming}
+                                />
+                              )}
+                            >
+                              <ChatUserMessage
+                                content={current().content}
+                                createdAt={messageDate(current().created)}
+                              />
+                            </Show>
+                          )}
+                        </Show>
+                      </div>
+                    );
+                  }}
+                </For>
+              </div>
+            </div>
           </div>
         </Show>
       </div>

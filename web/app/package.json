@@ -16,13 +16,13 @@
     "@solidjs/router": "catalog:",
     "@solidjs/web": "catalog:",
     "@tanstack/solid-query": "catalog:",
-    "@tanstack/solid-virtual": "catalog:",
     "effect": "catalog:",
     "eventsource-parser": "catalog:",
     "solid-js": "catalog:",
     "@solid-primitives/event-listener": "catalog:",
     "@solid-primitives/event-bus": "catalog:",
-    "@loong/web-api": "workspace:*"
+    "@loong/web-api": "workspace:*",
+    "@solid-primitives/virtual": "catalog:"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "catalog:",

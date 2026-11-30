@@ -29,7 +29,6 @@
     "@solid-primitives/storage": "catalog:",
     "@solidjs/meta": "catalog:",
     "@solidjs/web": "catalog:",
-    "@tanstack/solid-virtual": "catalog:",
     "fuzzysort": "catalog:",
     "qr-scanner": "catalog:",
     "solid-js": "catalog:",

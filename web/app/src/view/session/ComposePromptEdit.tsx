@@ -19,12 +19,12 @@ import {WorkspaceSelector} from "./WorkspaceSelector";
 import {saveSessionConfig} from "../../store/session-config";
 
 export interface ComposePromptEditProps {
-  conversationId: string;
-  selectedWorkspace: WorkspaceResponse;
-  selectedPermission: ChatPermission;
-  selectedProvider: string;
-  selectedModel: string;
-  selectedThinkingLevel: string;
+  conversationId?: string;
+  selectedWorkspace?: WorkspaceResponse | null;
+  selectedPermission?: ChatPermission;
+  selectedProvider?: string;
+  selectedModel?: string;
+  selectedThinkingLevel?: string;
 }
 
 /** 会话输入区：加载已启用模型并挂载模型 / thinking 选择。 */
@@ -37,10 +37,12 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
 
   const [sessionId] = createSignal(props.conversationId ?? crypto.randomUUID());
 
-  const [selectedProvider, setSelectedProvider] = createSignal(props.selectedProvider);
-  const [selectedModel, setSelectedModel] = createSignal(props.selectedModel);
-  const [selectedThinkingLevel, setSelectedThinkingLevel] = createSignal(props.selectedThinkingLevel);
-  const [selectedWorkspace, setSelectedWorkspace] = createSignal<WorkspaceResponse>(props.selectedWorkspace);
+  const [selectedProvider, setSelectedProvider] = createSignal(props.selectedProvider ?? "");
+  const [selectedModel, setSelectedModel] = createSignal(props.selectedModel ?? "");
+  const [selectedThinkingLevel, setSelectedThinkingLevel] = createSignal(props.selectedThinkingLevel ?? "");
+  const [selectedWorkspace, setSelectedWorkspace] = createSignal<WorkspaceResponse | null>(
+    props.selectedWorkspace ?? null,
+  );
   const [selectedPermission, setSelectedPermission] = createSignal<ChatPermission>(props.selectedPermission ?? "read");
 
   const [attachments, setAttachments] = createSignal<ChatAttachment[]>([]);
@@ -105,7 +107,7 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
     }
 
     saveSessionConfig(sessionId(), {
-      workspace_id: selectedWorkspace().id,
+      workspace_id: currentWorkspace.id,
       permission: selectedPermission(),
       provider: selectedProvider(),
       model: selectedModel(),
@@ -198,7 +200,7 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
         workspace_view={<WorkspaceSelector
           workspaces={workspaces()}
           value={selectedWorkspace()?.id}
-          onSelect={setSelectedWorkspace}
+          onSelect={(workspace) => setSelectedWorkspace(workspace)}
         />}
         model_view={(
           <ModelSelector
