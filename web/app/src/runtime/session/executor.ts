@@ -84,6 +84,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     const list = getMessages(pending.session_id);
     list.push({
       id: pending.message_id,
+      message_id: pending.message_id,
       session_id: pending.session_id,
       model: pending.model,
       created: Math.floor(Date.now() / 1000),
@@ -131,7 +132,8 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
         Object.assign(existing, fields);
       } else {
         list.push({
-          id,
+          id:id,
+          message_id:id,
           session_id: sessionId,
           ...fields,
           role: MessageRoles.ASSISTANT,

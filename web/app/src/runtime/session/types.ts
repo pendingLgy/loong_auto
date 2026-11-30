@@ -3,6 +3,7 @@ import type {ApiClient} from "../http";
 /** 本地聊天消息。 */
 export interface LocalChatMessage {
   id: string | null;
+  message_id?: string | null;
   session_id: string;
   model: string | null;
   created: number | null;
