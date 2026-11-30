@@ -147,7 +147,7 @@ export function ChatPromptInput(props: ChatPromptInputProps) {
             <For each={props.attachments}>
               {(attachment) => (
                 <span
-                  class="inline-flex max-w-48 items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                  class="inline-flex max-w-48 items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[13px] text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
                   <span class="min-w-0 truncate leading-none">{attachment.name}</span>
                   <Show when={props.onRemoveAttachment}>
                     <button
@@ -185,7 +185,7 @@ export function ChatPromptInput(props: ChatPromptInputProps) {
             event.preventDefault();
             send();
           }}
-          class="max-h-60 min-h-20 overflow-y-auto whitespace-pre-wrap break-words bg-transparent px-1.5 py-1.5 text-[13px] leading-6 text-slate-700 outline-none data-[empty=true]:before:pointer-events-none data-[empty=true]:before:text-slate-400 data-[empty=true]:before:content-[attr(data-placeholder)] dark:text-slate-200"
+          class="max-h-60 min-h-20 overflow-y-auto whitespace-pre-wrap break-words bg-transparent px-1.5 py-1.5 text-[14px] leading-6 text-slate-700 outline-none data-[empty=true]:before:pointer-events-none data-[empty=true]:before:text-slate-400 data-[empty=true]:before:content-[attr(data-placeholder)] dark:text-slate-200"
         />
 
         <div class="flex min-h-9 items-center justify-between gap-2">
@@ -209,7 +209,7 @@ export function ChatPromptInput(props: ChatPromptInputProps) {
                 aria-haspopup="menu"
                 aria-expanded={permissionMenuOpen() ? "true" : "false"}
                 title={props.permissionLabel ?? t("chat.permission", "操作权限")}
-                class="inline-flex h-9 items-center gap-1 rounded-lg px-2 text-[11px] text-slate-500 outline-none transition hover:bg-slate-100 hover:text-slate-700 focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                class="inline-flex h-9 items-center gap-1 rounded-lg px-2 text-[14px] text-slate-500 outline-none transition hover:bg-slate-100 hover:text-slate-700 focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
               >
                 {currentPermissionLabel()}
                 <span class="text-[9px] opacity-60" aria-hidden="true">▾</span>
@@ -231,7 +231,7 @@ export function ChatPromptInput(props: ChatPromptInputProps) {
                         type="button"
                         role="menuitem"
                         onClick={() => changePermission(option.key)}
-                        class="flex h-8 w-full items-center justify-between gap-3 rounded-md px-2 text-left text-[12px] text-slate-600 outline-none transition hover:bg-slate-100 focus-visible:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                        class="flex h-8 w-full items-center justify-between gap-3 rounded-md px-2 text-left text-[14px] text-slate-600 outline-none transition hover:bg-slate-100 focus-visible:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                       >
                         <span>{option.label}</span>
                         <span class="w-3 shrink-0 text-center text-indigo-500" aria-hidden="true">

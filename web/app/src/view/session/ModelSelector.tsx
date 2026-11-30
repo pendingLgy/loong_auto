@@ -91,7 +91,7 @@ export function ModelSelector(props: ModelSelectorProps) {
           aria-haspopup="dialog"
           aria-expanded={open() ? "true" : "false"}
           title={modelText()}
-          class="inline-flex h-9 max-w-100 min-w-0 items-center gap-1 rounded-lg px-2 text-[11px] text-slate-500 outline-none transition hover:bg-slate-100 hover:text-slate-700 focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+          class="inline-flex h-9 max-w-100 min-w-0 items-center gap-1 rounded-lg px-2 text-[14px] text-slate-500 outline-none transition hover:bg-slate-100 hover:text-slate-700 focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
         >
           <span class="truncate">{modelText()}</span>
           <span class="shrink-0 text-[9px] opacity-60" aria-hidden="true">▾</span>
@@ -106,7 +106,7 @@ export function ModelSelector(props: ModelSelectorProps) {
               aria-haspopup="menu"
               aria-expanded={thinkingOpen() ? "true" : "false"}
               title={thinkingLabel()}
-              class="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-[11px] text-slate-500 outline-none transition hover:bg-slate-100 hover:text-slate-700 focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              class="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-[14px] text-slate-500 outline-none transition hover:bg-slate-100 hover:text-slate-700 focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
             >
               {thinkingLabel()}
               <span class="text-[9px] opacity-60" aria-hidden="true">▾</span>
@@ -130,7 +130,7 @@ export function ModelSelector(props: ModelSelectorProps) {
                         props.onThinkingSelect(level);
                         setThinkingOpen(false);
                       }}
-                      class="flex h-8 w-full items-center justify-between rounded-md px-2 text-left text-[12px] text-slate-600 outline-none transition hover:bg-slate-100 focus-visible:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                      class="flex h-8 w-full items-center justify-between rounded-md px-2 text-left text-[14px] text-slate-600 outline-none transition hover:bg-slate-100 focus-visible:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                     >
                       <span>{level}</span>
                       <Show when={thinkingLabel() === level}>
