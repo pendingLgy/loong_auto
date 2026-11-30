@@ -1,172 +1,48 @@
 import {For, Show, createMemo, createSignal, onCleanup} from "solid-js";
 import {codeToHtml, type Lang} from "@pierre/highlights";
 import githubDark from "@pierre/highlights/themes/github-dark";
-import type {JSX} from "@solidjs/web";
+import {Marked, Renderer} from "marked";
+import markedKatex from "marked-katex-extension";
+import "katex/dist/katex.min.css";
 
 import {CheckIcon, CopyIcon} from "../assets/icons";
 import {useUiI18n} from "../i18n";
 import {copyText} from "./copy";
 
-type Block =
-  | {type: "heading"; level: number; text: string}
-  | {type: "code"; language: string; text: string}
-  | {type: "list"; ordered: boolean; items: string[]}
-  | {type: "quote"; text: string}
-  | {type: "rule"}
-  | {type: "paragraph"; text: string};
-
 export interface ChatMarkdownProps {
   content: string;
 }
 
-function parseBlocks(source: string): Block[] {
-  const lines = source.replace(/\r\n/g, "\n").split("\n");
-  const blocks: Block[] = [];
-  let index = 0;
+interface CodePart {
+  language: string;
+  text: string;
+}
 
-  while (index < lines.length) {
-    const line = lines[index];
-    if (!line.trim()) {
-      index += 1;
-      continue;
-    }
+type MarkdownPart =
+  | {type: "html"; html: string}
+  | {type: "code"; code: CodePart};
 
-    const fence = line.match(/^```(\w*)\s*$/);
-    if (fence) {
-      const code: string[] = [];
-      index += 1;
-      while (index < lines.length && !lines[index].startsWith("```")) {
-        code.push(lines[index]);
-        index += 1;
-      }
-      index += 1;
-      blocks.push({type: "code", language: fence[1], text: code.join("\n")});
-      continue;
-    }
+const CODE_PLACEHOLDER = /<!--CODE_BLOCK_(\d+)-->/g;
 
-    const heading = line.match(/^(#{1,6})\s+(.*)$/);
-    if (heading) {
-      blocks.push({type: "heading", level: heading[1].length, text: heading[2]});
-      index += 1;
-      continue;
-    }
-
-    if (/^\s*(---|\*\*\*|___)\s*$/.test(line)) {
-      blocks.push({type: "rule"});
-      index += 1;
-      continue;
-    }
-
-    if (/^>\s?/.test(line)) {
-      const quote: string[] = [];
-      while (index < lines.length && /^>\s?/.test(lines[index])) {
-        quote.push(lines[index].replace(/^>\s?/, ""));
-        index += 1;
-      }
-      blocks.push({type: "quote", text: quote.join("\n")});
-      continue;
-    }
-
-    const unordered = line.match(/^\s*[-*+]\s+(.*)$/);
-    if (unordered) {
-      const items: string[] = [];
-      while (index < lines.length) {
-        const item = lines[index].match(/^\s*[-*+]\s+(.*)$/);
-        if (!item) break;
-        items.push(item[1]);
-        index += 1;
-      }
-      blocks.push({type: "list", ordered: false, items});
-      continue;
-    }
-
-    const ordered = line.match(/^\s*\d+\.\s+(.*)$/);
-    if (ordered) {
-      const items: string[] = [];
-      while (index < lines.length) {
-        const item = lines[index].match(/^\s*\d+\.\s+(.*)$/);
-        if (!item) break;
-        items.push(item[1]);
-        index += 1;
-      }
-      blocks.push({type: "list", ordered: true, items});
-      continue;
-    }
-
-    const paragraph: string[] = [line];
-    index += 1;
-    while (index < lines.length && lines[index].trim()) {
-      const next = lines[index];
-      if (/^(#{1,6})\s+|^```|^\s*[-*+]\s+|^\s*\d+\.\s+|^>\s?/.test(next)) break;
-      paragraph.push(next);
-      index += 1;
-    }
-    blocks.push({type: "paragraph", text: paragraph.join("\n")});
+function highlightCode(text: string, language: string): string {
+  if (!language) return "";
+  try {
+    const html = new TextDecoder().decode(codeToHtml(text, {
+      lang: language as Lang,
+      theme: githubDark,
+    }));
+    const start = html.indexOf("<code>");
+    const end = html.lastIndexOf("</code>");
+    return start === -1 || end === -1 ? "" : html.slice(start + 6, end);
+  } catch {
+    return "";
   }
-
-  return blocks;
 }
 
-function safeHref(value: string): string | undefined {
-  return /^(https?:\/\/|mailto:|\/|#)/.test(value) ? value : undefined;
-}
-
-function renderInline(text: string): JSX.Element[] {
-  const nodes: JSX.Element[] = [];
-  const pattern = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)]+\))/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-
-  while ((match = pattern.exec(text)) !== null) {
-    if (match.index > lastIndex) nodes.push(text.slice(lastIndex, match.index));
-    const token = match[0];
-
-    if (token.startsWith("`")) {
-      nodes.push(
-        <code class="rounded bg-slate-200/70 px-1 py-0.5 text-[12px] text-slate-700 dark:bg-slate-700 dark:text-slate-200">
-          {token.slice(1, -1)}
-        </code>,
-      );
-    } else if (token.startsWith("**")) {
-      nodes.push(<strong class="font-semibold">{token.slice(2, -2)}</strong>);
-    } else {
-      const link = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
-      const href = link ? safeHref(link[2]) : undefined;
-      if (link && href) {
-        nodes.push(
-          <a href={href} target="_blank" rel="noreferrer" class="text-indigo-600 underline underline-offset-2 dark:text-indigo-300">
-            {link[1]}
-          </a>,
-        );
-      } else {
-        nodes.push(token);
-      }
-    }
-
-    lastIndex = pattern.lastIndex;
-  }
-
-  if (lastIndex < text.length) nodes.push(text.slice(lastIndex));
-  return nodes;
-}
-
-function CodeBlock(props: {language: string; text: string}) {
+function CodeBlock(props: CodePart) {
   const {t} = useUiI18n();
   const [copied, setCopied] = createSignal(false);
-  const highlighted = createMemo(() => {
-    if (!props.language) return "";
-    try {
-      const html = new TextDecoder().decode(codeToHtml(props.text, {
-        lang: props.language as Lang,
-        theme: githubDark,
-      }));
-      const start = html.indexOf("<code>");
-      const end = html.lastIndexOf("</code>");
-      return start === -1 || end === -1 ? "" : html.slice(start + 6, end);
-    } catch {
-      return "";
-    }
-  });
+  const highlighted = createMemo(() => highlightCode(props.text, props.language));
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   onCleanup(() => {
@@ -181,7 +57,7 @@ function CodeBlock(props: {language: string; text: string}) {
   };
 
   return (
-    <div class="overflow-hidden rounded-md border border-slate-700 bg-slate-800">
+    <div class="overflow-hidden rounded-md border my-[10px] border-slate-700 bg-slate-800">
       <div class="flex h-8 items-center justify-between border-b border-slate-600 bg-slate-700 px-2.5 text-[11px] text-slate-300">
         <span class="min-w-0 truncate">{props.language || "text"}</span>
         <button
@@ -197,64 +73,67 @@ function CodeBlock(props: {language: string; text: string}) {
         </button>
       </div>
       <pre class="m-0 overflow-x-auto p-3 text-[12px] leading-5 text-slate-100">
-        <Show when={highlighted()} fallback={<code>{props.text}</code>}>
-          <code innerHTML={highlighted()} />
+        <Show
+          when={highlighted()}
+          fallback={(
+            <code class="font-mono text-slate-100 whitespace-pre">
+              {props.text}
+            </code>
+          )}
+        >
+          <code class="font-mono" innerHTML={highlighted()} />
         </Show>
       </pre>
     </div>
   );
 }
 
-/** 轻量 Markdown 渲染，不注入 HTML。 */
+/** Markdown 渲染：默认使用 marked，代码块使用自定义高亮与复制。 */
 export function ChatMarkdown(props: ChatMarkdownProps) {
-  const blocks = createMemo(() => parseBlocks(props.content));
+  const parts = createMemo<MarkdownPart[]>(() => {
+    const codes: CodePart[] = [];
+    const renderer = new Renderer();
+    renderer.code = ({text, lang}) => {
+      const index = codes.push({language: lang ?? "", text}) - 1;
+      return `<!--CODE_BLOCK_${index}-->`;
+    };
+
+    const parser = new Marked();
+    parser.use(markedKatex({
+      throwOnError: false,
+      nonStandard: true,
+    }));
+    const html = parser.parse(props.content, {
+      async: false,
+      breaks: true,
+      gfm: true,
+      renderer,
+    }) as string;
+
+    const result: MarkdownPart[] = [];
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+    CODE_PLACEHOLDER.lastIndex = 0;
+    while ((match = CODE_PLACEHOLDER.exec(html)) !== null) {
+      if (match.index > lastIndex) {
+        result.push({type: "html", html: html.slice(lastIndex, match.index)});
+      }
+      const code = codes[Number(match[1])];
+      if (code) result.push({type: "code", code});
+      lastIndex = match.index + match[0].length;
+    }
+    if (lastIndex < html.length) {
+      result.push({type: "html", html: html.slice(lastIndex)});
+    }
+    return result;
+  });
 
   return (
-    <div class="grid gap-2 text-[13px] leading-6 text-slate-700 dark:text-slate-200">
-      <For each={blocks()}>
-        {(block) => {
-          switch (block.type) {
-            case "heading": {
-              const classByLevel = [
-                "text-base font-semibold",
-                "text-sm font-semibold",
-                "text-[13px] font-semibold",
-                "text-[13px] font-medium",
-                "text-[13px] font-medium",
-                "text-[13px] font-medium",
-              ];
-              return (
-                <p class={`m-0 ${classByLevel[block.level - 1] ?? "text-[13px] font-medium"}`}>
-                  {renderInline(block.text)}
-                </p>
-              );
-            }
-            case "code":
-              return <CodeBlock language={block.language} text={block.text} />;
-            case "list":
-              return (
-                <ul class={`m-0 grid gap-1 pl-5 ${block.ordered ? "list-decimal" : "list-disc"}`}>
-                  <For each={block.items}>
-                    {(item) => <li>{renderInline(item)}</li>}
-                  </For>
-                </ul>
-              );
-            case "quote":
-              return (
-                <blockquote class="m-0 border-l-2 border-slate-300 pl-3 text-slate-500 dark:border-slate-600 dark:text-slate-400">
-                  {renderInline(block.text)}
-                </blockquote>
-              );
-            case "rule":
-              return <hr class="m-0 border-slate-200 dark:border-slate-700" />;
-            default:
-              return (
-                <p class="m-0 whitespace-pre-wrap break-words">
-                  {renderInline(block.text)}
-                </p>
-              );
-          }
-        }}
+    <div class="text-[13px] leading-6 text-slate-700 dark:text-slate-200 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_a]:text-indigo-600 [&_a]:underline [&_a]:underline-offset-2 dark:[&_a]:text-indigo-300 [&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-slate-300 [&_blockquote]:pl-3 [&_blockquote]:text-slate-500 dark:[&_blockquote]:border-slate-600 dark:[&_blockquote]:text-slate-400 [&_p_code]:rounded [&_p_code]:bg-slate-200/70 [&_p_code]:px-1 [&_p_code]:py-0.5 [&_p_code]:text-[12px] [&_p_code]:text-slate-700 dark:[&_p_code]:bg-slate-700 dark:[&_p_code]:text-slate-200 [&_li_code]:rounded [&_li_code]:bg-slate-200/70 [&_li_code]:px-1 [&_li_code]:py-0.5 [&_li_code]:text-[12px] [&_li_code]:text-slate-700 dark:[&_li_code]:bg-slate-700 dark:[&_li_code]:text-slate-200 [&_td_code]:rounded [&_td_code]:bg-slate-200/70 [&_td_code]:px-1 [&_td_code]:py-0.5 [&_td_code]:text-[12px] [&_td_code]:text-slate-700 dark:[&_td_code]:bg-slate-700 dark:[&_td_code]:text-slate-200 [&_h1]:mb-2 [&_h1]:mt-3 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mb-2 [&_h2]:mt-3 [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:mb-2 [&_h3]:mt-3 [&_h3]:text-[13px] [&_h3]:font-semibold [&_h4]:mb-2 [&_h4]:mt-3 [&_h4]:text-[13px] [&_h4]:font-medium [&_h5]:mb-2 [&_h5]:mt-3 [&_h5]:text-[13px] [&_h5]:font-medium [&_h6]:mb-2 [&_h6]:mt-3 [&_h6]:text-[13px] [&_h6]:font-medium [&_hr]:my-3 [&_hr]:border-slate-200 dark:[&_hr]:border-slate-700 [&_li]:my-0.5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2 [&_pre]:my-2 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_table]:my-2 [&_table]:w-full [&_table]:border-collapse [&_table]:text-left [&_table]:text-[12px] [&_td]:border-b [&_td]:border-slate-100 [&_td]:px-2 [&_td]:py-1.5 dark:[&_td]:border-slate-800 [&_th]:border-b [&_th]:border-slate-200 [&_th]:px-2 [&_th]:py-1.5 [&_th]:font-medium dark:[&_th]:border-slate-700 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5">
+      <For each={parts()}>
+        {(part) => part.type === "code"
+          ? <CodeBlock language={part.code.language} text={part.code.text} />
+          : <div class="contents" innerHTML={part.html} />}
       </For>
     </div>
   );

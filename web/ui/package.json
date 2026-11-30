@@ -33,7 +33,10 @@
     "fuzzysort": "catalog:",
     "qr-scanner": "catalog:",
     "solid-js": "catalog:",
-    "@solid-primitives/event-listener": "catalog:"
+    "@solid-primitives/event-listener": "catalog:",
+    "marked": "catalog:",
+    "marked-katex-extension": "catalog:",
+    "katex": "catalog:"
   },
   "devDependencies": {
     "@tailwindcss/vite": "catalog:",
