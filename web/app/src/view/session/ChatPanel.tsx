@@ -2,7 +2,8 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  For, Match,
+  For,
+  Match,
   onCleanup,
   onSettled,
   Show,
@@ -18,20 +19,19 @@ import {useSessionContext} from "../../context/SessionContext";
 import {ComposePromptEdit} from "./ComposePromptEdit";
 import {readSessionConfig} from "../../store/session-config";
 import type {LocalChatMessage} from "../../runtime/session";
-import {ThreeDotsLoadingIcon} from "../../assets/icons/ThreeDotsLoadingIcon";
 import {createVirtualList} from "@solid-primitives/virtual";
-import {left, right} from "effect/Either";
+import {ThreeDotsLoadingIcon} from "../../assets/icons/ThreeDotsLoadingIcon";
 
 
 const messageTime = (value: string | number | null) => {
-    if (!value) return 0;
-    const numeric = Number(value);
-    if (!Number.isNaN(numeric)) {
-      return numeric < 1_000_000_000_000 ? numeric * 1000 : numeric;
-    }
-    const time = Date.parse(String(value));
-    return Number.isNaN(time) ? 0 : time;
-  };
+  if (!value) return 0;
+  const numeric = Number(value);
+  if (!Number.isNaN(numeric)) {
+    return numeric < 1_000_000_000_000 ? numeric * 1000 : numeric;
+  }
+  const time = Date.parse(String(value));
+  return Number.isNaN(time) ? 0 : time;
+};
 
 const messageDate = (value: string | number | null) => {
   const time = messageTime(value);
@@ -136,7 +136,7 @@ function StreamingAssistantMessage(props: StreamingAssistantMessageProps) {
 
   onCleanup(clearTimer);
 
-  return <ChatAssistantMessage content={shown()} createdAt={props.createdAt} />;
+  return <ChatAssistantMessage content={shown()} createdAt={props.createdAt}/>;
 }
 
 export interface ChatPanelProps {
@@ -158,22 +158,12 @@ export function ChatPanel(props: ChatPanelProps) {
   const [thinkingLevel, setThinkingLevel] = createSignal("");
   const [configError, setConfigError] = createSignal<string | null>(null);
   const [sessionId, setSessionId] = createSignal<string>(props.conversationId);
+  const [bottomScroll, setBottomScroll] = createSignal(false)
+  const [messages, setMessages] = createSignal<LocalChatMessage[]>([]);
+
+
+  let settleBottomScrollTimer: number | undefined;
   let scrollRef: HTMLDivElement | undefined;
-  let scrollObserver: ResizeObserver | undefined;
-  const [rootHeight, setRootHeight] = createSignal(0);
-
-
-  const observeScroll = (element: HTMLDivElement) => {
-    scrollRef = element;
-    scrollObserver?.disconnect();
-    scrollObserver = new ResizeObserver(() => {
-      setRootHeight(element.clientHeight);
-    });
-    scrollObserver.observe(element);
-    setRootHeight(element.clientHeight);
-  };
-
-  onCleanup(() => scrollObserver?.disconnect());
 
   const permissionFromMode = (mode: string): ChatPermission =>
     mode === "full" ? "full" : mode === "workspace_write" ? "edit" : "read";
@@ -184,7 +174,7 @@ export function ChatPanel(props: ChatPanelProps) {
       const storeSessionConfig = readSessionConfig(sessionId)
 
       const sessionConfigResponse = await serverApiClient().sessionConfig.get({sessionId});
-      const workspaceResponse = await serverApiClient().workspace.get({id:sessionConfigResponse.workspace_id});
+      const workspaceResponse = await serverApiClient().workspace.get({id: sessionConfigResponse.workspace_id});
 
       setPermission(permissionFromMode(sessionConfigResponse.workspace_mode));
       setWorkspace(workspaceResponse);
@@ -204,25 +194,42 @@ export function ChatPanel(props: ChatPanelProps) {
     }
   };
 
-  const [messages, setMessages] = createSignal<LocalChatMessage[]>([]);
-
   const loadingHistoryList = async (sessionId: string) => {
     const messageResponse = await serverApiClient().message.list({
-        session_id: sessionId,
-        page: 1,
-        page_size: 100,
-      })
+      session_id: sessionId,
+      page: 1,
+      page_size: 30,
+    })
 
     const rows = messageResponse.rows ?? [];
     setMessages([...rows].sort((left, right) =>
-          messageTime(left.created) - messageTime(right.created)).map(fromServerMessage));
+      messageTime(left.created) - messageTime(right.created)).map(fromServerMessage));
   }
 
-  const [dataReady,setDateReady] = createSignal(true)
 
   const rows = createMemo<LocalChatMessage[]>(() => {
     const list = messages();
-    if (list[list.length - 1]?.role !== "user") return list;
+
+    if (list[list.length - 1]?.role !== "user") {
+      return [
+        ...list,
+        {
+          id: "__empty__",
+          session_id: props.conversationId,
+          model: null,
+          created: Math.floor(Date.now() / 1000),
+          role: "empty",
+          finish_reason: null,
+          status: "running",
+          content: "",
+          tool_calls: null,
+          tool_call_id: null,
+          history: false,
+          streaming: false,
+        },
+      ];
+    }
+
     return [
       ...list,
       {
@@ -242,31 +249,6 @@ export function ChatPanel(props: ChatPanelProps) {
     ];
   });
 
-
-
-
-  createEffect(
-    () => props.conversationId?.trim() ?? "",
-    (conversationId) => {
-      if (!conversationId) {
-        setMessages([]);
-        return;
-      }
-
-      const syncMessages = () => {
-        loadingHistoryList(conversationId)
-      };
-
-      syncMessages();
-      const unsubscribe = sessionChatExecutor.subscribe(conversationId,syncMessages);
-
-      onCleanup(() => {
-        unsubscribe();
-      });
-    }
-  );
-
-
   const [virtual, onScroll, helpers] = createVirtualList({
     items: rows,
     rootHeight: 100,
@@ -274,77 +256,190 @@ export function ChatPanel(props: ChatPanelProps) {
     overscanCount: 10,
   });
 
+
+  const syncMessages = () => {
+
+    const sseMsgs = sessionChatExecutor.messages(props.conversationId) ?? [];
+    const currentMsgs = messages();
+
+    const existingIds = new Set(
+      currentMsgs
+        .map((m) => m.message_id)
+        .filter((id): id is NonNullable<typeof id> => Boolean(id))
+    );
+
+    const newSseMsgs = sseMsgs.filter(
+      (m) => m.message_id && !existingIds.has(m.message_id)
+    );
+
+    setMessages([...currentMsgs, ...newSseMsgs]);
+  };
+
+  const unsubscribe = sessionChatExecutor.subscribe(props.conversationId, syncMessages);
+
+
+  /** 自动滚动到底部，使用定时器防抖 */
+  const releasePin = () => {
+    setBottomScroll(false);
+    if (settleBottomScrollTimer !== undefined) {
+      window.clearTimeout(settleBottomScrollTimer);
+      settleBottomScrollTimer = undefined;
+    }
+  };
+
+  const handlerScroll = (e: Event) => {
+    if (bottomScroll()) {
+      const lastIndex = virtual().lastIndex
+      if (lastIndex) {
+        helpers.scrollToIndex(lastIndex, scrollRef)
+        const items = virtual().visibleItems
+        const lastMsg = rows()[rows().length - 1]
+        const end = items.filter(i => i.message_id === lastMsg.message_id)
+        if (end && end.length > 0) {
+          // 兜底：最多 500ms 后无论是否还在微调都释放，防止意外死锁
+          if (settleBottomScrollTimer !== undefined) return;
+          settleBottomScrollTimer = window.setTimeout(releasePin, 500);
+        }
+      }
+    } else {
+      onScroll(e);
+    }
+  };
+
+  const scrollToBottom = () => {
+    if (!scrollRef) return;
+      scrollRef.scrollTop = virtual().containerHeight;
+  };
+
+  const bindScrollElement = (element: HTMLDivElement) => {
+    scrollRef = element;
+  };
+
+
+  createEffect(
+    () => ({
+      len: rows().length,
+      shouldScroll: bottomScroll(),
+    }),
+    (next) => {
+      if (next.len > 0 && next.shouldScroll) {
+        scrollToBottom();
+      }
+    }
+  );
+
+
+  onSettled(() => {
+    setLoading(false);
+    void Promise.all([
+      loadSelectedOption(props.conversationId),
+      loadingHistoryList(props.conversationId),
+    ]).then(() => {
+      setBottomScroll(true)
+      setLoading(true);
+    }).catch((error) => {
+      console.error("Failed to load conversation data:", error);
+    });
+  })
+
+  onCleanup(() => {
+    unsubscribe();
+  });
+
   return (
     <>
-      <div
-        class="h-full [overflow-anchor:none] overflow-y-auto"
-        onScroll={onScroll}
-      >
+      <Show when={rows()}>
         <div
-          class="mx-auto w-full max-w-3xl"
+          class="h-full overflow-y-auto pt-4 scroll-smooth"
+          onScroll={handlerScroll}
+          ref={bindScrollElement}
           style={{
-            height: `${virtual().containerHeight + 180}px`,  //180 is prompt height
-            position: "relative",
+            "scroll-behavior": "smooth",
           }}
+          onWheel={releasePin}
+          onPointerDown={releasePin}
+          onTouchStart={releasePin}
         >
           <div
+            class="mx-auto w-full max-w-3xl"
             style={{
-              position: "absolute",
-              top: `${virtual().viewerTop}px`,
-              left: 0,
-              width: "100%",
+              height: `${virtual().containerHeight + 180}px`,  //180 is prompt height
+              position: "relative",
             }}
           >
-            <For each={virtual().visibleItems} keyed={false}>
-              {(current, index) => {
-                const rowIndex = () => virtual().firstIndex + index;
-                return (
-                  <Switch>
-                    <Match when={current().role === "user"}>
-                      <div data-index={rowIndex()} ref={e => helpers.measureElement(e)}>
-                        <ChatUserMessage
-                          content={current().content}
-                          createdAt={messageDate(current().created)}
-                        />
-                      </div>
-
-                    </Match>
-                    <Match when={current().role === "assistant"}>
-                      <div data-index={rowIndex()} ref={e => helpers.measureElement(e)}>
-                        <StreamingAssistantMessage
-                          content={current().content}
-                          createdAt={messageDate(current().created)}
-                          streaming={current().streaming}
-                        />
-                      </div>
-                    </Match>
-                  </Switch>
-                );
+            <div
+              style={{
+                position: "absolute",
+                top: `${virtual().viewerTop}px`,
+                left: 0,
+                width: "100%",
               }}
-            </For>
-          </div>
-        </div>
-      </div>
+            >
+              <For each={virtual().visibleItems} keyed={false}>
+                {(current, index) => {
+                  const rowIndex = () => virtual().firstIndex + index;
+                  return (
+                    <Switch>
+                      <Match when={current().role === "user"}>
+                        <div data-index={rowIndex()} ref={e => helpers.measureElement(e)}>
+                          <ChatUserMessage
+                            content={current().content}
+                            createdAt={messageDate(current().created)}
+                          />
+                        </div>
 
-      <div class="relative flex">
-        <div
-          class="pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-white via-white/95 to-transparent px-4 pb-4 pt-8 dark:from-slate-950 dark:via-slate-950/95">
-          <div class="pointer-events-auto mx-auto w-full max-w-[calc(48rem+25px)] pr-[5px]">
-            <div class="min-w-0 flex-1">
-              <Show when={dataReady()}>
-                <ComposePromptEdit
-                  conversationId={sessionId()}
-                  selectedWorkspace={workspace()}
-                  selectedPermission={permission()}
-                  selectedProvider={provider()}
-                  selectedModel={model()}
-                  selectedThinkingLevel={thinkingLevel()}
-                />
-              </Show>
+                      </Match>
+                      <Match when={current().role === "assistant"}>
+                        <div data-index={rowIndex()} ref={e => helpers.measureElement(e)}>
+                          <StreamingAssistantMessage
+                            content={current().content}
+                            createdAt={messageDate(current().created)}
+                            streaming={current().streaming}
+                          />
+                        </div>
+                      </Match>
+                      <Match when={current().role === "empty"}>
+                        <div data-index={rowIndex()} ref={e => helpers.measureElement(e)}></div>
+                      </Match>
+                      <Match when={current().role == "loading"}>
+                        <div class="flex justify-start px-1 py-1" data-index={rowIndex()} ref={e => helpers.measureElement(e)}>
+                          <div
+                            role="status"
+                            aria-label="正在生成"
+                            class="grid h-8 w-8 place-items-center text-indigo-500"
+                          >
+                            <ThreeDotsLoadingIcon class="h-6 w-6"/>
+                          </div>
+                        </div>
+                      </Match>
+                    </Switch>
+                  );
+                }}
+              </For>
             </div>
           </div>
         </div>
-      </div>
+
+        <div class="relative flex">
+          <div
+            class="pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-white via-white/95 to-transparent px-4 pb-4 pt-8 dark:from-slate-950 dark:via-slate-950/95">
+            <div class="pointer-events-auto mx-auto w-full max-w-[calc(48rem+25px)] pr-[5px]">
+              <div class="min-w-0 flex-1">
+                <Show when={loading()}>
+                  <ComposePromptEdit
+                    conversationId={sessionId()}
+                    selectedWorkspace={workspace()}
+                    selectedPermission={permission()}
+                    selectedProvider={provider()}
+                    selectedModel={model()}
+                    selectedThinkingLevel={thinkingLevel()}
+                  />
+                </Show>
+              </div>
+            </div>
+          </div>
+        </div>
+      </Show>
     </>
   );
 }
