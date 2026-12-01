@@ -161,9 +161,17 @@ export function ChatPanel(props: ChatPanelProps) {
   const [bottomScroll, setBottomScroll] = createSignal(false)
   const [messages, setMessages] = createSignal<LocalChatMessage[]>([]);
 
+  const [pageNum, setPageNum] = createSignal(0);
+  const [pageSize, setPageSize] = createSignal(30);
+  const [total, setTotal] = createSignal(0);
+  const [hasMore, setHasMore] = createSignal(false);
+  const [historyLoading, setHistoryLoading] = createSignal(false);
+
 
   let settleBottomScrollTimer: number | undefined;
   let scrollRef: HTMLDivElement | undefined;
+  // 首次进入页面时禁止滚动事件自动触发上拉分页，等用户主动滚动后再允许。
+  let loadMoreAllowed = false;
 
   const permissionFromMode = (mode: string): ChatPermission =>
     mode === "full" ? "full" : mode === "workspace_write" ? "edit" : "read";
@@ -194,52 +202,85 @@ export function ChatPanel(props: ChatPanelProps) {
     }
   };
 
-  const loadingHistoryList = async (sessionId: string) => {
-    const messageResponse = await serverApiClient().message.list({
-      session_id: sessionId,
-      page: 1,
-      page_size: 30,
-    });
+  const loadingHistoryList = async (sessionId: string, page = 1) => {
+    if (historyLoading()) return;
 
-    const serverMessages = [...(messageResponse.rows ?? [])]
-      .sort((left, right) => messageTime(left.created) - messageTime(right.created))
-      .map(fromServerMessage);
+    setHistoryLoading(true);
+    const previousHeight = scrollRef?.scrollHeight ?? 0;
+    const previousTop = scrollRef?.scrollTop ?? 0;
 
-    const localMessages = [...(sessionChatExecutor.messages(sessionId) ?? [])];
-    const serverByKey = new Map<string, LocalChatMessage>();
+    try {
+      const messageResponse = await serverApiClient().message.list({
+        session_id: sessionId,
+        page,
+        page_size: pageSize(),
+      });
 
-    for (const message of serverMessages) {
-      const key = message.message_id ?? message.id;
-      if (key) serverByKey.set(key, message);
+      const serverMessages = [...(messageResponse.rows ?? [])]
+        .sort((left, right) => messageTime(left.created) - messageTime(right.created))
+        .map(fromServerMessage);
+
+      const keyOf = (message: LocalChatMessage) =>
+        message.message_id ?? message.id;
+      const serverKeys = new Set<string>();
+      const serverByKey = new Map<string, LocalChatMessage>();
+
+      for (const message of serverMessages) {
+        const key = keyOf(message);
+        if (!key) continue;
+        serverKeys.add(key);
+        serverByKey.set(key, message);
+      }
+
+      // 只移除 SSE 存储中已被服务器持久化的重复消息，不把服务器消息写回 SSE 存储。
+      const localMessages = [...(sessionChatExecutor.messages(sessionId) ?? [])];
+      const remainingLocal = localMessages.filter((message) => {
+        const key = keyOf(message);
+        return !key || !serverKeys.has(key);
+      });
+      sessionChatExecutor.replaceMessages(sessionId, remainingLocal);
+
+      // 页面展示使用服务器消息替换本地重复项，并保留 SSE 中尚未落库的消息。
+      const display = new Map<string, LocalChatMessage>();
+      for (const message of messages()) {
+        const key = keyOf(message);
+        if (!key || !serverKeys.has(key)) {
+          display.set(key ?? `${message.role}-${message.created}-${message.content}`, message);
+        }
+      }
+      for (const message of serverMessages) {
+        const key = keyOf(message);
+        if (key) display.set(key, message);
+      }
+
+      const processed = [...display.values()].sort((left, right) =>
+        messageTime(left.created) - messageTime(right.created));
+      setMessages(processed.map((message) => ({...message})));
+
+      const nextPageSize = messageResponse.page_size ?? pageSize();
+      const nextTotal = messageResponse.total ?? 0;
+      const nextHasMore = nextTotal > 0
+        ? page * nextPageSize < nextTotal
+        : (messageResponse.rows?.length ?? 0) === nextPageSize;
+
+      setPageNum(page);
+      setPageSize(nextPageSize);
+      setTotal(nextTotal);
+      setHasMore(nextHasMore);
+
+      if (page > 1) {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            if (!scrollRef) return;
+            const addedHeight = scrollRef.scrollHeight - previousHeight;
+            scrollRef.scrollTop = previousTop + addedHeight;
+          });
+        });
+      }
+    } finally {
+      setHistoryLoading(false);
     }
-
-    // 服务器消息覆盖同 message_id 的 SSE 本地消息，并保留尚未落库的本地消息。
-    const processed = localMessages.map((local) => {
-      const key = local.message_id ?? local.id;
-      const server = key ? serverByKey.get(key) : undefined;
-      if (!key || !server) return local;
-
-      serverByKey.delete(key);
-      return {
-        ...local,
-        ...server,
-        id: local.id ?? server.id,
-        message_id: key,
-        streaming: false,
-      };
-    });
-
-    for (const server of serverByKey.values()) {
-      processed.push(server);
-    }
-
-    processed.sort((left, right) =>
-      messageTime(left.created) - messageTime(right.created));
-
-    sessionChatExecutor.replaceMessages(sessionId, processed);
-    setMessages(processed.map((message) => ({...message})));
-  }
-
+  };
 
   const rows = createMemo<LocalChatMessage[]>(() => {
     const list = messages();
@@ -321,7 +362,23 @@ export function ChatPanel(props: ChatPanelProps) {
     }
   };
 
+  const handleUserScroll = () => {
+    loadMoreAllowed = true;
+    releasePin();
+  };
+
   const handlerScroll = (e: Event) => {
+    if (
+      loadMoreAllowed
+      && scrollRef
+      && hasMore()
+      && !historyLoading()
+      && scrollRef.scrollHeight > scrollRef.clientHeight
+      && scrollRef.scrollTop <= 80
+    ) {
+      void loadingHistoryList(props.conversationId, pageNum() + 1);
+    }
+
     if (bottomScroll()) {
       const lastIndex = virtual().lastIndex
       if (lastIndex) {
@@ -367,7 +424,7 @@ export function ChatPanel(props: ChatPanelProps) {
     setLoading(false);
     void Promise.all([
       loadSelectedOption(props.conversationId),
-      loadingHistoryList(props.conversationId),
+      loadingHistoryList(props.conversationId, 1),
     ]).then(() => {
       setBottomScroll(true)
       setLoading(true);
@@ -377,6 +434,7 @@ export function ChatPanel(props: ChatPanelProps) {
   })
 
   onCleanup(() => {
+    loadMoreAllowed = false;
     unsubscribe();
   });
 
@@ -390,10 +448,22 @@ export function ChatPanel(props: ChatPanelProps) {
           style={{
             "scroll-behavior": "smooth",
           }}
-          onWheel={releasePin}
-          onPointerDown={releasePin}
-          onTouchStart={releasePin}
+          onWheel={handleUserScroll}
+          onPointerDown={handleUserScroll}
+          onTouchStart={handleUserScroll}
         >
+          <Show when={historyLoading() && pageNum() > 0}>
+            <div class="sticky top-0 z-20 flex justify-center py-2">
+              <div
+                role="status"
+                aria-label="正在加载更多"
+                class="grid h-8 w-12 place-items-center rounded-full bg-white/90 text-indigo-500 shadow-sm dark:bg-slate-900/90"
+              >
+                <ThreeDotsLoadingIcon class="h-6 w-6" />
+              </div>
+            </div>
+          </Show>
+
           <div
             class="mx-auto w-full max-w-3xl"
             style={{
