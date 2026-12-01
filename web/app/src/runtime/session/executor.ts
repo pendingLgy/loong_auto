@@ -150,7 +150,6 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     }
     else if(status === MessageStatus.STOP) {
       const fields = {
-        message_id: id,
         history: true,
         status: MessageStatus.STOP,
       }

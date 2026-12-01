@@ -23,7 +23,6 @@ import {createVirtualList} from "@solid-primitives/virtual";
 import {ThreeDotsLoadingIcon} from "../../assets/icons/ThreeDotsLoadingIcon";
 import {MessageStatus} from "../../runtime/session/types";
 
-
 const messageTime = (value: string | number | null) => {
   if (!value) return 0;
   const numeric = Number(value);
@@ -38,7 +37,6 @@ const messageDate = (value: string | number | null) => {
   const time = messageTime(value);
   return time ? new Date(time).toISOString() : new Date().toISOString();
 };
-
 
 const fromServerMessage = (message: MessageResponse): LocalChatMessage => ({
   id: message.message_id ?? message.id,
@@ -56,17 +54,15 @@ const fromServerMessage = (message: MessageResponse): LocalChatMessage => ({
   streaming: false,
 });
 
-
 interface StreamingAssistantMessageProps {
   content: string;
   createdAt: string;
   streaming: boolean;
+  onTick?: () => void;
 }
 
 /** 按 SSE 增量逐字显示助手消息。 */
-/** 按 SSE 增量逐字显示助手消息。 */
 function StreamingAssistantMessage(props: StreamingAssistantMessageProps) {
-  // 流式开始时若为空则从 "" 开始追赶；已有内容时也从当前起点平滑推进
   const [shown, setShown] = createSignal(props.streaming ? "" : props.content);
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -84,21 +80,20 @@ function StreamingAssistantMessage(props: StreamingAssistantMessageProps) {
 
       const current = shown();
 
-      // 非流式状态（如历史消息或流已结束），直接完整展示
       if (!streaming) {
         if (current !== content) {
           setShown(content);
+          props.onTick?.();
         }
         return;
       }
 
-      // 目标文本变短（如重置或切换会话），直接对齐
       if (content.length < current.length) {
         setShown(content);
+        props.onTick?.();
         return;
       }
 
-      // 已经追上当前已收到的全部内容，等待下一条 SSE 增量
       if (current.length >= content.length) {
         return;
       }
@@ -109,21 +104,23 @@ function StreamingAssistantMessage(props: StreamingAssistantMessageProps) {
 
         if (!props.streaming) {
           setShown(latestContent);
+          props.onTick?.();
           clearTimer();
           return;
         }
 
         if (latestContent.length < latestCurrent.length) {
           setShown(latestContent);
+          props.onTick?.();
           clearTimer();
           return;
         }
 
         if (latestCurrent.length < latestContent.length) {
-          // 积压较多时适当加快步长，防止流结束后尾巴拖太久
           const backlog = latestContent.length - latestCurrent.length;
-          const delta = backlog > 40 ? Math.ceil(backlog / 10) : 1;
+          const delta = backlog > 40 ? Math.ceil(backlog / 8) : backlog > 12 ? 2 : 1;
           setShown(latestContent.slice(0, latestCurrent.length + delta));
+          props.onTick?.();
           timer = setTimeout(step, 16);
         } else {
           clearTimer();
@@ -137,7 +134,7 @@ function StreamingAssistantMessage(props: StreamingAssistantMessageProps) {
 
   onCleanup(clearTimer);
 
-  return <ChatAssistantMessage content={shown()} createdAt={props.createdAt}/>;
+  return <ChatAssistantMessage content={shown()} createdAt={props.createdAt} />;
 }
 
 export interface ChatPanelProps {
@@ -159,30 +156,27 @@ export function ChatPanel(props: ChatPanelProps) {
   const [thinkingLevel, setThinkingLevel] = createSignal("");
   const [configError, setConfigError] = createSignal<string | null>(null);
   const [sessionId, setSessionId] = createSignal<string>(props.conversationId);
-  const [bottomScroll, setBottomScroll] = createSignal(false)
+  const [followBottom, setFollowBottom] = createSignal(true);
   const [messages, setMessages] = createSignal<LocalChatMessage[]>([]);
 
   const [pageNum, setPageNum] = createSignal(0);
   const [pageSize, setPageSize] = createSignal(10);
   const [hasMore, setHasMore] = createSignal(false);
   const [historyLoading, setHistoryLoading] = createSignal(false);
-  const [sseMsgCount,setSseMsgCount] = createSignal(0)
+  const [sseMsgCount, setSseMsgCount] = createSignal(0);
 
-
-  let settleBottomScrollTimer: number | undefined;
   let scrollRef: HTMLDivElement | undefined;
-  // 首次进入页面时禁止滚动事件自动触发上拉分页，等用户主动滚动后再允许。
+  let bottomRafId: number | undefined;
   let loadMoreAllowed = false;
 
   const permissionFromMode = (mode: string): ChatPermission =>
     mode === "full" ? "full" : mode === "workspace_write" ? "edit" : "read";
 
-  const loadSelectedOption = async (sessionId: string) => {
+  const loadSelectedOption = async (targetSessionId: string) => {
     setConfigError(null);
     try {
-      const storeSessionConfig = readSessionConfig(sessionId)
-
-      const sessionConfigResponse = await serverApiClient().sessionConfig.get({sessionId});
+      const storeSessionConfig = readSessionConfig(targetSessionId);
+      const sessionConfigResponse = await serverApiClient().sessionConfig.get({sessionId: targetSessionId});
       const workspaceResponse = await serverApiClient().workspace.get({id: sessionConfigResponse.workspace_id});
 
       setPermission(permissionFromMode(sessionConfigResponse.workspace_mode));
@@ -191,28 +185,44 @@ export function ChatPanel(props: ChatPanelProps) {
       if (storeSessionConfig) {
         setProvider(storeSessionConfig.provider);
         setModel(storeSessionConfig.model);
-        setThinkingLevel(storeSessionConfig.thinking_level)
+        setThinkingLevel(storeSessionConfig.thinking_level);
       } else {
-        // local db not save
         setProvider("");
-        setThinkingLevel("")
+        setThinkingLevel("");
       }
-
     } catch (reason) {
       setConfigError(reason instanceof Error ? reason.message : String(reason));
     }
   };
 
-  const loadingHistoryList = async (sessionId: string, page = 1) => {
-    if (historyLoading()) return;
+  const scrollToBottomImmediate = () => {
+    if (!scrollRef) return;
+    scrollRef.scrollTop = Math.max(0, scrollRef.scrollHeight - scrollRef.clientHeight);
+  };
 
+  const scheduleFollowBottom = () => {
+    if (!followBottom() || !scrollRef) return;
+    if (bottomRafId !== undefined) return;
+    bottomRafId = requestAnimationFrame(() => {
+      bottomRafId = undefined;
+      if (followBottom()) {
+        scrollToBottomImmediate();
+      }
+    });
+  };
+
+  const loadingHistoryList = async (targetSessionId: string, page = 1) => {
+    if (historyLoading()) return;
+    if (page == 1){
+      sessionChatExecutor.replaceMessages(targetSessionId,[])
+    }
     setHistoryLoading(true);
     const previousHeight = scrollRef?.scrollHeight ?? 0;
     const previousTop = scrollRef?.scrollTop ?? 0;
 
     try {
       const messageResponse = await serverApiClient().message.list({
-        session_id: sessionId,
+        session_id: targetSessionId,
         page,
         page_size: pageSize(),
       });
@@ -222,39 +232,38 @@ export function ChatPanel(props: ChatPanelProps) {
         .map(fromServerMessage);
 
       const serverMessageIds = new Set<string>();
-
       for (const message of serverMessages) {
         if (message.message_id) serverMessageIds.add(message.message_id);
       }
 
-      // 只按 message_id 比对，移除 SSE 存储中已由服务器持久化的重复消息。
-      const localMessages = [...(sessionChatExecutor.messages(sessionId) ?? [])];
-      const remainingLocal = localMessages.filter((message) =>
-        !message.message_id || !serverMessageIds.has(message.message_id));
-      sessionChatExecutor.replaceMessages(sessionId, remainingLocal);
-      // 页面展示使用服务器消息替换同 message_id 的本地消息，保留尚未落库的消息。
+      const localMessages = [...(sessionChatExecutor.messages(targetSessionId) ?? [])];
+      const remainingLocal = localMessages.filter(
+        (message) => !message.message_id || !serverMessageIds.has(message.message_id),
+      );
+      sessionChatExecutor.replaceMessages(targetSessionId, remainingLocal);
+
       const display = new Map<string, LocalChatMessage>();
       messages().forEach((message, index) => {
         if (message.message_id && serverMessageIds.has(message.message_id)) return;
-        const key = message.message_id
-          ?? `local-${message.role}-${message.created}-${index}`;
+        const key = message.message_id ?? `local-${message.role}-${message.created}-${index}`;
         display.set(key, message);
       });
       for (const message of serverMessages) {
-        const key = message.message_id
-          ?? `server-${message.role}-${message.created}-${display.size}`;
+        const key = message.message_id ?? `server-${message.role}-${message.created}-${display.size}`;
         display.set(key, message);
       }
 
-      const processed = [...display.values()].sort((left, right) =>
-        messageTime(left.created) - messageTime(right.created));
+      const processed = [...display.values()].sort(
+        (left, right) => messageTime(left.created) - messageTime(right.created),
+      );
       setMessages(processed.map((message) => ({...message})));
 
       const nextPageSize = messageResponse.page_size ?? pageSize();
       const nextTotal = messageResponse.total ?? 0;
-      const nextHasMore = nextTotal > 0
-        ? page * nextPageSize < nextTotal
-        : (messageResponse.rows?.length ?? 0) === nextPageSize;
+      const nextHasMore =
+        nextTotal > 0
+          ? page * nextPageSize < nextTotal
+          : (messageResponse.rows?.length ?? 0) === nextPageSize;
 
       setPageNum(page);
       setPageSize(nextPageSize);
@@ -276,35 +285,16 @@ export function ChatPanel(props: ChatPanelProps) {
 
   const rows = createMemo<LocalChatMessage[]>(() => {
     const list = messages();
-
-    if (list[list.length - 1]?.role !== "user") {
-      return [
-        ...list,
-        {
-          id: "__empty__",
-          session_id: props.conversationId,
-          model: null,
-          created: Math.floor(Date.now() / 1000),
-          role: "empty",
-          finish_reason: null,
-          status: "running",
-          content: "",
-          tool_calls: null,
-          tool_call_id: null,
-          history: false,
-          streaming: false,
-        },
-      ];
-    }
+    const isUserLast = list[list.length - 1]?.role === "user";
 
     return [
       ...list,
       {
-        id: "__loading__",
+        id: isUserLast ? "__loading__" : "__empty__",
         session_id: props.conversationId,
         model: null,
         created: Math.floor(Date.now() / 1000),
-        role: "loading",
+        role: isUserLast ? "loading" : "empty",
         finish_reason: null,
         status: "running",
         content: "",
@@ -322,7 +312,6 @@ export function ChatPanel(props: ChatPanelProps) {
     estimatedRowHeight: 24,
     overscanCount: 10,
   });
-
 
   const syncMessages = () => {
     const incomingMsgs = sessionChatExecutor.messages(props.conversationId) ?? [];
@@ -355,16 +344,10 @@ export function ChatPanel(props: ChatPanelProps) {
       }
 
       const existingIdx = oldIndexById.get(inc.message_id);
+
       if (existingIdx !== undefined) {
         const existing = nextList[existingIdx];
-        if (status !== MessageStatus.STOP) {
-          nextList[existingIdx] = {
-            ...existing,
-            content: inc.content,
-            status: inc.status,
-          };
-          hasChange = true;
-        } else if (existing.content !== inc.content || existing.status !== inc.status) {
+        if ( existing.content !== inc.content) {
           nextList[existingIdx] = {
             ...existing,
             content: inc.content,
@@ -392,105 +375,100 @@ export function ChatPanel(props: ChatPanelProps) {
 
     if (newMsgMap.size > 0) {
       nextList.push(...newMsgMap.values());
+      // 发送新消息或收到新消息流时恢复底部跟随
+      setFollowBottom(true);
     }
 
+    console.log(nextList)
     setMessages(nextList);
     setSseMsgCount((c) => c + 1);
   };
 
   const unsubscribe = sessionChatExecutor.subscribe(props.conversationId, syncMessages);
 
-
-  /** 自动滚动到底部，使用定时器防抖 */
-  const releasePin = () => {
-    setBottomScroll(false);
-    if (settleBottomScrollTimer !== undefined) {
-      window.clearTimeout(settleBottomScrollTimer);
-      settleBottomScrollTimer = undefined;
-    }
-  };
-
-  const handleUserScroll = () => {
+  const handleUserScrollInterrupt = () => {
     loadMoreAllowed = true;
-    releasePin();
+    if (!scrollRef) return;
+    const distanceToBottom = scrollRef.scrollHeight - scrollRef.clientHeight - scrollRef.scrollTop;
+    if (distanceToBottom > 16) {
+      setFollowBottom(false);
+    }
   };
 
   const handlerScroll = (e: Event) => {
+    onScroll(e);
+    if (!scrollRef) return;
+
+    const distanceToBottom = scrollRef.scrollHeight - scrollRef.clientHeight - scrollRef.scrollTop;
+    if (distanceToBottom <= 16) {
+      setFollowBottom(true);
+    }
+
     if (
-      loadMoreAllowed
-      && scrollRef
-      && hasMore()
-      && !historyLoading()
-      && scrollRef.scrollHeight > scrollRef.clientHeight
-      && scrollRef.scrollTop <= 80
+      loadMoreAllowed &&
+      hasMore() &&
+      !historyLoading() &&
+      scrollRef.scrollHeight > scrollRef.clientHeight &&
+      scrollRef.scrollTop <= 80
     ) {
       void loadingHistoryList(props.conversationId, pageNum() + 1);
     }
-
-    if (bottomScroll()) {
-      const lastIndex = virtual().lastIndex
-      if (lastIndex) {
-        helpers.scrollToIndex(lastIndex, scrollRef)
-        const items = virtual().visibleItems
-        const lastMsg = rows()[rows().length - 1]
-        const end = items.filter(i => i.message_id === lastMsg.message_id)
-        if (end && end.length > 0) {
-          // 兜底：最多 500ms 后无论是否还在微调都释放，防止意外死锁
-          if (settleBottomScrollTimer !== undefined) return;
-          settleBottomScrollTimer = window.setTimeout(releasePin, 500);
-        }
-      }
-    } else {
-      onScroll(e);
-    }
-  };
-
-  const scrollToBottom = () => {
-    if (!scrollRef) return;
-      scrollRef.scrollTop = virtual().containerHeight;
   };
 
   const bindScrollElement = (element: HTMLDivElement) => {
     scrollRef = element;
   };
 
-
-  // 首次
   createEffect(
     () => ({
       len: rows().length,
-      shouldScroll: loading(),
+      ready: loading(),
+      follow: followBottom(),
     }),
     (next) => {
-      if (next.len > 0 && next.shouldScroll) {
-        scrollToBottom();
+      if (next.len > 0 && next.ready && next.follow) {
+        scheduleFollowBottom();
       }
     }
   );
 
-  // 打字机逐字增长导致虚拟列表总高度变化时，持续跟随到底部。
   createEffect(
-    () => sseMsgCount(),
-    () => {
-      // TODO
+    () => ({
+      count: sseMsgCount(),
+      follow: followBottom(),
+    }),
+    (next) => {
+      if (next.count > 0 && next.follow) {
+        scheduleFollowBottom();
+      }
     }
   );
 
   onSettled(() => {
+    setSessionId(props.conversationId);
     setLoading(false);
+    setFollowBottom(true);
     void Promise.all([
       loadSelectedOption(props.conversationId),
       loadingHistoryList(props.conversationId, 1),
-    ]).then(() => {
-      setBottomScroll(true)
-      setLoading(true);
-    }).catch((error) => {
-      console.error("Failed to load conversation data:", error);
-    });
-  })
+    ])
+      .then(() => {
+        setLoading(true);
+        requestAnimationFrame(() => {
+          scrollToBottomImmediate();
+        });
+      })
+      .catch((err) => {
+        console.error("Failed to load conversation data:", err);
+      });
+  });
 
   onCleanup(() => {
     loadMoreAllowed = false;
+    if (bottomRafId !== undefined) {
+      cancelAnimationFrame(bottomRafId);
+      bottomRafId = undefined;
+    }
     unsubscribe();
   });
 
@@ -498,15 +476,12 @@ export function ChatPanel(props: ChatPanelProps) {
     <>
       <Show when={rows()}>
         <div
-          class="h-full overflow-y-auto pt-4 scroll-smooth"
+          class="h-full overflow-y-auto pt-4"
           onScroll={handlerScroll}
           ref={bindScrollElement}
-          style={{
-            "scroll-behavior": "smooth",
-          }}
-          onWheel={handleUserScroll}
-          onPointerDown={handleUserScroll}
-          onTouchStart={handleUserScroll}
+          onWheel={handleUserScrollInterrupt}
+          onPointerDown={handleUserScrollInterrupt}
+          onTouchStart={handleUserScrollInterrupt}
         >
           <Show when={historyLoading() && pageNum() > 0}>
             <div class="sticky top-0 z-20 flex justify-center py-2">
@@ -523,7 +498,7 @@ export function ChatPanel(props: ChatPanelProps) {
           <div
             class="mx-auto w-full max-w-3xl"
             style={{
-              height: `${virtual().containerHeight + 180}px`,  //180 is prompt height
+              height: `${virtual().containerHeight + 180}px`,
               position: "relative",
             }}
           >
@@ -541,34 +516,38 @@ export function ChatPanel(props: ChatPanelProps) {
                   return (
                     <Switch>
                       <Match when={current().role === "user"}>
-                        <div data-index={rowIndex()} ref={e => helpers.measureElement(e)}>
+                        <div data-index={rowIndex()} ref={(e) => helpers.measureElement(e)}>
                           <ChatUserMessage
                             content={current().content}
                             createdAt={messageDate(current().created)}
                           />
                         </div>
-
                       </Match>
                       <Match when={current().role === "assistant"}>
-                        <div data-index={rowIndex()} ref={e => helpers.measureElement(e)}>
+                        <div data-index={rowIndex()} ref={(e) => helpers.measureElement(e)}>
                           <StreamingAssistantMessage
                             content={current().content}
                             createdAt={messageDate(current().created)}
                             streaming={current().streaming}
+                            onTick={scheduleFollowBottom}
                           />
                         </div>
                       </Match>
                       <Match when={current().role === "empty"}>
-                        <div data-index={rowIndex()} ref={e => helpers.measureElement(e)}></div>
+                        <div data-index={rowIndex()} ref={(e) => helpers.measureElement(e)} />
                       </Match>
-                      <Match when={current().role == "loading"}>
-                        <div class="flex justify-start px-1 py-1" data-index={rowIndex()} ref={e => helpers.measureElement(e)}>
+                      <Match when={current().role === "loading"}>
+                        <div
+                          class="flex justify-start px-1 py-1"
+                          data-index={rowIndex()}
+                          ref={(e) => helpers.measureElement(e)}
+                        >
                           <div
                             role="status"
                             aria-label="正在生成"
                             class="grid h-8 w-8 place-items-center text-indigo-500"
                           >
-                            <ThreeDotsLoadingIcon class="h-6 w-6"/>
+                            <ThreeDotsLoadingIcon class="h-6 w-6" />
                           </div>
                         </div>
                       </Match>
