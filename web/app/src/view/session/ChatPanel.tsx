@@ -40,8 +40,8 @@ const messageDate = (value: string | number | null) => {
 
 
 const fromServerMessage = (message: MessageResponse): LocalChatMessage => ({
-  id: message.message_id,
-  message_id: message.message_id,
+  id: message.message_id ?? message.id,
+  message_id: message.message_id ?? message.id,
   session_id: message.session_id,
   model: message.model,
   created: message.created ? Math.floor(messageTime(message.created) / 1000) : null,
@@ -199,11 +199,45 @@ export function ChatPanel(props: ChatPanelProps) {
       session_id: sessionId,
       page: 1,
       page_size: 30,
-    })
+    });
 
-    const rows = messageResponse.rows ?? [];
-    setMessages([...rows].sort((left, right) =>
-      messageTime(left.created) - messageTime(right.created)).map(fromServerMessage));
+    const serverMessages = [...(messageResponse.rows ?? [])]
+      .sort((left, right) => messageTime(left.created) - messageTime(right.created))
+      .map(fromServerMessage);
+
+    const localMessages = [...(sessionChatExecutor.messages(sessionId) ?? [])];
+    const serverByKey = new Map<string, LocalChatMessage>();
+
+    for (const message of serverMessages) {
+      const key = message.message_id ?? message.id;
+      if (key) serverByKey.set(key, message);
+    }
+
+    // 服务器消息覆盖同 message_id 的 SSE 本地消息，并保留尚未落库的本地消息。
+    const processed = localMessages.map((local) => {
+      const key = local.message_id ?? local.id;
+      const server = key ? serverByKey.get(key) : undefined;
+      if (!key || !server) return local;
+
+      serverByKey.delete(key);
+      return {
+        ...local,
+        ...server,
+        id: local.id ?? server.id,
+        message_id: key,
+        streaming: false,
+      };
+    });
+
+    for (const server of serverByKey.values()) {
+      processed.push(server);
+    }
+
+    processed.sort((left, right) =>
+      messageTime(left.created) - messageTime(right.created));
+
+    sessionChatExecutor.replaceMessages(sessionId, processed);
+    setMessages(processed.map((message) => ({...message})));
   }
 
 

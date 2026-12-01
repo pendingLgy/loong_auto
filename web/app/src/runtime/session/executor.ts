@@ -389,6 +389,11 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     isStreaming: () => busySessions.size > 0,
     pendingCount: () => storage.loadQueue().length,
     messages: (sessionId) => getMessages(sessionId),
+    replaceMessages: (sessionId, next) => {
+      messages.set(sessionId, next);
+      saveMessages(sessionId);
+      publish_listener(sessionId);
+    },
     subscribe: (sessionId: string,listener: () => void) => {
       listeners.set(sessionId,listener);
       return () => {

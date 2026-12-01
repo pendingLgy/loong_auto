@@ -89,6 +89,7 @@ export interface ChatExecutor {
   isStreaming: () => boolean;
   pendingCount: () => number;
   messages: (sessionId: string) => LocalChatMessage[];
+  replaceMessages: (sessionId: string, messages: LocalChatMessage[]) => void;
   subscribe: (sessionId: string, listener: () => void) => () => void;
 }
 
