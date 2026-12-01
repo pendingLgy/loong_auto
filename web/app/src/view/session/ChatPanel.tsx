@@ -21,6 +21,7 @@ import {readSessionConfig} from "../../store/session-config";
 import type {LocalChatMessage} from "../../runtime/session";
 import {createVirtualList} from "@solid-primitives/virtual";
 import {ThreeDotsLoadingIcon} from "../../assets/icons/ThreeDotsLoadingIcon";
+import {MessageStatus} from "../../runtime/session/types";
 
 
 const messageTime = (value: string | number | null) => {
@@ -162,10 +163,10 @@ export function ChatPanel(props: ChatPanelProps) {
   const [messages, setMessages] = createSignal<LocalChatMessage[]>([]);
 
   const [pageNum, setPageNum] = createSignal(0);
-  const [pageSize, setPageSize] = createSignal(30);
-  const [total, setTotal] = createSignal(0);
+  const [pageSize, setPageSize] = createSignal(10);
   const [hasMore, setHasMore] = createSignal(false);
   const [historyLoading, setHistoryLoading] = createSignal(false);
+  const [sseMsgCount,setSseMsgCount] = createSignal(0)
 
 
   let settleBottomScrollTimer: number | undefined;
@@ -220,37 +221,29 @@ export function ChatPanel(props: ChatPanelProps) {
         .sort((left, right) => messageTime(left.created) - messageTime(right.created))
         .map(fromServerMessage);
 
-      const keyOf = (message: LocalChatMessage) =>
-        message.message_id ?? message.id;
-      const serverKeys = new Set<string>();
-      const serverByKey = new Map<string, LocalChatMessage>();
+      const serverMessageIds = new Set<string>();
 
       for (const message of serverMessages) {
-        const key = keyOf(message);
-        if (!key) continue;
-        serverKeys.add(key);
-        serverByKey.set(key, message);
+        if (message.message_id) serverMessageIds.add(message.message_id);
       }
 
-      // 只移除 SSE 存储中已被服务器持久化的重复消息，不把服务器消息写回 SSE 存储。
+      // 只按 message_id 比对，移除 SSE 存储中已由服务器持久化的重复消息。
       const localMessages = [...(sessionChatExecutor.messages(sessionId) ?? [])];
-      const remainingLocal = localMessages.filter((message) => {
-        const key = keyOf(message);
-        return !key || !serverKeys.has(key);
-      });
+      const remainingLocal = localMessages.filter((message) =>
+        !message.message_id || !serverMessageIds.has(message.message_id));
       sessionChatExecutor.replaceMessages(sessionId, remainingLocal);
-
-      // 页面展示使用服务器消息替换本地重复项，并保留 SSE 中尚未落库的消息。
+      // 页面展示使用服务器消息替换同 message_id 的本地消息，保留尚未落库的消息。
       const display = new Map<string, LocalChatMessage>();
-      for (const message of messages()) {
-        const key = keyOf(message);
-        if (!key || !serverKeys.has(key)) {
-          display.set(key ?? `${message.role}-${message.created}-${message.content}`, message);
-        }
-      }
+      messages().forEach((message, index) => {
+        if (message.message_id && serverMessageIds.has(message.message_id)) return;
+        const key = message.message_id
+          ?? `local-${message.role}-${message.created}-${index}`;
+        display.set(key, message);
+      });
       for (const message of serverMessages) {
-        const key = keyOf(message);
-        if (key) display.set(key, message);
+        const key = message.message_id
+          ?? `server-${message.role}-${message.created}-${display.size}`;
+        display.set(key, message);
       }
 
       const processed = [...display.values()].sort((left, right) =>
@@ -265,7 +258,6 @@ export function ChatPanel(props: ChatPanelProps) {
 
       setPageNum(page);
       setPageSize(nextPageSize);
-      setTotal(nextTotal);
       setHasMore(nextHasMore);
 
       if (page > 1) {
@@ -333,21 +325,77 @@ export function ChatPanel(props: ChatPanelProps) {
 
 
   const syncMessages = () => {
+    const incomingMsgs = sessionChatExecutor.messages(props.conversationId) ?? [];
+    if (incomingMsgs.length === 0) return;
 
-    const sseMsgs = sessionChatExecutor.messages(props.conversationId) ?? [];
-    const currentMsgs = messages();
+    const old = messages();
+    const oldIndexById = new Map<string | number, number>();
+    for (let i = 0; i < old.length; i++) {
+      const id = old[i].message_id;
+      if (id != null) {
+        oldIndexById.set(id, i);
+      }
+    }
 
-    const existingIds = new Set(
-      currentMsgs
-        .map((m) => m.message_id)
-        .filter((id): id is NonNullable<typeof id> => Boolean(id))
-    );
+    let hasChange = false;
+    const nextList = [...old];
+    const newMsgMap = new Map<string | number, LocalChatMessage>();
 
-    const newSseMsgs = sseMsgs.filter(
-      (m) => m.message_id && !existingIds.has(m.message_id)
-    );
+    for (let i = 0; i < incomingMsgs.length; i++) {
+      const inc = incomingMsgs[i];
+      if (inc.message_id == null) continue;
 
-    setMessages([...currentMsgs, ...newSseMsgs]);
+      const status = inc.status;
+      if (
+        status !== MessageStatus.START &&
+        status !== MessageStatus.RUNNING &&
+        status !== MessageStatus.STOP
+      ) {
+        continue;
+      }
+
+      const existingIdx = oldIndexById.get(inc.message_id);
+      if (existingIdx !== undefined) {
+        const existing = nextList[existingIdx];
+        if (status !== MessageStatus.STOP) {
+          nextList[existingIdx] = {
+            ...existing,
+            content: inc.content,
+            status: inc.status,
+          };
+          hasChange = true;
+        } else if (existing.content !== inc.content || existing.status !== inc.status) {
+          nextList[existingIdx] = {
+            ...existing,
+            content: inc.content,
+            status: inc.status,
+          };
+          hasChange = true;
+        }
+        continue;
+      }
+
+      const newMsg = newMsgMap.get(inc.message_id);
+      if (newMsg) {
+        newMsgMap.set(inc.message_id, {
+          ...newMsg,
+          content: inc.content,
+          status: inc.status,
+        });
+      } else {
+        newMsgMap.set(inc.message_id, {...inc});
+      }
+      hasChange = true;
+    }
+
+    if (!hasChange) return;
+
+    if (newMsgMap.size > 0) {
+      nextList.push(...newMsgMap.values());
+    }
+
+    setMessages(nextList);
+    setSseMsgCount((c) => c + 1);
   };
 
   const unsubscribe = sessionChatExecutor.subscribe(props.conversationId, syncMessages);
@@ -407,10 +455,11 @@ export function ChatPanel(props: ChatPanelProps) {
   };
 
 
+  // 首次
   createEffect(
     () => ({
       len: rows().length,
-      shouldScroll: bottomScroll(),
+      shouldScroll: loading(),
     }),
     (next) => {
       if (next.len > 0 && next.shouldScroll) {
@@ -419,6 +468,13 @@ export function ChatPanel(props: ChatPanelProps) {
     }
   );
 
+  // 打字机逐字增长导致虚拟列表总高度变化时，持续跟随到底部。
+  createEffect(
+    () => sseMsgCount(),
+    () => {
+      // TODO
+    }
+  );
 
   onSettled(() => {
     setLoading(false);

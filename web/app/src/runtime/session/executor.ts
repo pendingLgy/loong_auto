@@ -25,8 +25,12 @@ interface Connection {
   handshakeTimer?: ReturnType<typeof setTimeout>;
 }
 
-function newId(prefix: string): string {
-  return `${prefix}-${crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`}`;
+function newId(prefix: string | null): string {
+  if (prefix) {
+    return `${prefix}-${crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`}`;
+  } else {
+    return `${crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`}`;
+  }
 }
 
 function errorMessage(reason: unknown): string {
@@ -105,8 +109,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     message: LoopChatMessage,
     index: number,
   ) => {
-    const id = message.id
-      || `assistant-${sessionId}-${index}`;
+    const id = message.id || newId(null);
     const content = typeof message.content === "string" ? message.content : "";
     if (!content) return;
 
@@ -133,7 +136,8 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       } else {
         list.push({
           id:id,
-          message_id:id,
+          message_id:message.id,
+          chunk_id: message.id,
           session_id: sessionId,
           ...fields,
           role: MessageRoles.ASSISTANT,
@@ -146,8 +150,9 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     }
     else if(status === MessageStatus.STOP) {
       const fields = {
-        streaming: false,
+        message_id: id,
         history: true,
+        status: MessageStatus.STOP,
       }
       const last_msg = list[list.length-1]
       last_msg.streaming = false
@@ -370,7 +375,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
   return {
     enqueue: (message: EnqueueChatMessage) => {
       const pending: PendingChatMessage = {
-        message_id: newId("user"),
+        message_id: newId(null),
         session_id: message.session_id,
         workspace_id: message.workspace_id,
         session_title: message.session_title,

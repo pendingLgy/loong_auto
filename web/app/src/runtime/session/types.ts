@@ -4,6 +4,7 @@ import type {ApiClient} from "../http";
 export interface LocalChatMessage {
   id: string | null;
   message_id?: string | null;
+  chunk_id?: string | null;
   session_id: string;
   model: string | null;
   created: number | null;
