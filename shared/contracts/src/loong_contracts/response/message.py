@@ -11,6 +11,7 @@ class RawMessageResponse(BaseModel):
     session_id: str
     model: str | None = None
     message_id: str | None = None
+    parent_message_id: str | None = None
     created: BigIntId | None = None
     role: str | None = None
     content: str | None = None

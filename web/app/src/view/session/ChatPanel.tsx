@@ -14,11 +14,13 @@ import type {MessageResponse, WorkspaceResponse} from "@loong/web-api";
 import {ChatAssistantMessage, type ChatPermission, type ChatTool, ChatUserMessage} from "@loong/ui";
 
 import {useLocaleContext} from "../../context/LocaleContext";
+import {useLoginContext} from "../../context/LoginContext";
 import {useServerContext} from "../../context/ServerContext";
 import {useSessionContext} from "../../context/SessionContext";
 import {ComposePromptEdit} from "./ComposePromptEdit";
 import {readSessionConfig} from "../../store/session-config";
 import type {LocalChatMessage} from "../../runtime/session";
+import {createToolExecutionLoop, mergeMessagesByParent} from "../../runtime/session";
 import {createVirtualList} from "@solid-primitives/virtual";
 import {ThreeDotsLoadingIcon} from "../../assets/icons/ThreeDotsLoadingIcon";
 import {MessageRoles, MessageStatus} from "../../runtime/session/types";
@@ -41,6 +43,7 @@ const messageDate = (value: string | number | null) => {
 const fromServerMessage = (message: MessageResponse): LocalChatMessage => ({
   id: message.message_id ?? message.id,
   message_id: message.message_id ?? message.id,
+  parent_message_id: (message as MessageResponse & {parent_message_id?: string | null}).parent_message_id ?? null,
   session_id: message.session_id,
   model: message.model,
   created: message.created ? Math.floor(messageTime(message.created) / 1000) : null,
@@ -89,6 +92,50 @@ function MeasuredRow(props: {
 }
 
 const shownLengthCache = new Map<string, number>();
+
+const visibleToolCalls = (message: LocalChatMessage) =>
+  message.remote_tool_calls?.length
+    ? message.remote_tool_calls
+    : message.tool_calls;
+
+/** 将 tool 子消息结果挂到 parent_message_id 对应消息的 tool_call_messages。 */
+const collectParentToolResults = (list: LocalChatMessage[]) => {
+  const nested = new Set<LocalChatMessage>();
+  const byId = new Map<string, LocalChatMessage>();
+
+  for (const message of list) {
+    const id = message.message_id ?? message.id;
+    if (id) byId.set(id, message);
+  }
+
+  for (const message of list) {
+    if (message.role !== "tool" || !message.parent_message_id) continue;
+
+    const parent = byId.get(message.parent_message_id);
+    if (!parent) continue;
+
+    const result = {
+      id: message.id,
+      role: "tool",
+      status: message.status,
+      content: message.content,
+      tool_call_id: message.tool_call_id,
+      created: message.created,
+    };
+    const results = [...(parent.tool_call_messages ?? [])];
+    const index = results.findIndex((item) =>
+      (message.id && String(item.id ?? "") === String(message.id))
+      || (message.tool_call_id
+        && String(item.tool_call_id ?? "") === String(message.tool_call_id)));
+
+    if (index >= 0) results[index] = result;
+    else results.push(result);
+    parent.tool_call_messages = results;
+    nested.add(message);
+  }
+
+  return nested;
+};
 
 interface StreamingAssistantMessageProps {
   messageKey: string;
@@ -224,6 +271,7 @@ export interface ChatPanelProps {
 export function ChatPanel(props: ChatPanelProps) {
   const {t} = useLocaleContext();
   const {serverApiClient} = useServerContext();
+  const {loginUser} = useLoginContext();
   const {sessionChatExecutor} = useSessionContext();
 
   const [loading, setLoading] = createSignal(false);
@@ -252,12 +300,29 @@ export function ChatPanel(props: ChatPanelProps) {
   const permissionFromMode = (mode: string): ChatPermission =>
     mode === "full" ? "full" : mode === "workspace_write" ? "edit" : "read";
 
-  const approveTool = async (tool: ChatTool, approved: boolean) => {
-    await serverApiClient().tools.approve({
-      sessionId: props.conversationId,
-      toolId: tool.id,
-      request: {approved},
-    });
+  const toolExecutionLoop = createToolExecutionLoop({
+    client: () => serverApiClient(),
+    sessionId: () => props.conversationId,
+    identity: () => ({
+      tenant_id: loginUser()?.tenant_id ?? "",
+      user_id: loginUser()?.id ?? "",
+    }),
+    workspaceId: () => workspace().id,
+    sessionTitle: () =>
+      messages().find((message) => message.role === "user")
+        ?.content.slice(0, 10) || "New chat",
+    provider: () => provider(),
+    model: () => model(),
+  });
+
+  const approveTool = async (
+    message: LocalChatMessage,
+    tool: ChatTool,
+    approved: boolean,
+  ) => {
+
+    sessionChatExecutor.start()
+    await toolExecutionLoop.resolve(message, tool.id, approved);
   };
 
   const loadSelectedOption = async (targetSessionId: string) => {
@@ -317,35 +382,34 @@ export function ChatPanel(props: ChatPanelProps) {
         page_size: pageSize(),
       });
 
-      const serverMessages = [...(messageResponse.rows ?? [])]
+      const serverMessagesRaw = [...(messageResponse.rows ?? [])]
         .sort((left, right) => messageTime(left.created) - messageTime(right.created))
         .map(fromServerMessage);
 
-      const serverMessageIds = new Set<string>();
-      for (const message of serverMessages) {
-        if (message.message_id) serverMessageIds.add(message.message_id);
-      }
+      const localMessagesRaw = [...(sessionChatExecutor.messages(targetSessionId) ?? [])];
 
-      const localMessages = [...(sessionChatExecutor.messages(targetSessionId) ?? [])];
-      const remainingLocal = localMessages.filter(
-        (message) => !message.message_id || !serverMessageIds.has(message.message_id),
-      );
-      sessionChatExecutor.replaceMessages(targetSessionId, remainingLocal);
-
-      const display = new Map<string, LocalChatMessage>();
-      messages().forEach((message, index) => {
-        if (message.message_id && serverMessageIds.has(message.message_id)) return;
-        const key = message.message_id ?? `local-${message.role}-${message.created}-${index}`;
-        display.set(key, message);
+      // 历史消息与本地 SSE 消息先统一去重，再一起做父子消息合并。
+      const combined = new Map<string, LocalChatMessage>();
+      localMessagesRaw.forEach((message, index) => {
+        const key = message.message_id
+          ?? message.id
+          ?? `local-${message.role}-${message.created}-${index}`;
+        combined.set(key, message);
       });
-      for (const message of serverMessages) {
-        const key = message.message_id ?? `server-${message.role}-${message.created}-${display.size}`;
-        display.set(key, message);
-      }
+      serverMessagesRaw.forEach((message, index) => {
+        const key = message.message_id
+          ?? message.id
+          ?? `server-${message.role}-${message.created}-${index}`;
+        combined.set(key, message);
+      });
 
-      const processed = [...display.values()].sort(
-        (left, right) => messageTime(left.created) - messageTime(right.created),
-      );
+      const mergedInput = [...combined.values()];
+      const nestedToolResults = collectParentToolResults(mergedInput);
+      const processed = mergeMessagesByParent(
+        mergedInput.filter((message) => !nestedToolResults.has(message)),
+      ).sort((left, right) =>
+        messageTime(left.created) - messageTime(right.created));
+
       setMessages(processed.map((message) => ({...message})));
 
       const nextPageSize = messageResponse.page_size ?? pageSize();
@@ -385,7 +449,9 @@ export function ChatPanel(props: ChatPanelProps) {
   });
 
   const syncMessages = () => {
-    const incomingMsgs = sessionChatExecutor.messages(props.conversationId) ?? [];
+    const incomingMsgs = mergeMessagesByParent(
+      sessionChatExecutor.messages(props.conversationId) ?? [],
+    );
     if (incomingMsgs.length === 0) return;
 
     const old = messages();
@@ -624,15 +690,15 @@ export function ChatPanel(props: ChatPanelProps) {
                             )}
                           >
                             {(() => {
-                              const tools = toChatTools(current().tool_calls);
+                              const tools = toChatTools(visibleToolCalls(current()));
                               return (
                                 <ChatAssistantMessage
                                   content={current().content}
                                   createdAt={messageDate(current().created)}
                                   currentTool={tools.map((tool) => tool.name).join("、")}
                                   tools={tools}
-                                  onApproveTool={(tool) => approveTool(tool, true)}
-                                  onRejectTool={(tool) => approveTool(tool, false)}
+                                  onApproveTool={(tool) => approveTool(current(), tool, true)}
+                                  onRejectTool={(tool) => approveTool(current(), tool, false)}
                                 />
                               );
                             })()}

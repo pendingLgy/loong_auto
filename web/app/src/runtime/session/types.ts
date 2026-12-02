@@ -4,6 +4,7 @@ import type {ApiClient} from "../http";
 export interface LocalChatMessage {
   id: string | null;
   message_id?: string | null;
+  parent_message_id?: string | null;
   chunk_id?: string | null;
   session_id: string;
   model: string | null;
@@ -44,6 +45,7 @@ export interface EnqueueChatMessage {
 /** SSE 事件中的消息。 */
 export interface LoopChatMessage {
   id?: string;
+  parent_message_id?: string;
   model?: string;
   created?: number;
   role?: string;

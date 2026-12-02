@@ -13,12 +13,14 @@ class LLMParamRequest(BaseModel):
 
 
 class AddMessageRequest(BaseModel):
-    tenant_id: BigIntId
-    user_id: BigIntId
-    workspace_id: BigIntId
-    session_id: str
+    tenant_id: BigIntId | None = None
+    user_id: BigIntId | None
+    workspace_id: BigIntId | None
+    session_id: str | None
     session_title: str | None = None
     llm: LLMParamRequest | None = None
     tools: list[ToolDefinition] | None = None
     messages: list[Message]
-    enable_summary: bool | None = True
+    enable_summary: bool = True
+
+    parent_message_id: str | None = Field(default=None, description="parent message id")

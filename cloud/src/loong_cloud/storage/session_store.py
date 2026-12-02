@@ -160,7 +160,7 @@ class SessionStore:
         return self._to_response(row) if row else None
 
     async def get_by_session_id(self, tenant_id: int, user_id: int,
-                  session_id: str) -> SessionSimpleResponse | None:
+                  session_id: str | None) -> SessionSimpleResponse | None:
         """查看会话详情，不查询 context_summary 字段。"""
         async with self.db.session() as session:
             row = (await session.execute(

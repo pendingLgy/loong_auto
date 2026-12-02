@@ -27,6 +27,7 @@ class Message(BaseModel):
 
     model: str | None = Field(default=None, description="LLM model")
     id: str | None = Field(default=None, description="message id")
+    parent_message_id: str | None = Field(default=None, description="parent message id")
     created: int | None = Field(default=None, description="创建时间")
     role: GlobalMessageRole = Field(default=GlobalMessageRole.ASSISTANT, description="创建角色")
     raw: dict[str, Any] | None = Field(default=None, description="LLM 原始响应")
@@ -56,8 +57,9 @@ class ToolDefinition(BaseModel):
 class ModelRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    parent_message_id: str | None = Field(default=None)
     messages: list[Message] = Field(min_length=1)
-    tools: list[ToolDefinition] = Field(default_factory=list)
+    tools: list[ToolDefinition] | None = Field(default_factory=list)
     max_tokens: int = Field(default=4096, gt=0)
     temperature: float | None = Field(default=None, ge=0, le=2)
 

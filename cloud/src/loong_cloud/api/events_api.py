@@ -171,21 +171,24 @@ def _session_key(request: Request, session_id: str) -> tuple[str, str, str]:
 async def _run_dialogue(
     channel: EventSession,
     supplier: ModelSupplier,
-    tenant_id: int,
-    user_id: int,
-    workspace_id: int,
     client_id: str,
     session_id: str,
+    parent_message_id: str | None,
     messages: list[Message],
     config: ModelConfig,
     tools: list[ToolDefinition] | None,
-    message_store: MessageStore,
-    llm:LLMParamRequest,
-    enable_summary: bool,
+    enable_summary: bool = True,
 ) -> None:
     try:
         async with ModelExecutor(supplier=supplier) as executor:
-            loop = AgentLoop(executor, config, tools, DEFAULT_LOCAL_TOOLS, session_id=session_id,client_id=client_id, enable_summary=enable_summary)
+            loop = AgentLoop(executor=executor,
+                             config=config,
+                             tools=tools,
+                             local_executor=DEFAULT_LOCAL_TOOLS,
+                             session_id=session_id,
+                             parent_message_id=parent_message_id,
+                             client_id=client_id,
+                             enable_summary=enable_summary)
             async with aclosing(loop.run_sse(messages)) as stream:
                 async for frame in stream:
                     await channel.queue.put(frame)
@@ -200,21 +203,6 @@ async def _run_dialogue(
             error=False,
             messages=[error_msg],
         ).to_sse())
-
-        # replace stop event save msg
-        # try:
-        #     add_message = AddMessageRequest(
-        #         tenant_id=tenant_id,
-        #         user_id=user_id,
-        #         workspace_id=workspace_id,
-        #         session_id=session_id,
-        #         llm=llm,
-        #         messages=[error_msg]
-        #     )
-        #     await message_store.add_message(add_message)
-        # except Exception as e:
-        #     log_exception(e,"保存sse错误异常")
-        #     pass
 
         stop_error_msg = Message(id=uuid_str(), status=GlobalMessageStatus.STOP,
                             role=GlobalMessageRole.ASSISTANT, content=str(e))
@@ -296,6 +284,7 @@ async def chat_sse(request: Request, client_id: str,
                 llm=LLMParamRequest(provider=context.provider, model=context.model),
                 tools=[],
                 messages=[final_message],
+                parent_message_id=final_message.parent_message_id
             )
 
             await message_store.add_message(saved,tool_detail=tool_detail)
@@ -383,17 +372,14 @@ async def submit_message(
             model=body.llm.model,
         )
         channel.task = asyncio.create_task(
-            _run_dialogue(channel=channel,supplier=supplier,
-                          tenant_id=identity.tenant_id,
-                          user_id=identity.id,
-                          workspace_id=workspace_id,
+            _run_dialogue(channel=channel,
+                          supplier=supplier,
                           client_id=client_id,
                           session_id=session_id,
+                          parent_message_id=body.parent_message_id,
                           messages=messages,
                           config=config,
                           tools=tools,
-                          message_store=message_store,
-                          llm=llm,
                           enable_summary=body.enable_summary,
                           ),
             name=f"dialogue:{session_id}",

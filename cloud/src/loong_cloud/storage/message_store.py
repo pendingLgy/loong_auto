@@ -69,6 +69,7 @@ class MessageStore:
         user_id = request.user_id
         session_id = request.session_id
         message_requests = request.messages
+        parent_message_id = request.parent_message_id
 
         llm = request.llm
 
@@ -123,6 +124,7 @@ class MessageStore:
                     "user_id": user_id,
                     "session_id": session_id,
                     "model": llm.model,
+                    "parent_message_id": parent_message_id,
                     "message_id": message_request.id,
                     "created": message_request.created,
                     "role": serialized_message["role"],
@@ -139,8 +141,6 @@ class MessageStore:
                     "remote_tool_calls": tool_detail_json.get("remote_tool_calls",None),
                     "created_at": utcnow(),
                 }
-
-
 
                 values_list.append(value)
 

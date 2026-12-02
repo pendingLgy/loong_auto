@@ -19,15 +19,17 @@ class AgentLoop:
         self,
         executor: ModelExecutor,
         config: ModelConfig,
-        tools: list[ToolDefinition],
+        tools: list[ToolDefinition] | None,
         local_executor: dict[str, Callable[[ToolCall], Awaitable[str]]],
         client_id: str,
         session_id: str,
+        parent_message_id: str | None,
         enable_summary: bool = True,
     ):
         self.executor = executor
         self.client_id = client_id
         self.session_id = session_id
+        self.parent_message_id = parent_message_id
         self.config = config
         self.tools = tools
         self.local_executors = local_executor
@@ -51,7 +53,7 @@ class AgentLoop:
 
             response = None
             async with aclosing(self.executor.stream(
-                self.config, ModelRequest(messages=messages, tools=self.tools),
+                self.config, ModelRequest(messages=messages, tools=self.tools, parent_message_id=self.parent_message_id),
             )) as events:
                 async for event in events:
                     if isinstance(event, Message) and event.status in [GlobalMessageStatus.STOP.value]:

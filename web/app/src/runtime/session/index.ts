@@ -11,3 +11,9 @@ export type {
   LoopEvent,
   PendingChatMessage,
 } from "./types";
+export {
+  createToolExecutionLoop,
+  type ToolExecutionLoop,
+  type ToolExecutionLoopOptions,
+} from "./tool-execution-loop";
+export {mergeMessagesByParent} from "./message-merge";

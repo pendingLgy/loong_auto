@@ -23,6 +23,7 @@ def message_table(metadata: MetaData, prefix: str = "") -> Table:
         Column("session_id", String(64), nullable=False),
         Column("model", String(128), nullable=True),
         Column("message_id", String(128), nullable=True),
+        Column("parent_message_id", String(128), nullable=True),
         Column("created", BigInteger, nullable=True),
         Column("role", String(32), nullable=False),
         Column("raw", JSON, nullable=True),

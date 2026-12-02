@@ -45,6 +45,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
   const queues = new Map<string, PendingChatMessage>();
   const busySessions = new Set<string>();
   const messages = new Map<string, LocalChatMessage[]>();
+  const parentStreams = new Map<string, string>();
   const listeners = new Map<string, () => void>();
   let connection: Connection | undefined;
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
@@ -134,6 +135,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
         list.push({
           id:id,
           message_id:message.id,
+          parent_message_id: message.parent_message_id ?? null,
           chunk_id: message.id,
           session_id: sessionId,
           ...fields,
@@ -169,6 +171,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
 
     const fields = {
       message_id: id,
+      parent_message_id: message.parent_message_id ?? null,
       model: message.model ?? null,
       created: message.created ?? Math.floor(Date.now() / 1000),
       finish_reason: message.finish_reason ?? "tool_calls",
@@ -197,6 +200,40 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       });
     }
 
+    saveMessages(sessionId);
+  };
+
+  const saveToolResultMessage = (
+    sessionId: string,
+    message: LoopChatMessage,
+  ) => {
+    const parentId = message.parent_message_id;
+    if (!parentId) return;
+
+    const list = getMessages(sessionId);
+    const parent = list.find((item) =>
+      item.message_id === parentId || item.id === parentId);
+    if (!parent) return;
+
+    const toolMessage = {
+      id: message.id ?? null,
+      role: message.role ?? MessageRoles.TOOL,
+      status: message.status ?? MessageStatus.TOOL_CALLED,
+      content: message.content ?? "",
+      tool_call_id: message.tool_call_id ?? null,
+      created: message.created ?? null,
+    };
+
+    const results = [...(parent.tool_call_messages ?? [])];
+    const existingIndex = results.findIndex((item) =>
+      (message.id && String(item.id ?? "") === String(message.id))
+      || (message.tool_call_id
+        && String(item.tool_call_id ?? "") === String(message.tool_call_id)));
+
+    if (existingIndex >= 0) results[existingIndex] = toolMessage;
+    else results.push(toolMessage);
+
+    parent.tool_call_messages = results;
     saveMessages(sessionId);
   };
 
@@ -240,6 +277,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
         user_id,
         workspace_id: pending.workspace_id,
         session_id: pending.session_id,
+        parent_message_id: null,
         session_title: pending.session_title,
         llm: {provider: pending.provider, model: pending.model},
         tools: [],
@@ -375,8 +413,17 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     if (!sessionId) return;
 
     try {
-      if (payload.messages) applyMessages(sessionId, payload.messages);
-      if ( type === MessageStatus.TOOL_CALLING ) saveToolCallMessages(sessionId, payload);
+      if (type === MessageStatus.TOOL_CALLING) {
+        saveToolCallMessages(sessionId, payload);
+      }
+      else if(type === MessageStatus.TOOL_CALLED) {
+         for (const message of [ ...(payload.messages ?? [])]) {
+          saveToolResultMessage(sessionId, message);
+         }
+      } else {
+        applyMessages(sessionId, payload.messages)
+      }
+
     } catch (e) {
       console.log(e)
     } finally {
@@ -455,6 +502,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       queues.clear();
       busySessions.clear();
       messages.clear();
+      parentStreams.clear();
       listeners.clear();
       attempts.clear();
       storage.saveQueue([]);

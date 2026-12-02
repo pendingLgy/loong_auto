@@ -13,6 +13,7 @@ export interface AddMessageRequest {
   user_id: string;
   workspace_id: string;
   session_id: string;
+  parent_message_id: string | null;
   session_title: string;
   llm: EventLLMParamRequest;
   tools: Array<Record<string, unknown>>;

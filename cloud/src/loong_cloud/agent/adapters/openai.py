@@ -17,6 +17,7 @@ from loong_contracts.utils.uuid_util import uuid_str
 class OpenAIAdapter(ModelAdapter):
     async def stream(self, request: ModelRequest, config: ModelConfig | None = None):
         config = config or self.config
+        parent_message_id = request.parent_message_id
         body, headers = self._prepare(request, config)
         body["stream_options"] = {"include_usage": True}
         model, finish, usage = config.model, None, {}
@@ -43,7 +44,10 @@ class OpenAIAdapter(ModelAdapter):
 
                         text.append(content)
 
-                        yield Message(id=response_id, created=created, model=model,
+                        yield Message(id=response_id,
+                                      parent_message_id=parent_message_id,
+                                      created=created,
+                                      model=model,
                                       role=GlobalMessageRole.ASSISTANT,
                                       status=GlobalMessageStatus.RUNNING, finish_reason=finish,
                                       content=content, raw=data)
@@ -75,13 +79,21 @@ class OpenAIAdapter(ModelAdapter):
 
                             merge_text = "".join(text)
                             tool_msg = "运行工具调用" if len(merge_text) < 1 else merge_text
-                            yield Message(id=uuid_str(), created=int(time.time()), model=model,
+                            yield Message(id=uuid_str(),
+                                          parent_message_id=parent_message_id,
+                                          created=int(time.time()),
+                                          model=model,
                                           role=GlobalMessageRole.ASSISTANT,
                                           status=GlobalMessageStatus.TOOL_CALLING,
-                                          finish_reason=finish, content=tool_msg, tool_calls=calls,
+                                          finish_reason=finish,
+                                          content=tool_msg,
+                                          tool_calls=calls,
                                           **token_usage)
                         else:
-                            yield Message(id=uuid_str(), created=int(time.time()), model=model,
+                            yield Message(id=uuid_str(),
+                                          parent_message_id=parent_message_id,
+                                          created=int(time.time()),
+                                          model=model,
                                           role=GlobalMessageRole.ASSISTANT,
                                           status=GlobalMessageStatus.STOP,
                                           finish_reason=finish, content="".join(text), tool_calls=None,
