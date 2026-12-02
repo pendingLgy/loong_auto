@@ -18,7 +18,7 @@ export function SideNavCenter() {
   const {t} = useLocaleContext();
   const {serverApiClient} = useServerContext();
   const {loginSession} = useLoginContext();
-  const {sessionLoadFunc, sessionClearFunc} = useSessionContext();
+  const {sessionLoadFunc, sessionClearFunc, sessionOpenFunc} = useSessionContext();
   const navigate = useNavigate();
   const [workspaceValue, setWorkspaceValue] = createSignal("");
   const [workspaces, setWorkspaces] = createSignal<WorkspaceResponse[]>([]);
@@ -261,7 +261,12 @@ export function SideNavCenter() {
               value={untrack(() => workspaceValue())}
               onSelect={(id) => {
                 if (id.startsWith("session:")) {
-                  navigate(`/chat/${id.slice("session:".length)}`);
+                  const sessionId = id.slice("session:".length);
+                  const session = Object.values(sessionsByWorkspace())
+                    .flat()
+                    .find((item) => (item.session_id || item.id) === sessionId);
+                  if (session) sessionOpenFunc(session);
+                  navigate(`/chat/${sessionId}`);
                   return;
                 }
                 setWorkspaceValue(id);

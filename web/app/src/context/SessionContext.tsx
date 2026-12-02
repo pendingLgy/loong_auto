@@ -1,4 +1,4 @@
-import {type Accessor, createSignal, onCleanup, onSettled} from "solid-js";
+import {type Accessor, createEffect, createSignal, onCleanup, onSettled} from "solid-js";
 import type {SessionResponse} from "@loong/web-api";
 
 import {createSimpleContext} from "./ContextHelper";
@@ -7,9 +7,15 @@ import {useLoginContext} from "./LoginContext";
 import {createChatExecutor, type ChatExecutor} from "../runtime/session";
 import {readAuthSession} from "../store/auth";
 import {readServerConfig} from "../store/server";
+import {readSessionTabs, saveSessionTabs} from "../store/session-tabs";
 
 export interface SessionContextValue {
   sessionItems: Accessor<SessionResponse[]>;
+  sessionTabs: Accessor<SessionResponse[]>;
+  sessionPinnedIds: Accessor<Set<string>>;
+  sessionOpenFunc: (session: SessionResponse) => void;
+  sessionCloseFunc: (sessionId: string) => void;
+  sessionPinToggleFunc: (sessionId: string) => void;
   sessionLoading: Accessor<boolean>;
   sessionError: Accessor<string | null>;
   sessionLoadFunc: (workspaceId: string) => Promise<void>;
@@ -44,14 +50,74 @@ const sessionCtx = createSimpleContext<SessionContextValue>({
       },
     });
 
+    const storedSessionTabs = readSessionTabs();
     const [sessionItems, setSessionItems] = createSignal<SessionResponse[]>([]);
+    const [sessionTabs, setSessionTabs] = createSignal<SessionResponse[]>(
+      storedSessionTabs?.tabs ?? [],
+    );
+    const [sessionPinnedIds, setSessionPinnedIds] = createSignal<Set<string>>(
+      new Set<string>(storedSessionTabs?.pinned_ids ?? []),
+    );
     const [sessionLoading, setSessionLoading] = createSignal(false);
     const [sessionError, setSessionError] = createSignal<string | null>(null);
     let requestId = 0;
 
+    const sessionIdOf = (session: SessionResponse) =>
+      session.session_id || session.id;
+
+    const sessionOpenFunc = (session: SessionResponse) => {
+      const id = sessionIdOf(session);
+      if (!id) return;
+      setSessionTabs((current) => {
+        const index = current.findIndex((item) => sessionIdOf(item) === id);
+        if (index === -1) return [...current, session];
+        const next = [...current];
+        next[index] = session;
+        return next;
+      });
+    };
+
+    const sessionCloseFunc = (sessionId: string) => {
+      setSessionTabs((current) => current.filter((tab) =>
+        (tab.session_id || tab.id) !== sessionId));
+      setSessionPinnedIds((current) => {
+        if (!current.has(sessionId)) return current;
+        const next = new Set(current);
+        next.delete(sessionId);
+        return next;
+      });
+    };
+
+    const sessionPinToggleFunc = (sessionId: string) => {
+      setSessionPinnedIds((current) => {
+        const next = new Set(current);
+        if (next.has(sessionId)) next.delete(sessionId);
+        else next.add(sessionId);
+        return next;
+      });
+    };
+
+    // 会话列表刷新后同步已打开标签的标题与工作区信息。
+    createEffect(
+      () => sessionItems(),
+      (items) => {
+        setSessionTabs((current) => current.map((tab) => {
+          const id = sessionIdOf(tab);
+          return items.find((item) => sessionIdOf(item) === id) ?? tab;
+        }));
+      },
+    );
+
+    createEffect(
+      () => ({tabs: sessionTabs(), pinned: sessionPinnedIds()}),
+      ({tabs, pinned}) => saveSessionTabs(tabs, pinned),
+    );
+
     const sessionClearFunc = () => {
       requestId += 1;
       setSessionItems([]);
+      setSessionTabs([]);
+      setSessionPinnedIds(new Set<string>());
       setSessionLoading(false);
       setSessionError(null);
     };
@@ -98,6 +164,11 @@ const sessionCtx = createSimpleContext<SessionContextValue>({
 
     return {
       sessionItems,
+      sessionTabs,
+      sessionPinnedIds,
+      sessionOpenFunc,
+      sessionCloseFunc,
+      sessionPinToggleFunc,
       sessionLoading,
       sessionError,
       sessionLoadFunc,

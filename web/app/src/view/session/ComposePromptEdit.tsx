@@ -31,7 +31,7 @@ export interface ComposePromptEditProps {
 export function ComposePromptEdit(props: ComposePromptEditProps) {
   const {serverApiClient, serverUrl} = useServerContext();
   const {loginUser} = useLoginContext();
-  const {sessionChatExecutor} = useSessionContext();
+  const {sessionChatExecutor, sessionOpenFunc} = useSessionContext();
   const {t} = useLocaleContext();
   const navigate = useNavigate();
 
@@ -131,6 +131,18 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
       }
 
     } else {
+      sessionOpenFunc({
+        id: sessionId(),
+        session_id: sessionId(),
+        tenant_id: "",
+        user_id: "",
+        session_title: title,
+        workspace_id: currentWorkspace.id,
+        model: selectedModel(),
+        message_id: null,
+        created_at: new Date().toISOString(),
+      });
+
       sessionChatExecutor.enqueue({
         session_id: sessionId(),
         workspace_id: currentWorkspace.id,
