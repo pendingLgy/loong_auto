@@ -5,12 +5,15 @@ import {Menu, type MenuItem, type WorkspaceSaveData} from "@loong/ui";
 import type {SessionResponse, WorkspaceResponse} from "@loong/web-api";
 
 import {MoreIcon} from "../../../assets/icons/MoreIcon";
+import {FolderIcon} from "../../../assets/icons/FolderIcon";
+import {FolderOpenIcon} from "../../../assets/icons/FolderOpenIcon";
 import {PlusIcon} from "../../../assets/icons/PlusIcon";
 import {useLocaleContext} from "../../../context/LocaleContext";
 import {useLoginContext} from "../../../context/LoginContext";
 import {useServerContext} from "../../../context/ServerContext";
 import {useSessionContext} from "../../../context/SessionContext";
 import {ProjectDialog} from "../../project/ProjectDialog";
+import {setPendingNewChatWorkspace} from "../../../store/new-chat";
 
 /** 左侧导航中间区域：新对话、工作区与扩展内容。 */
 export function SideNavCenter() {
@@ -57,8 +60,17 @@ export function SideNavCenter() {
   const workspaceItems = createMemo<MenuItem[]>(() => workspaces().map((workspace) => {
     const label = workspace.name?.trim() || workspace.path[0] || workspace.id;
     const open = () => workspaceMenu()?.id === workspace.id;
+    const expanded = () => expandedKeys().includes(workspace.id);
     return {
       key: workspace.id,
+      icon: (
+        <Show
+          when={expanded()}
+          fallback={<FolderIcon class="h-3.5 w-3.5" />}
+        >
+          <FolderOpenIcon class="h-3.5 w-3.5" />
+        </Show>
+      ),
       itemClass: "group relative",
       children: (sessionsByWorkspace()[workspace.id] ?? []).map((session) => ({
         key: `session:${session.session_id || session.id}`,
@@ -86,11 +98,12 @@ export function SideNavCenter() {
             </button>
             <button
               type="button"
-              aria-label={t("workspace.add", "新建工作区")}
+              aria-label={t("chat.newConversation", "新建对话")}
+              title={t("chat.newConversation", "新建对话")}
               onClick={(event) => {
                 event.stopPropagation();
-                setEditingWorkspace(null);
-                setProjectOpen(true);
+                setPendingNewChatWorkspace(workspace);
+                navigate("/");
               }}
               onPointerDown={(event) => event.stopPropagation()}
               class="grid h-5 w-5 place-items-center rounded outline-none hover:bg-slate-200/70 focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:hover:bg-slate-700"

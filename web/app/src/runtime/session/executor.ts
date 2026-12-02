@@ -387,7 +387,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
 
   return {
     enqueue,
-    new_chat:(message: EnqueueChatMessage)=> {
+    new_chat: async (message: EnqueueChatMessage): Promise<boolean> => {
       connect();
       const pending: PendingChatMessage = {
         message_id: newId(null),
@@ -398,7 +398,8 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
         model: message.model,
         content: message.content,
       };
-      void submitPending(pending)
+
+      await submitPending(pending)
       return true
     },
     start,

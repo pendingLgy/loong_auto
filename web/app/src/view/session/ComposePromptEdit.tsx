@@ -31,7 +31,7 @@ export interface ComposePromptEditProps {
 export function ComposePromptEdit(props: ComposePromptEditProps) {
   const {serverApiClient, serverUrl} = useServerContext();
   const {loginUser} = useLoginContext();
-  const {sessionChatExecutor, sessionOpenFunc} = useSessionContext();
+  const {sessionChatExecutor, sessionOpenFunc, refreshWorkSpaceFunc} = useSessionContext();
   const {t} = useLocaleContext();
   const navigate = useNavigate();
 
@@ -114,10 +114,9 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
       thinking_level: selectedThinkingLevel(),
     })
 
-
     if (props.conversationId !== sessionId()) {
 
-      const result = sessionChatExecutor.new_chat({
+      const result = await sessionChatExecutor.new_chat({
         session_id: sessionId(),
         workspace_id: currentWorkspace.id,
         session_title: title,
@@ -130,9 +129,8 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
         showSendError(t("chat.send", "发送消息失败，请重试。"));
         return false;
       }
-
+      void refreshWorkSpaceFunc(currentWorkspace.id)
       navigate(`/chat/${sessionId()}`, {replace: !props.conversationId});
-
     } else {
       sessionOpenFunc({
         id: sessionId(),

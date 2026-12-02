@@ -85,7 +85,7 @@ export interface ChatExecutorOptions {
 
 export interface ChatExecutor {
   enqueue: (message: EnqueueChatMessage) => void;
-  new_chat: (message: EnqueueChatMessage) => boolean;
+  new_chat: (message: EnqueueChatMessage) => Promise<boolean>;
   start: () => void;
   stop: () => void;
   pendingCount: () => number;

@@ -428,7 +428,7 @@ export function ChatPanel(props: ChatPanelProps) {
       setFollowBottom(true);
     }
 
-    console.log(nextList)
+    // console.log(nextList)
     setMessages(nextList);
     setSseMsgCount((c) => c + 1);
   };

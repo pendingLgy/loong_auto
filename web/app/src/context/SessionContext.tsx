@@ -21,6 +21,7 @@ export interface SessionContextValue {
   sessionLoadFunc: (workspaceId: string) => Promise<void>;
   sessionClearFunc: () => void;
   sessionChatExecutor: ChatExecutor;
+  refreshWorkSpaceFunc: (workspaceId: string) => Promise<void>;
 }
 
 const sessionCtx = createSimpleContext<SessionContextValue>({
@@ -184,6 +185,7 @@ const sessionCtx = createSimpleContext<SessionContextValue>({
       sessionLoadFunc,
       sessionClearFunc,
       sessionChatExecutor,
+      refreshWorkSpaceFunc: sessionLoadFunc,
     };
   },
 });

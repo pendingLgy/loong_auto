@@ -66,6 +66,7 @@ export interface ChatPromptInputProps {
 export function ChatPromptInput(props: ChatPromptInputProps) {
   const {t} = useUiI18n();
   const [hasContent, setHasContent] = createSignal(false);
+  const [sending, setSending] = createSignal(false);
   const [permissionMenuOpen, setPermissionMenuOpen] = createSignal(false);
   let permissionRef: HTMLDivElement | undefined;
   const [internalPermission, setInternalPermission] = createSignal<ChatPermission>(props.defaultPermission ?? "read");
@@ -130,9 +131,12 @@ export function ChatPromptInput(props: ChatPromptInputProps) {
       props.onPause?.();
       return;
     }
+    if (sending()) return;
+
     const value = readText();
     if (!value) return;
 
+    setSending(true);
     try {
       const result = props.onSend?.(value);
       if (result instanceof Promise) {
@@ -142,6 +146,8 @@ export function ChatPromptInput(props: ChatPromptInputProps) {
       }
     } catch {
       return;
+    } finally {
+      setSending(false);
     }
 
     if (editor) {
@@ -277,8 +283,9 @@ export function ChatPromptInput(props: ChatPromptInputProps) {
           <button
             type="button"
             onClick={send}
-            disabled={!props.busy && !hasContent()}
+            disabled={sending() || (!props.busy && !hasContent())}
             aria-label={props.busy ? (props.pauseLabel ?? t("chat.pause", "暂停")) : (props.sendLabel ?? t("chat.send", "发送"))}
+            aria-busy={sending() ? "true" : "false"}
             title={props.busy ? (props.pauseLabel ?? t("chat.pause", "暂停")) : (props.sendLabel ?? t("chat.send", "发送"))}
             class={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg outline-none transition focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-50 ${
               props.busy
