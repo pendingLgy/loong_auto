@@ -114,17 +114,31 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
       thinking_level: selectedThinkingLevel(),
     })
 
-    sessionChatExecutor.enqueue({
-      session_id: sessionId(),
-      workspace_id: currentWorkspace.id,
-      session_title: title,
-      provider: selectedProvider(),
-      model: selectedModel(),
-      content,
-    });
 
     if (props.conversationId !== sessionId()) {
-      navigate(`/chat/${sessionId()}`, {replace: !props.conversationId});
+
+      const result = sessionChatExecutor.new_chat({
+        session_id: sessionId(),
+        workspace_id: currentWorkspace.id,
+        session_title: title,
+        provider: selectedProvider(),
+        model: selectedModel(),
+        content,
+      });
+
+      if (result){
+        navigate(`/chat/${sessionId()}`, {replace: !props.conversationId});
+      }
+
+    } else {
+      sessionChatExecutor.enqueue({
+        session_id: sessionId(),
+        workspace_id: currentWorkspace.id,
+        session_title: title,
+        provider: selectedProvider(),
+        model: selectedModel(),
+        content,
+      });
     }
   };
 

@@ -21,7 +21,7 @@ import {readSessionConfig} from "../../store/session-config";
 import type {LocalChatMessage} from "../../runtime/session";
 import {createVirtualList} from "@solid-primitives/virtual";
 import {ThreeDotsLoadingIcon} from "../../assets/icons/ThreeDotsLoadingIcon";
-import {MessageStatus} from "../../runtime/session/types";
+import {MessageRoles, MessageStatus} from "../../runtime/session/types";
 
 const messageTime = (value: string | number | null) => {
   if (!value) return 0;
@@ -54,17 +54,71 @@ const fromServerMessage = (message: MessageResponse): LocalChatMessage => ({
   streaming: false,
 });
 
+
+const measuredHeightCache = new Map<string, number>();
+
+function MeasuredRow(props: {
+  rowKey: string;
+  index: number;
+  measureElement: (el: HTMLElement) => void;
+  children: any;
+}) {
+  let elRef: HTMLDivElement | undefined;
+
+  return (
+    <div
+      data-index={props.index}
+      style={{
+        "min-height": measuredHeightCache.has(props.rowKey)
+          ? `${measuredHeightCache.get(props.rowKey)}px`
+          : undefined,
+      }}
+      ref={(el) => {
+        elRef = el;
+        props.measureElement(el);
+        requestAnimationFrame(() => {
+          if (elRef && elRef.offsetHeight > 0) {
+            measuredHeightCache.set(props.rowKey, elRef.offsetHeight);
+          }
+        });
+      }}
+    >
+      {props.children}
+    </div>
+  );
+}
+
+const shownLengthCache = new Map<string, number>();
+
 interface StreamingAssistantMessageProps {
+  messageKey: string;
   content: string;
   createdAt: string;
   streaming: boolean;
   onTick?: () => void;
 }
 
+
+
+
 /** 按 SSE 增量逐字显示助手消息。 */
 function StreamingAssistantMessage(props: StreamingAssistantMessageProps) {
-  const [shown, setShown] = createSignal(props.streaming ? "" : props.content);
+
+  const initialLength = props.streaming
+    ? Math.min(shownLengthCache.get(props.messageKey) ?? 0, props.content.length)
+    : props.content.length;
+
+  const [shown, setShown] = createSignal(props.content.slice(0, initialLength));
   let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const updateShown = (nextText: string) => {
+    setShown(nextText);
+    if (props.streaming) {
+      shownLengthCache.set(props.messageKey, nextText.length);
+    } else {
+      shownLengthCache.delete(props.messageKey);
+    }
+  };
 
   const clearTimer = () => {
     if (timer !== undefined) {
@@ -82,14 +136,14 @@ function StreamingAssistantMessage(props: StreamingAssistantMessageProps) {
 
       if (!streaming) {
         if (current !== content) {
-          setShown(content);
+          updateShown(content);
           props.onTick?.();
         }
         return;
       }
 
       if (content.length < current.length) {
-        setShown(content);
+        updateShown(content);
         props.onTick?.();
         return;
       }
@@ -103,14 +157,14 @@ function StreamingAssistantMessage(props: StreamingAssistantMessageProps) {
         const latestCurrent = shown();
 
         if (!props.streaming) {
-          setShown(latestContent);
+          updateShown(latestContent);
           props.onTick?.();
           clearTimer();
           return;
         }
 
         if (latestContent.length < latestCurrent.length) {
-          setShown(latestContent);
+          updateShown(latestContent);
           props.onTick?.();
           clearTimer();
           return;
@@ -119,7 +173,7 @@ function StreamingAssistantMessage(props: StreamingAssistantMessageProps) {
         if (latestCurrent.length < latestContent.length) {
           const backlog = latestContent.length - latestCurrent.length;
           const delta = backlog > 40 ? Math.ceil(backlog / 8) : backlog > 12 ? 2 : 1;
-          setShown(latestContent.slice(0, latestCurrent.length + delta));
+          updateShown(latestContent.slice(0, latestCurrent.length + delta));
           props.onTick?.();
           timer = setTimeout(step, 16);
         } else {
@@ -164,6 +218,7 @@ export function ChatPanel(props: ChatPanelProps) {
   const [hasMore, setHasMore] = createSignal(false);
   const [historyLoading, setHistoryLoading] = createSignal(false);
   const [sseMsgCount, setSseMsgCount] = createSignal(0);
+  const [waitingSse, setWaitingSse] = createSignal(false);
 
   let scrollRef: HTMLDivElement | undefined;
   let bottomRafId: number | undefined;
@@ -204,17 +259,19 @@ export function ChatPanel(props: ChatPanelProps) {
     if (!followBottom() || !scrollRef) return;
     if (bottomRafId !== undefined) return;
     bottomRafId = requestAnimationFrame(() => {
-      bottomRafId = undefined;
-      if (followBottom()) {
-        scrollToBottomImmediate();
-      }
+      requestAnimationFrame(() => {
+        bottomRafId = undefined;
+        if (followBottom()) {
+          scrollToBottomImmediate();
+        }
+      });
     });
   };
 
   const loadingHistoryList = async (targetSessionId: string, page = 1) => {
     if (historyLoading()) return;
     if (page == 1){
-      sessionChatExecutor.replaceMessages(targetSessionId,[])
+      sessionChatExecutor.remove_session(targetSessionId)
     }
     setHistoryLoading(true);
     const previousHeight = scrollRef?.scrollHeight ?? 0;
@@ -284,26 +341,7 @@ export function ChatPanel(props: ChatPanelProps) {
   };
 
   const rows = createMemo<LocalChatMessage[]>(() => {
-    const list = messages();
-    const isUserLast = list[list.length - 1]?.role === "user";
-
-    return [
-      ...list,
-      {
-        id: isUserLast ? "__loading__" : "__empty__",
-        session_id: props.conversationId,
-        model: null,
-        created: Math.floor(Date.now() / 1000),
-        role: isUserLast ? "loading" : "empty",
-        finish_reason: null,
-        status: "running",
-        content: "",
-        tool_calls: null,
-        tool_call_id: null,
-        history: false,
-        streaming: false,
-      },
-    ];
+    return messages()
   });
 
   const [virtual, onScroll, helpers] = createVirtualList({
@@ -343,6 +381,9 @@ export function ChatPanel(props: ChatPanelProps) {
         continue;
       }
 
+      // maybe return null content
+      if ((inc.content == null || inc.content == "") && status != MessageStatus.STOP) continue;
+
       const existingIdx = oldIndexById.get(inc.message_id);
 
       if (existingIdx !== undefined) {
@@ -375,6 +416,14 @@ export function ChatPanel(props: ChatPanelProps) {
 
     if (newMsgMap.size > 0) {
       nextList.push(...newMsgMap.values());
+
+      const last_msg = nextList[nextList.length - 1]
+      if (last_msg.role != MessageRoles.USER) {
+        setWaitingSse(false)
+      } else {
+        setWaitingSse(true)
+      }
+
       // 发送新消息或收到新消息流时恢复底部跟随
       setFollowBottom(true);
     }
@@ -498,7 +547,7 @@ export function ChatPanel(props: ChatPanelProps) {
           <div
             class="mx-auto w-full max-w-3xl"
             style={{
-              height: `${virtual().containerHeight + 180}px`,
+              height: `${virtual().containerHeight + 220}px`,
               position: "relative",
             }}
           >
@@ -513,48 +562,47 @@ export function ChatPanel(props: ChatPanelProps) {
               <For each={virtual().visibleItems} keyed={false}>
                 {(current, index) => {
                   const rowIndex = () => virtual().firstIndex + index;
+                  const rowKey = () => String(current().message_id ?? current().id ?? rowIndex());
+
                   return (
-                    <Switch>
-                      <Match when={current().role === "user"}>
-                        <div data-index={rowIndex()} ref={(e) => helpers.measureElement(e)}>
+                    <MeasuredRow
+                      rowKey={rowKey()}
+                      index={rowIndex()}
+                      measureElement={helpers.measureElement}
+                    >
+                      <Switch>
+                        <Match when={current().role === "user"}>
                           <ChatUserMessage
                             content={current().content}
                             createdAt={messageDate(current().created)}
                           />
-                        </div>
-                      </Match>
-                      <Match when={current().role === "assistant"}>
-                        <div data-index={rowIndex()} ref={(e) => helpers.measureElement(e)}>
+                        </Match>
+                        <Match when={current().role === "assistant"}>
                           <StreamingAssistantMessage
+                            messageKey={rowKey()}
                             content={current().content}
                             createdAt={messageDate(current().created)}
-                            streaming={current().streaming}
-                            onTick={scheduleFollowBottom}
+                            streaming={false}
                           />
-                        </div>
-                      </Match>
-                      <Match when={current().role === "empty"}>
-                        <div data-index={rowIndex()} ref={(e) => helpers.measureElement(e)} />
-                      </Match>
-                      <Match when={current().role === "loading"}>
-                        <div
-                          class="flex justify-start px-1 py-1"
-                          data-index={rowIndex()}
-                          ref={(e) => helpers.measureElement(e)}
-                        >
-                          <div
-                            role="status"
-                            aria-label="正在生成"
-                            class="grid h-8 w-8 place-items-center text-indigo-500"
-                          >
-                            <ThreeDotsLoadingIcon class="h-6 w-6" />
-                          </div>
-                        </div>
-                      </Match>
-                    </Switch>
+                        </Match>
+                      </Switch>
+                    </MeasuredRow>
                   );
                 }}
               </For>
+              <Show when={waitingSse()}>
+                <div
+                  class="flex justify-start px-1 py-1"
+                >
+                  <div
+                    role="status"
+                    aria-label="正在生成"
+                    class="grid h-8 w-8 place-items-center text-indigo-500"
+                  >
+                    <ThreeDotsLoadingIcon class="h-6 w-6"/>
+                  </div>
+                </div>
+              </Show>
             </div>
           </div>
         </div>

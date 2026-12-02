@@ -27,6 +27,7 @@ export interface ChatStorage {
   saveQueue: (items: PendingChatMessage[]) => void;
   loadMessages: (sessionId: string) => LocalChatMessage[];
   saveMessages: (sessionId: string, messages: LocalChatMessage[]) => void;
+  removeSession: (sessionId: string) => void;
 }
 
 /** 创建基于 Web Storage 的聊天存储。 */
@@ -54,6 +55,10 @@ export function createChatStorage(storage: Storage): ChatStorage {
     saveMessages: (sessionId, messages) => {
       writeJson(storage, `${MESSAGES_PREFIX}${sessionId}`, messages);
     },
+    removeSession: (sessionId) => {
+      const session_key = `${MESSAGES_PREFIX}${sessionId}`
+      storage.removeItem(session_key);
+    }
   };
 }
 

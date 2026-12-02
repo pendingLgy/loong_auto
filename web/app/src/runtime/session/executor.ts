@@ -110,8 +110,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     index: number,
   ) => {
     const id = message.id || newId(null);
-    const content = typeof message.content === "string" ? message.content : "";
-    if (!content) return;
+    const content = message.content ? message.content : "";
 
     const status = message.status || MessageStatus.STOP;
 
@@ -130,8 +129,6 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
 
       if (existing) {
         existing.content += content;
-        existing.status = status;
-        existing.history = false;
         Object.assign(existing, fields);
       } else {
         list.push({
@@ -151,11 +148,10 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     else if(status === MessageStatus.STOP) {
       const fields = {
         history: true,
+        streaming: false,
         status: MessageStatus.STOP,
       }
       const last_msg = list[list.length-1]
-      last_msg.streaming = false
-      last_msg.history = true
       Object.assign(last_msg, fields);
     }
     saveMessages(sessionId);
@@ -371,8 +367,28 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     }
   };
 
+  const enqueue = (message: EnqueueChatMessage) => {
+    const pending: PendingChatMessage = {
+      message_id: newId(null),
+      session_id: message.session_id,
+      workspace_id: message.workspace_id,
+      session_title: message.session_title,
+      provider: message.provider,
+      model: message.model,
+      content: message.content,
+    };
+    appendUserMessage(pending);
+    publish_listener(pending.session_id)
+    queues.set(pending.message_id, pending);
+    persistQueue();
+    connect();
+  }
+
+
   return {
-    enqueue: (message: EnqueueChatMessage) => {
+    enqueue,
+    new_chat:(message: EnqueueChatMessage)=> {
+      connect();
       const pending: PendingChatMessage = {
         message_id: newId(null),
         session_id: message.session_id,
@@ -382,21 +398,20 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
         model: message.model,
         content: message.content,
       };
-      appendUserMessage(pending);
-      publish_listener(pending.session_id)
-      queues.set(pending.message_id, pending);
-      persistQueue();
-      connect();
+      void submitPending(pending)
+      return true
     },
     start,
     stop,
-    isStreaming: () => busySessions.size > 0,
     pendingCount: () => storage.loadQueue().length,
     messages: (sessionId) => getMessages(sessionId),
     replaceMessages: (sessionId, next) => {
       messages.set(sessionId, next);
       saveMessages(sessionId);
       publish_listener(sessionId);
+    },
+    remove_session:(sessionId) => {
+      storage.removeSession(sessionId)
     },
     subscribe: (sessionId: string,listener: () => void) => {
       listeners.set(sessionId,listener);

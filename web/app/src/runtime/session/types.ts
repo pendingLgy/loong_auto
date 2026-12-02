@@ -85,12 +85,13 @@ export interface ChatExecutorOptions {
 
 export interface ChatExecutor {
   enqueue: (message: EnqueueChatMessage) => void;
+  new_chat: (message: EnqueueChatMessage) => boolean;
   start: () => void;
   stop: () => void;
-  isStreaming: () => boolean;
   pendingCount: () => number;
   messages: (sessionId: string) => LocalChatMessage[];
   replaceMessages: (sessionId: string, messages: LocalChatMessage[]) => void;
+  remove_session:(sessionId: string) => void;
   subscribe: (sessionId: string, listener: () => void) => () => void;
 }
 
