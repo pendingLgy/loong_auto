@@ -31,7 +31,7 @@ export interface ChatPromptInputProps {
   placeholder?: string;
   sendLabel?: string;
   pauseLabel?: string;
-  onSend?: (prompt: string) => void;
+  onSend?: (prompt: string) => boolean | void | Promise<boolean | void>;
   /** 正在生成时显示暂停按钮。 */
   busy?: boolean;
   onPause?: () => void;
@@ -125,17 +125,39 @@ export function ChatPromptInput(props: ChatPromptInputProps) {
     updateContent();
   };
 
-  const send = () => {
+  const send = async () => {
     if (props.busy) {
       props.onPause?.();
       return;
     }
     const value = readText();
     if (!value) return;
-    props.onSend?.(value);
-    if (editor) editor.innerHTML = "";
+
+    try {
+      const result = props.onSend?.(value);
+      if (result instanceof Promise) {
+        if (await result === false) return;
+      } else if (result === false) {
+        return;
+      }
+    } catch {
+      return;
+    }
+
+    if (editor) {
+      editor.innerHTML = "";
+      editor.focus();
+
+      // 清空后将光标放回编辑器开头，避免停在 placeholder 之后。
+      const range = document.createRange();
+      range.selectNodeContents(editor);
+      range.collapse(true);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    }
+
     setHasContent(false);
-    editor?.focus();
   };
 
   return (
@@ -183,9 +205,9 @@ export function ChatPromptInput(props: ChatPromptInputProps) {
           onKeyDown={(event) => {
             if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
             event.preventDefault();
-            send();
+            void send();
           }}
-          class="max-h-60 min-h-20 overflow-y-auto whitespace-pre-wrap break-words bg-transparent px-1.5 py-1.5 text-[14px] leading-6 text-slate-700 outline-none data-[empty=true]:before:pointer-events-none data-[empty=true]:before:text-slate-400 data-[empty=true]:before:content-[attr(data-placeholder)] dark:text-slate-200"
+          class="relative max-h-60 min-h-20 overflow-y-auto whitespace-pre-wrap break-words bg-transparent px-1.5 py-1.5 text-[14px] leading-6 text-slate-700 outline-none data-[empty=true]:before:pointer-events-none data-[empty=true]:before:absolute data-[empty=true]:before:left-1.5 data-[empty=true]:before:top-1.5 data-[empty=true]:before:text-slate-400 data-[empty=true]:before:content-[attr(data-placeholder)] dark:text-slate-200"
         />
 
         <div class="flex min-h-9 items-center justify-between gap-2">

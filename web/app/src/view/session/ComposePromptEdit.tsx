@@ -59,24 +59,24 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
     setSendError(message);
   };
 
-  const sendPrompt = async (content: string) => {
+  const sendPrompt = async (content: string): Promise<boolean> => {
     const user = loginUser();
     if (!user) {
       showSendError(t("login.expired", "登录过期，请重新登录。"));
-      return;
+      return false;
     }
     const currentWorkspace = selectedWorkspace();
     if (!currentWorkspace) {
       showSendError(t("chat.workspaceRequired", "请选择工作区"));
-      return;
+      return false;
     }
     if (!selectedPermission()) {
       showSendError(t("chat.permissionRequired", "请选择操作权限"));
-      return;
+      return false;
     }
     if (!selectedProvider() || !selectedModel()) {
       showSendError(t("chat.modelRequired", "请选择模型"));
-      return;
+      return false;
     }
 
     const title = content.slice(0, 10) || "New chat";
@@ -102,7 +102,7 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
         sessionCreated = true;
       } catch (reason) {
         showSendError(reason instanceof Error ? reason.message : String(reason));
-        return;
+        return false;
       }
     }
 
@@ -126,9 +126,12 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
         content,
       });
 
-      if (result){
-        navigate(`/chat/${sessionId()}`, {replace: !props.conversationId});
+      if (!result) {
+        showSendError(t("chat.send", "发送消息失败，请重试。"));
+        return false;
       }
+
+      navigate(`/chat/${sessionId()}`, {replace: !props.conversationId});
 
     } else {
       sessionOpenFunc({
@@ -152,6 +155,8 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
         content,
       });
     }
+
+    return true;
   };
 
   const addFiles = (files: File[]) => {
@@ -219,7 +224,7 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
         attachments={attachments()}
         onRemoveAttachment={(id) => setAttachments((current) =>
           current.filter((attachment) => attachment.id !== id))}
-        onSend={(content) => void sendPrompt(content)}
+        onSend={sendPrompt}
         permission={selectedPermission()}
         onPermissionChange={setSelectedPermission}
         more_view={<MoreMenu onFiles={addFiles}/>}
