@@ -93,10 +93,6 @@ function MeasuredRow(props: {
 
 const shownLengthCache = new Map<string, number>();
 
-const visibleToolCalls = (message: LocalChatMessage) =>
-  message.remote_tool_calls?.length
-    ? message.remote_tool_calls
-    : message.tool_calls;
 
 /** 将 tool 子消息结果挂到 parent_message_id 对应消息的 tool_call_messages。 */
 const collectParentToolResults = (list: LocalChatMessage[]) => {
@@ -410,6 +406,7 @@ export function ChatPanel(props: ChatPanelProps) {
       ).sort((left, right) =>
         messageTime(left.created) - messageTime(right.created));
 
+      console.log(processed)
       setMessages(processed.map((message) => ({...message})));
 
       const nextPageSize = messageResponse.page_size ?? pageSize();
@@ -690,7 +687,7 @@ export function ChatPanel(props: ChatPanelProps) {
                             )}
                           >
                             {(() => {
-                              const tools = toChatTools(visibleToolCalls(current()));
+                              const tools = toChatTools(current().tool_calls);
                               return (
                                 <ChatAssistantMessage
                                   content={current().content}
