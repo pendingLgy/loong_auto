@@ -201,26 +201,29 @@ async def _run_dialogue(
             messages=[error_msg],
         ).to_sse())
 
-        try:
-            add_message = AddMessageRequest(
-                tenant_id=tenant_id,
-                user_id=user_id,
-                workspace_id=workspace_id,
-                session_id=session_id,
-                llm=llm,
-                messages=[error_msg]
-            )
-            await message_store.add_message(add_message)
-        except Exception as e:
-            log_exception(e,"保存sse错误异常")
-            pass
+        # replace stop event save msg
+        # try:
+        #     add_message = AddMessageRequest(
+        #         tenant_id=tenant_id,
+        #         user_id=user_id,
+        #         workspace_id=workspace_id,
+        #         session_id=session_id,
+        #         llm=llm,
+        #         messages=[error_msg]
+        #     )
+        #     await message_store.add_message(add_message)
+        # except Exception as e:
+        #     log_exception(e,"保存sse错误异常")
+        #     pass
 
+        stop_error_msg = Message(id=uuid_str(), status=GlobalMessageStatus.STOP,
+                            role=GlobalMessageRole.ASSISTANT, content=str(e))
         await channel.queue.put(LoopEvent(
             last_message_event=GlobalMessageStatus.STOP,
             client_id=client_id,
             session_id=session_id,
             error=True,
-            messages=None,
+            messages=[stop_error_msg],
         ).to_sse())
 
     finally:
