@@ -15,10 +15,13 @@ export interface ChatApprovalFile {
   status?: ChatApprovalStatus;
 }
 
+export type ChatToolStatus = "pending" | "approved" | "rejected";
+
 export interface ChatTool {
   id: string;
   name: string;
   content: string;
+  status?: ChatToolStatus;
 }
 
 export interface ChatAssistantMessageProps {
@@ -39,6 +42,8 @@ export interface ChatAssistantMessageProps {
   processedMaxHeightClass?: string;
   onApproveFile?: (file: ChatApprovalFile) => void;
   onRejectFile?: (file: ChatApprovalFile) => void;
+  onApproveTool?: (tool: ChatTool) => void | Promise<void>;
+  onRejectTool?: (tool: ChatTool) => void | Promise<void>;
   onCopy?: () => void;
 }
 
@@ -50,9 +55,18 @@ function SummaryArrow(props: {class: string}) {
   );
 }
 
-function ToolItem(props: {tool: ChatTool; maxHeightClass: string}) {
+function ToolItem(props: {
+  tool: ChatTool;
+  maxHeightClass: string;
+  onApprove?: (tool: ChatTool) => void | Promise<void>;
+  onReject?: (tool: ChatTool) => void | Promise<void>;
+}) {
   const {t} = useUiI18n();
   const [copied, setCopied] = createSignal(false);
+  const [status, setStatus] = createSignal<ChatToolStatus>(
+    props.tool.status ?? "pending",
+  );
+  const [acting, setActing] = createSignal(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   onCleanup(() => {
@@ -64,6 +78,23 @@ function ToolItem(props: {tool: ChatTool; maxHeightClass: string}) {
     setCopied(true);
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => setCopied(false), 1500);
+  };
+
+  const act = async (approved: boolean) => {
+    if (acting() || status() !== "pending") return;
+
+    const handler = approved ? props.onApprove : props.onReject;
+    if (!handler) return;
+
+    setActing(true);
+    try {
+      await handler(props.tool);
+      setStatus(approved ? "approved" : "rejected");
+    } catch {
+      // 保持待审批状态，允许用户重试。
+    } finally {
+      setActing(false);
+    }
   };
 
   return (
@@ -88,6 +119,43 @@ function ToolItem(props: {tool: ChatTool; maxHeightClass: string}) {
           <pre class="m-0 whitespace-pre-wrap break-words font-mono">{props.tool.content}</pre>
         </div>
       </div>
+
+      <Show when={status() === "pending" && (props.onApprove || props.onReject)}>
+        <div class="mt-1 flex justify-end gap-1.5 px-2 pb-2">
+          <button
+            type="button"
+            disabled={acting()}
+            onClick={() => void act(false)}
+            class="inline-flex h-7 items-center rounded-md border border-red-300 px-2 text-[11px] text-red-600 outline-none transition hover:border-red-400 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-red-500/40 dark:border-red-700/70 dark:text-red-400 dark:hover:border-red-600 dark:hover:text-red-300"
+          >
+            {t("chat.reject", "拒绝")}
+          </button>
+          <button
+            type="button"
+            disabled={acting()}
+            onClick={() => void act(true)}
+            class="inline-flex h-7 items-center rounded-md border border-emerald-300 px-2 text-[11px] font-medium text-emerald-600 outline-none transition hover:border-emerald-400 hover:text-emerald-700 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-emerald-500/40 dark:border-emerald-700/70 dark:text-emerald-400 dark:hover:border-emerald-600 dark:hover:text-emerald-300"
+          >
+            {t("chat.approve", "同意")}
+          </button>
+        </div>
+      </Show>
+
+      <Show when={status() !== "pending"}>
+        <div class="mt-1 flex justify-end px-2 pb-2">
+          <span
+            class={`rounded px-1.5 py-0.5 text-[10px] ${
+              status() === "rejected"
+                ? "bg-red-50 text-red-600 dark:bg-red-500/10 dark:text-red-400"
+                : "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400"
+            }`}
+          >
+            {status() === "rejected"
+              ? t("chat.reject", "拒绝")
+              : t("chat.approve", "同意")}
+          </span>
+        </div>
+      </Show>
     </details>
   );
 }
@@ -130,6 +198,8 @@ export function ChatAssistantMessage(props: ChatAssistantMessageProps) {
                     <ToolItem
                       tool={tool}
                       maxHeightClass={props.toolContentMaxHeightClass ?? "max-h-[50vh]"}
+                      onApprove={props.onApproveTool}
+                      onReject={props.onRejectTool}
                     />
                   )}
                 </For>

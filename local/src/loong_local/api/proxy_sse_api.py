@@ -76,6 +76,19 @@ async def subscribe(
         except Exception as guard_error:
             logger.warning("工具准入失败，已跳过调度 tool={} error={}",
                            pending.tool_call.name, guard_error)
+
+            await pending_tool_task_service.save_pending_task(
+                tool_id=pending.tool_call.id,
+                session_id=pending.session_id,
+                tool_name=pending.tool_call.name,
+                description=pending.tool_call.arguments["description"],
+                request_data={},
+                summary="",
+                dangerous=True,
+                risk_reason=str(guard_error),
+                user_token=request.state.user_token,
+            )
+
             return
 
         await pending_tool_task_service.save_pending_task(

@@ -72,10 +72,13 @@ class OpenAIAdapter(ModelAdapter):
 
                         # send tool msg
                         if calls and len(calls) > 0:
+
+                            merge_text = "".join(text)
+                            tool_msg = "运行工具调用" if len(merge_text) < 1 else merge_text
                             yield Message(id=uuid_str(), created=int(time.time()), model=model,
                                           role=GlobalMessageRole.ASSISTANT,
                                           status=GlobalMessageStatus.TOOL_CALLING,
-                                          finish_reason=finish, content="".join(text), tool_calls=calls,
+                                          finish_reason=finish, content=tool_msg, tool_calls=calls,
                                           **token_usage)
                         else:
                             yield Message(id=uuid_str(), created=int(time.time()), model=model,

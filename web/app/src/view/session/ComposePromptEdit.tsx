@@ -105,6 +105,16 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
         showSendError(reason instanceof Error ? reason.message : String(reason));
         return false;
       }
+    } else {
+      await serverApiClient().sessionConfig.update({
+          sessionId: sessionId(),
+          request: {
+            workspace_mode: selectedPermission() === "full"
+              ? "full"
+              : selectedPermission() === "edit" ? "workspace_write" : "read_only",
+            workspaces: currentWorkspace.path,
+          },
+        });
     }
 
     saveSessionConfig(sessionId(), {

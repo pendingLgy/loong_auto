@@ -157,6 +157,49 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     saveMessages(sessionId);
   };
 
+  /** 保存工具调用事件：一个事件只落一行消息，原样保存三个工具字段。 */
+  const saveToolCallMessages = (sessionId: string, event: LoopEvent) => {
+    const message = event.messages?.[0];
+    if (!message) return;
+
+    const id = message.id ?? newId("tool")
+
+    const list = getMessages(sessionId);
+    const existing = list.find((item) => item.message_id === id);
+
+    const fields = {
+      message_id: id,
+      model: message.model ?? null,
+      created: message.created ?? Math.floor(Date.now() / 1000),
+      finish_reason: message.finish_reason ?? "tool_calls",
+      status: message.status ?? MessageStatus.TOOL_CALLING,
+      content: message.content ?? "",
+      tool_calls: (event.tool_calls
+        ?? message.tool_calls
+        ?? null) as Array<Record<string, unknown>> | null,
+      tool_call_messages: (event.tool_call_messages
+        ?? null) as Array<Record<string, unknown>> | null,
+      remote_tool_calls: (event.remote_tool_calls
+        ?? null) as Array<Record<string, unknown>> | null,
+      tool_call_id: message.tool_call_id ?? null,
+      history: true,
+      streaming: false,
+    };
+
+    if (existing) {
+      Object.assign(existing, fields);
+    } else {
+      list.push({
+        id,
+        session_id: sessionId,
+        role: message.role ?? MessageRoles.ASSISTANT,
+        ...fields,
+      });
+    }
+
+    saveMessages(sessionId);
+  };
+
   const applyMessages = (sessionId: string, messages: LoopChatMessage[] | undefined) => {
     if (!Array.isArray(messages)) return;
     messages.forEach((message, index) => {
@@ -331,13 +374,9 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     const sessionId = typeof payload.session_id === "string" ? payload.session_id : "";
     if (!sessionId) return;
 
-    if (type === MessageStatus.TOOL_CALLING) {
-      return
-    }
-
     try {
       if (payload.messages) applyMessages(sessionId, payload.messages);
-      if (payload.tool_call_messages) applyMessages(sessionId, payload.tool_call_messages);
+      if ( type === MessageStatus.TOOL_CALLING ) saveToolCallMessages(sessionId, payload);
     } catch (e) {
       console.log(e)
     } finally {

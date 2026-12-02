@@ -11,7 +11,7 @@ import {
 } from "solid-js";
 
 import type {MessageResponse, WorkspaceResponse} from "@loong/web-api";
-import {ChatAssistantMessage, type ChatPermission, ChatUserMessage} from "@loong/ui";
+import {ChatAssistantMessage, type ChatPermission, type ChatTool, ChatUserMessage} from "@loong/ui";
 
 import {useLocaleContext} from "../../context/LocaleContext";
 import {useServerContext} from "../../context/ServerContext";
@@ -95,11 +95,36 @@ interface StreamingAssistantMessageProps {
   content: string;
   createdAt: string;
   streaming: boolean;
+  status?: string;
+  toolCalls?: Array<Record<string, unknown>> | null;
+  onApproveTool?: (tool: ChatTool) => void | Promise<void>;
+  onRejectTool?: (tool: ChatTool) => void | Promise<void>;
   onTick?: () => void;
 }
 
 
 
+
+const formatToolArguments = (value: unknown): string => {
+  if (typeof value === "string") return value;
+  if (value === undefined || value === null) return "";
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
+};
+
+const toChatTools = (
+  toolCalls: Array<Record<string, unknown>> | null | undefined,
+): ChatTool[] => (toolCalls ?? []).map((call, index) => {
+  const fn = call.function as Record<string, unknown> | undefined;
+  return {
+    id: String(call.id ?? fn?.name ?? `tool-${index}`),
+    name: String(call.name ?? fn?.name ?? "tool"),
+    content: formatToolArguments(call.arguments ?? fn?.arguments),
+  };
+});
 
 /** 按 SSE 增量逐字显示助手消息。 */
 function StreamingAssistantMessage(props: StreamingAssistantMessageProps) {
@@ -226,6 +251,14 @@ export function ChatPanel(props: ChatPanelProps) {
 
   const permissionFromMode = (mode: string): ChatPermission =>
     mode === "full" ? "full" : mode === "workspace_write" ? "edit" : "read";
+
+  const approveTool = async (tool: ChatTool, approved: boolean) => {
+    await serverApiClient().tools.approve({
+      sessionId: props.conversationId,
+      toolId: tool.id,
+      request: {approved},
+    });
+  };
 
   const loadSelectedOption = async (targetSessionId: string) => {
     setConfigError(null);
@@ -376,13 +409,14 @@ export function ChatPanel(props: ChatPanelProps) {
       if (
         status !== MessageStatus.START &&
         status !== MessageStatus.RUNNING &&
-        status !== MessageStatus.STOP
+        status !== MessageStatus.STOP &&
+        status !== MessageStatus.TOOL_CALLING
       ) {
         continue;
       }
 
       // maybe return null content
-      if ((inc.content == null || inc.content == "") && status != MessageStatus.STOP) continue;
+      if ((inc.content == null || inc.content == "") && status != MessageStatus.STOP && status !== MessageStatus.TOOL_CALLING) continue;
 
       const existingIdx = oldIndexById.get(inc.message_id);
 
@@ -578,12 +612,31 @@ export function ChatPanel(props: ChatPanelProps) {
                           />
                         </Match>
                         <Match when={current().role === "assistant"}>
-                          <StreamingAssistantMessage
-                            messageKey={rowKey()}
-                            content={current().content}
-                            createdAt={messageDate(current().created)}
-                            streaming={false}
-                          />
+                          <Show
+                            when={current().tool_calls}
+                            fallback={(
+                              <StreamingAssistantMessage
+                                messageKey={rowKey()}
+                                content={current().content}
+                                createdAt={messageDate(current().created)}
+                                streaming={false}
+                              />
+                            )}
+                          >
+                            {(() => {
+                              const tools = toChatTools(current().tool_calls);
+                              return (
+                                <ChatAssistantMessage
+                                  content={current().content}
+                                  createdAt={messageDate(current().created)}
+                                  currentTool={tools.map((tool) => tool.name).join("、")}
+                                  tools={tools}
+                                  onApproveTool={(tool) => approveTool(tool, true)}
+                                  onRejectTool={(tool) => approveTool(tool, false)}
+                                />
+                              );
+                            })()}
+                          </Show>
                         </Match>
                       </Switch>
                     </MeasuredRow>

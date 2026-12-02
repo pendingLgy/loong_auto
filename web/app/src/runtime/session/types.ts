@@ -13,6 +13,8 @@ export interface LocalChatMessage {
   status: string;
   content: string;
   tool_calls: Array<Record<string, unknown>> | null;
+  tool_call_messages?: Array<Record<string, unknown>> | null;
+  remote_tool_calls?: Array<Record<string, unknown>> | null;
   tool_call_id: string | null;
   history: boolean;
   streaming: boolean;
