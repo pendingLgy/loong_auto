@@ -17,6 +17,7 @@ import {ModelSelector} from "./ModelSelector";
 import {MoreMenu} from "./MoreMenu";
 import {WorkspaceSelector} from "./WorkspaceSelector";
 import {saveSessionConfig} from "../../store/session-config";
+import {emitRefreshWorkspaceSessions} from "../../event-bus";
 
 export interface ComposePromptEditProps {
   conversationId?: string;
@@ -130,6 +131,7 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
         return false;
       }
       void refreshWorkSpaceFunc(currentWorkspace.id)
+      emitRefreshWorkspaceSessions(currentWorkspace.id);
       navigate(`/chat/${sessionId()}`, {replace: !props.conversationId});
     } else {
       sessionOpenFunc({

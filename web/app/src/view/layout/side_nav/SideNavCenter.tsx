@@ -1,4 +1,4 @@
-import {createEffect, createMemo, createSignal, onSettled, Show} from "solid-js";
+import {createEffect, createMemo, createSignal, onCleanup, onSettled, Show} from "solid-js";
 import {useNavigate, useParams} from "@solidjs/router";
 
 import {Menu, type MenuItem, type WorkspaceSaveData} from "@loong/ui";
@@ -14,6 +14,7 @@ import {useServerContext} from "../../../context/ServerContext";
 import {useSessionContext} from "../../../context/SessionContext";
 import {ProjectDialog} from "../../project/ProjectDialog";
 import {setPendingNewChatWorkspace} from "../../../store/new-chat";
+import {EVENT_NAMES, appEvents} from "../../../event-bus";
 
 /** 左侧导航中间区域：新对话、工作区与扩展内容。 */
 export function SideNavCenter() {
@@ -153,6 +154,24 @@ export function SideNavCenter() {
     };
   }));
 
+  const refreshWorkspaceSessions = async (workspaceId: string) => {
+    if (!workspaceId || !loginSession()) return;
+
+    try {
+      const result = await serverApiClient().session.list({
+        workspace_id: workspaceId,
+        page: 1,
+        page_size: 100,
+      });
+      setSessionsByWorkspace((current) => ({
+        ...current,
+        [workspaceId]: result.rows ?? [],
+      }));
+    } catch (reason) {
+      setWorkspaceError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
+
   const loadWorkspaces = async () => {
     if (!loginSession()) {
       setWorkspaces([]);
@@ -191,11 +210,6 @@ export function SideNavCenter() {
 
   let mounted = false;
   let firstSessionEffect = true;
-
-  onSettled(() => {
-    mounted = true;
-    if (loginSession()) void loadWorkspaces();
-  });
 
   createEffect(
     () => loginSession(),
@@ -245,6 +259,22 @@ export function SideNavCenter() {
     void sessionLoadFunc(saved.id);
     setEditingWorkspace(null);
   };
+
+  const off = appEvents.on(
+      EVENT_NAMES.workspace.refreshSessions,
+      ({workspaceId}) => {
+        void refreshWorkspaceSessions(workspaceId);
+      },
+    );
+
+  onSettled(() => {
+    mounted = true;
+    if (loginSession()) void loadWorkspaces();
+
+  });
+
+
+  onCleanup(off);
 
   return (
     <>
