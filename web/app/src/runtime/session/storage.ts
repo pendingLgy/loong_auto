@@ -62,3 +62,19 @@ export function createChatStorage(storage: Storage): ChatStorage {
   };
 }
 
+
+
+/** 清除所有本地聊天消息与待发送队列。 */
+export function clearChatStorage(storage: Storage): void {
+  try {
+    storage.removeItem(QUEUE_KEY);
+    const keys: string[] = [];
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index);
+      if (key?.startsWith(MESSAGES_PREFIX)) keys.push(key);
+    }
+    for (const key of keys) storage.removeItem(key);
+  } catch {
+    // 存储不可用时忽略。
+  }
+}

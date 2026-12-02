@@ -92,6 +92,7 @@ export interface ChatExecutor {
   messages: (sessionId: string) => LocalChatMessage[];
   replaceMessages: (sessionId: string, messages: LocalChatMessage[]) => void;
   remove_session:(sessionId: string) => void;
+  clearAll: () => void;
   subscribe: (sessionId: string, listener: () => void) => () => void;
 }
 

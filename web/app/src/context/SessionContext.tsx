@@ -150,6 +150,16 @@ const sessionCtx = createSimpleContext<SessionContextValue>({
       }
     };
 
+    createEffect(
+      () => loginUser()?.id ?? null,
+      (userId, previousUserId) => {
+        if (!previousUserId || userId) return;
+        sessionChatExecutor.clearAll();
+        setSessionTabs([]);
+        setSessionPinnedIds(new Set<string>());
+      },
+    );
+
     onCleanup(() => {
       requestId += 1;
       sessionChatExecutor.stop();

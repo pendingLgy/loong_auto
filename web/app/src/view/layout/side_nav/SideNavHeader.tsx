@@ -17,14 +17,13 @@ import { useSideNavContext } from "../../../context/SideNavContext";
 export function SideNavHeader() {
   const {resolvedTheme, toggleTheme} = useGlobalContext();
   const {locale, setLocale, t} = useLocaleContext();
-  const {serverUrl, serverSecurityToken, serverConnected} = useServerContext();
+  const {serverUrl, serverSecurityToken, serverConnected, setOpenSeverConfig} = useServerContext();
   const {
     localeOpen,
     setLocaleOpen,
     serverOpen,
     setServerOpen,
     setExitConfirm,
-    setServerConfigOpen,
   } = useSideNavContext();
   let localeMenu: HTMLDivElement | undefined;
   let serverMenu: HTMLDivElement | undefined;
@@ -104,7 +103,7 @@ export function SideNavHeader() {
               type="button"
               onClick={() => {
                 setServerOpen(false);
-                setServerConfigOpen(true);
+                setOpenSeverConfig(true);
               }}
               class="rounded-md bg-indigo-500 px-2 py-1.5 text-[11px] font-medium text-white outline-none transition hover:bg-indigo-600 focus-visible:ring-2 focus-visible:ring-indigo-500/40"
             >

@@ -410,6 +410,15 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       saveMessages(sessionId);
       publish_listener(sessionId);
     },
+    clearAll: () => {
+      stop();
+      queues.clear();
+      busySessions.clear();
+      messages.clear();
+      listeners.clear();
+      attempts.clear();
+      storage.saveQueue([]);
+    },
     remove_session:(sessionId) => {
       storage.removeSession(sessionId)
     },

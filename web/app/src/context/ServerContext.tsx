@@ -1,4 +1,4 @@
-import {type Accessor, createMemo, createSignal, onSettled} from "solid-js";
+import {type Accessor, createMemo, createSignal, onSettled, Setter} from "solid-js";
 import {type ApiConfig, DEFAULT_API_CONFIG} from "../runtime/http";
 
 import {createWrappedApiClient} from "../runtime/http_client_wrap";
@@ -30,6 +30,8 @@ export interface ServerContextValue {
   disconnectServerFunc: () => void;
   serverSessionExpired: Accessor<boolean>;
   serverApiClient: Accessor<ReturnType<typeof createWrappedApiClient>>;
+  openSeverConfig: Accessor<boolean>;
+  setOpenSeverConfig: Setter<boolean>;
 }
 
 const serverCtx = createSimpleContext<ServerContextValue>({
@@ -48,6 +50,7 @@ const serverCtx = createSimpleContext<ServerContextValue>({
     const [serverConnectionFailed, setServerConnectionFailed] = createSignal(false);
     const [serverSessionExpired, setServerSessionExpired] = createSignal(false);
     const [baseConfig, setBaseConfig] = createSignal<Partial<ApiConfig>>({});
+    const [openSeverConfig, setOpenSeverConfig] = createSignal(false);
 
     const handleSessionExpiredFunc = () => {
       if (serverSessionExpired()) return;
@@ -149,6 +152,8 @@ const serverCtx = createSimpleContext<ServerContextValue>({
       disconnectServerFunc,
       serverSessionExpired,
       serverApiClient,
+      openSeverConfig,
+      setOpenSeverConfig,
     };
   },
 });

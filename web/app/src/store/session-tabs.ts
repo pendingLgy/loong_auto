@@ -31,12 +31,28 @@ export function saveSessionTabs(
   pinnedIds: Iterable<string>,
 ): void {
   try {
+    const ids = [...pinnedIds];
+    if (tabs.length === 0 && ids.length === 0) {
+      window.localStorage.removeItem(STORAGE_KEY);
+      return;
+    }
+
     const state: SessionTabsStorage = {
       tabs,
-      pinned_ids: [...pinnedIds],
+      pinned_ids: ids,
     };
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
     // 存储不可用时仅保留内存状态。
+  }
+}
+
+
+/** 清除本地已打开会话标签。 */
+export function clearSessionTabs(): void {
+  try {
+    window.localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // 存储不可用时忽略。
   }
 }

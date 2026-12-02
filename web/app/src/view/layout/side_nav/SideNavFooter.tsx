@@ -13,9 +13,12 @@ import { useServerContext } from "../../../context/ServerContext";
 import { ChangePasswordDialog } from "../../user/ChangePasswordDialog";
 import { ProfileDialog } from "../../user/ProfileDialog";
 import {useSideNavContext} from "../../../context/SideNavContext";
+import {useNavigate} from "@solidjs/router";
 
 /** 左侧导航底部：用户菜单与设置入口。 */
 export function SideNavFooter() {
+  const navigate = useNavigate();
+
   const {loginUser, loginSession, clearSessionFunc} = useLoginContext();
   const {t} = useLocaleContext();
   const {serverApiClient} = useServerContext();
@@ -66,6 +69,8 @@ export function SideNavFooter() {
       // 网关退出失败不阻塞本地会话清理。
     } finally {
       clearSessionFunc();
+      navigate(`/`,);
+
     }
   };
 

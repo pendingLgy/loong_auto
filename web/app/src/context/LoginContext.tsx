@@ -2,6 +2,9 @@ import {type Accessor, createSignal, onSettled} from "solid-js";
 
 import {type AuthSession, clearAuthSession, readAuthSession, saveAuthSession} from "../store/auth";
 import {createSimpleContext} from "./ContextHelper";
+import {clearChatStorage} from "../runtime/session/storage";
+import {clearSessionTabs} from "../store/session-tabs";
+import {clearSessionConfig} from "../store/session-config";
 
 async function hashUserToken(user: AuthSession["user"]): Promise<string> {
   const data = new TextEncoder().encode(`${user.id}:${user.username}`);
@@ -35,6 +38,9 @@ const loginCtx = createSimpleContext<LoginContextValue>({
     };
 
     const clearSessionFunc = () => {
+      clearChatStorage(window.localStorage);
+      clearSessionTabs();
+      clearSessionConfig();
       clearAuthSession();
       setLoginSession(null);
     };

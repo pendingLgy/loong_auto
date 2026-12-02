@@ -1,5 +1,5 @@
 import {createEffect, createMemo, createSignal, onSettled, Show} from "solid-js";
-import {useNavigate} from "@solidjs/router";
+import {useNavigate, useParams} from "@solidjs/router";
 
 import {Menu, type MenuItem, type WorkspaceSaveData} from "@loong/ui";
 import type {SessionResponse, WorkspaceResponse} from "@loong/web-api";
@@ -11,7 +11,6 @@ import {useLoginContext} from "../../../context/LoginContext";
 import {useServerContext} from "../../../context/ServerContext";
 import {useSessionContext} from "../../../context/SessionContext";
 import {ProjectDialog} from "../../project/ProjectDialog";
-import {untrack} from "@solidjs/web";
 
 /** 左侧导航中间区域：新对话、工作区与扩展内容。 */
 export function SideNavCenter() {
@@ -20,6 +19,7 @@ export function SideNavCenter() {
   const {loginSession} = useLoginContext();
   const {sessionLoadFunc, sessionClearFunc, sessionOpenFunc} = useSessionContext();
   const navigate = useNavigate();
+  const params = useParams<{conversationId?: string}>();
   const [workspaceValue, setWorkspaceValue] = createSignal("");
   const [workspaces, setWorkspaces] = createSignal<WorkspaceResponse[]>([]);
   const [sessionsByWorkspace, setSessionsByWorkspace] = createSignal<Record<string, SessionResponse[]>>({});
@@ -28,6 +28,31 @@ export function SideNavCenter() {
   const [projectOpen, setProjectOpen] = createSignal(false);
   const [editingWorkspace, setEditingWorkspace] = createSignal<WorkspaceResponse | null>(null);
   const [workspaceMenu, setWorkspaceMenu] = createSignal<WorkspaceResponse | null>(null);
+  const [expandedKeys, setExpandedKeys] = createSignal<string[]>([]);
+
+  const menuValue = () => params.conversationId
+    ? `session:${params.conversationId}`
+    : workspaceValue();
+
+  createEffect(
+    () => ({
+      conversationId: params.conversationId,
+      workspaces: workspaces(),
+      sessions: sessionsByWorkspace(),
+    }),
+    ({conversationId, workspaces, sessions}) => {
+      if (!conversationId) return;
+
+      const workspace = workspaces.find((item) =>
+        (sessions[item.id] ?? []).some((session) =>
+          (session.session_id || session.id) === conversationId));
+      if (!workspace) return;
+
+      setExpandedKeys((current) => current.includes(workspace.id)
+        ? current
+        : [...current, workspace.id]);
+    },
+  );
 
   const workspaceItems = createMemo<MenuItem[]>(() => workspaces().map((workspace) => {
     const label = workspace.name?.trim() || workspace.path[0] || workspace.id;
@@ -257,8 +282,10 @@ export function SideNavCenter() {
         <div class={`min-h-0 flex-1 pr-1 ${workspaceMenu() ? "overflow-visible" : "overflow-y-auto"}`}>
           <Show when={!workspaceLoading()}>
             <Menu
-              items={untrack(() => workspaceItems())}
-              value={untrack(() => workspaceValue())}
+              items={workspaceItems()}
+              value={menuValue()}
+              expandedKeys={expandedKeys()}
+              onExpandedChange={setExpandedKeys}
               onSelect={(id) => {
                 if (id.startsWith("session:")) {
                   const sessionId = id.slice("session:".length);

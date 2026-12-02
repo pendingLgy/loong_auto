@@ -11,8 +11,6 @@ interface SideNavContextValue {
   setExitConfirm: Setter<boolean>;
   settingsOpen: Accessor<boolean>;
   setSettingsOpen: Setter<boolean>;
-  serverConfigOpen: Accessor<boolean>;
-  setServerConfigOpen: Setter<boolean>;
 }
 
 const sideNavCtx = createSimpleContext<SideNavContextValue>({
@@ -24,7 +22,6 @@ const sideNavCtx = createSimpleContext<SideNavContextValue>({
     const [localeOpen, setLocaleOpen] = createSignal(false);
     const [exitConfirm, setExitConfirm] = createSignal(false);
     const [settingsOpen, setSettingsOpen] = createSignal(false);
-    const [serverConfigOpen, setServerConfigOpen] = createSignal(false);
 
     return {
       serverOpen,
@@ -35,8 +32,6 @@ const sideNavCtx = createSimpleContext<SideNavContextValue>({
       setExitConfirm,
       settingsOpen,
       setSettingsOpen,
-      serverConfigOpen,
-      setServerConfigOpen,
     }
 
   },

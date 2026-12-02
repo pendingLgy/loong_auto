@@ -4,6 +4,7 @@ import { useLocaleContext } from "../../context/LocaleContext";
 import {useLoginContext} from "../../context/LoginContext";
 import {useServerContext} from "../../context/ServerContext";
 import {Accessor} from "solid-js";
+import {useNavigate} from "@solidjs/router";
 
 export interface ExitClientDialogProps {
   open: Accessor<boolean>;
@@ -12,6 +13,8 @@ export interface ExitClientDialogProps {
 
 /** 退出当前客户端确认弹窗。 */
 export function ExitClientDialog(props: ExitClientDialogProps) {
+  const navigate = useNavigate();
+
   const {t} = useLocaleContext();
   const {clearSessionFunc} = useLoginContext();
   const {disconnectServerFunc} = useServerContext();
@@ -20,6 +23,7 @@ export function ExitClientDialog(props: ExitClientDialogProps) {
     clearSessionFunc()
     disconnectServerFunc()
     props.onOpenChange(false);
+    navigate(`/`,);
   }
 
   return (

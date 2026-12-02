@@ -22,8 +22,6 @@ export function SideNav(props: SideNavProps) {
     setSettingsOpen,
     exitConfirm,
     setExitConfirm,
-    serverConfigOpen,
-    setServerConfigOpen,
   } = useSideNavContext()
 
   return (

@@ -8,45 +8,55 @@ import {SessionExpiredDialog} from "./SessionExpiredModal";
 
 /** 服务端配置弹窗宿主。 */
 export function ServerConfig(props: ParentProps) {
-  const server = useServerContext();
-  const [open, setOpen] = createSignal(false);
+  const {
+    ready,
+    serverConfigured,
+    serverConnectionFailed,
+    openSeverConfig,
+    setOpenSeverConfig,
+    clearConnectionFailedFunc,
+    saveAndConnectFunc,
+    serverSessionExpired,
+    serverChecking,
+    testConnectionFunc,
+  } = useServerContext();
 
   createEffect(
     () => ({
-      ready: server.ready(),
-      configured: server.serverConfigured(),
-      connectionFailed: server.serverConnectionFailed(),
+      ready: ready(),
+      configured: serverConfigured(),
+      connectionFailed: serverConnectionFailed(),
     }),
     (state) => {
       if (state.ready && (!state.configured || state.connectionFailed)) {
-        setOpen(true);
+        setOpenSeverConfig(true);
       }
     },
   );
 
   const close = () => {
-    setOpen(false);
-    server.clearConnectionFailedFunc();
+    setOpenSeverConfig(false);
+    clearConnectionFailedFunc();
   };
 
   const save = async (url: string, token: string) => {
-    const ok = await server.saveAndConnectFunc(url, token);
-    if (ok) setOpen(false);
+    const ok = await saveAndConnectFunc(url, token);
+    if (ok) setOpenSeverConfig(false);
     return ok;
   };
 
   return (
     <>
       <Switch fallback={props.children}>
-        <Match when={server.serverSessionExpired()}>
+        <Match when={serverSessionExpired()}>
           <SessionExpiredDialog/>
         </Match>
-        <Match when={open()}>
+        <Match when={openSeverConfig()}>
           <ServerConfigDialog
-            checking={server.serverChecking}
-            closable={server.serverConfigured}
+            checking={serverChecking}
+            closable={serverConfigured}
             onClose={close}
-            onTest={server.testConnectionFunc}
+            onTest={testConnectionFunc}
             onSave={save}
           />
         </Match>

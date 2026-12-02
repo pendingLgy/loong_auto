@@ -50,3 +50,13 @@ export function saveSessionConfig(sessionId: string, config: SessionUserConfig):
     // 存储不可用时仅保留内存状态。
   }
 }
+
+
+/** 清除全部会话用户选择配置。 */
+export function clearSessionConfig(): void {
+  try {
+    window.localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // 存储不可用时忽略。
+  }
+}
