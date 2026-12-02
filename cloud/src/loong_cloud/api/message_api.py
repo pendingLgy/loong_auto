@@ -37,7 +37,7 @@ async def list_messages(
         page,
         page_size,
     )
-    return PageResponse.ok(request, result)
+    return PageResponse.ok(request, page=result, msg=result.msg)
 
 
 @router.post("/chat/{client_id}/complete/{session_id}")

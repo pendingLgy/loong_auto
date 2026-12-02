@@ -43,15 +43,17 @@ const messageDate = (value: string | number | null) => {
 const fromServerMessage = (message: MessageResponse): LocalChatMessage => ({
   id: message.message_id ?? message.id,
   message_id: message.message_id ?? message.id,
-  parent_message_id: (message as MessageResponse & {parent_message_id?: string | null}).parent_message_id ?? null,
+  parent_message_id: message.parent_message_id ?? null,
   session_id: message.session_id,
   model: message.model,
   created: message.created ? Math.floor(messageTime(message.created) / 1000) : null,
   role: message.role ?? "assistant",
-  finish_reason: null,
-  status: "stop",
+  finish_reason: message.finish_reason ?? null,
+  status: message.status ?? "stop",
   content: message.content ?? "",
   tool_calls: message.tool_calls ?? null,
+  tool_call_messages: message.tool_call_messages ?? null,
+  remote_tool_calls: message.remote_tool_calls ?? null,
   tool_call_id: message.tool_call_id ?? null,
   history: true,
   streaming: false,
@@ -93,6 +95,46 @@ function MeasuredRow(props: {
 
 const shownLengthCache = new Map<string, number>();
 
+
+const mergeRecordList = (
+  current: Array<Record<string, unknown>> | null | undefined,
+  incoming: Array<Record<string, unknown>> | null | undefined,
+) => {
+  if (!incoming?.length) return current ?? incoming;
+  if (!current?.length) return incoming;
+
+  const merged = new Map<string, Record<string, unknown>>();
+  current.forEach((item, index) => {
+    merged.set(String(item.id ?? item.tool_call_id ?? index), item);
+  });
+  incoming.forEach((item, index) => {
+    const key = String(item.id ?? item.tool_call_id ?? index);
+    const previous = merged.get(key);
+    merged.set(key, previous ? {...previous, ...item} : item);
+  });
+  return [...merged.values()];
+};
+
+/** 合并增量 SSE 消息，保留并合并工具调用相关字段。 */
+const mergeIncrementalMessage = (
+  base: LocalChatMessage,
+  incoming: LocalChatMessage,
+): LocalChatMessage => ({
+  ...base,
+  ...incoming,
+  content: incoming.content,
+  status: incoming.status,
+  tool_calls: mergeRecordList(base.tool_calls, incoming.tool_calls) ?? null,
+  remote_tool_calls: mergeRecordList(
+    base.remote_tool_calls,
+    incoming.remote_tool_calls,
+  ) as Array<Record<string, unknown>> | null,
+  tool_call_messages: mergeRecordList(
+    base.tool_call_messages,
+    incoming.tool_call_messages,
+  ) as Array<Record<string, unknown>> | null,
+  tool_call_id: incoming.tool_call_id ?? base.tool_call_id,
+});
 
 /** 将 tool 子消息结果挂到 parent_message_id 对应消息的 tool_call_messages。 */
 const collectParentToolResults = (list: LocalChatMessage[]) => {
@@ -166,6 +208,7 @@ const toChatTools = (
     id: String(call.id ?? fn?.name ?? `tool-${index}`),
     name: String(call.name ?? fn?.name ?? "tool"),
     content: formatToolArguments(call.arguments ?? fn?.arguments),
+    status: call.executed === true ? "approved" : undefined,
   };
 });
 
@@ -399,7 +442,7 @@ export function ChatPanel(props: ChatPanelProps) {
         combined.set(key, message);
       });
 
-      const mergedInput = [...combined.values()];
+      const mergedInput = [...combined.values(),...messages()];
       const nestedToolResults = collectParentToolResults(mergedInput);
       const processed = mergeMessagesByParent(
         mergedInput.filter((message) => !nestedToolResults.has(message)),
@@ -682,7 +725,7 @@ export function ChatPanel(props: ChatPanelProps) {
                                 messageKey={rowKey()}
                                 content={current().content}
                                 createdAt={messageDate(current().created)}
-                                streaming={false}
+                                streaming={current().streaming}
                               />
                             )}
                           >

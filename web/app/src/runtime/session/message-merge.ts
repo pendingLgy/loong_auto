@@ -22,6 +22,25 @@ const mergeArrayByKey = (
   return [...merged.values()];
 };
 
+const markExecutedToolCalls = (message: LocalChatMessage) => {
+  const resultIds = new Set(
+    (message.tool_call_messages ?? [])
+      .map((result) => result.tool_call_id)
+      .filter((id): id is string => typeof id === "string"),
+  );
+
+  const mark = (calls: Array<Record<string, unknown>> | null | undefined) =>
+    calls?.map((call) => {
+      const id = String(call.id ?? call.tool_call_id ?? "");
+      return id && resultIds.has(id) ? {...call, executed: true} : call;
+    }) ?? null;
+
+  if (message.tool_calls) message.tool_calls = mark(message.tool_calls);
+  if (message.remote_tool_calls) {
+    message.remote_tool_calls = mark(message.remote_tool_calls);
+  }
+};
+
 /**
  * 按 parent_message_id 合并子消息：
  * 1. assistant 且没有 tool_calls：内容追加到父消息；
@@ -74,8 +93,13 @@ export function mergeMessagesByParent(
     if (childId) mergedIds.add(childId);
   }
 
-  return messages.filter((message) => {
-    const id = messageIdOf(message);
-    return !id || !mergedIds.has(id);
-  });
+  return messages
+    .filter((message) => {
+      const id = messageIdOf(message);
+      return !id || !mergedIds.has(id);
+    })
+    .map((message) => {
+      markExecutedToolCalls(message);
+      return message;
+    });
 }

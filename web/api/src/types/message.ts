@@ -7,10 +7,15 @@ export interface MessageResponse {
   session_id: string;
   model: string | null;
   message_id: string | null;
+  parent_message_id: string | null;
   created: string | null;
   role: string | null;
   content: string | null;
+  status: string | null;
+  finish_reason: string | null;
   tool_calls: Array<Record<string, unknown>>;
+  tool_call_messages: Array<Record<string, unknown>> | null;
+  remote_tool_calls: Array<Record<string, unknown>> | null;
   tool_call_id: string | null;
 }
 
@@ -35,10 +40,15 @@ export interface RawMessageResponse {
   session_id?: unknown;
   model?: unknown;
   message_id?: unknown;
+  parent_message_id?: unknown;
   created?: unknown;
   role?: unknown;
   content?: unknown;
+  status?: unknown;
+  finish_reason?: unknown;
   tool_calls?: unknown;
+  tool_call_messages?: unknown;
+  remote_tool_calls?: unknown;
   tool_call_id?: unknown;
 }
 

@@ -30,7 +30,7 @@ class Response:
 class PageResponse:
     """公共响应工厂；请求上下文由 RequestContextMiddleware 提供。"""
 
-    def ok(request: Request, page: BasePageResponse | None = None, *, msg: str = "success") -> BasePageResponse[
+    def ok(request: Request, page: BasePageResponse | None = None, *, msg: str | None = "success") -> BasePageResponse[
                                                                                                    Any] | None:
         page.request_id = request.state.request_id
         page.request_date = request.state.request_date

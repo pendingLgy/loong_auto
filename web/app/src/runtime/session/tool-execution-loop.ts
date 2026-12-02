@@ -30,6 +30,14 @@ const remoteCallsOf = (message: LocalChatMessage) =>
     ? message.remote_tool_calls
     : message.tool_calls ?? []);
 
+/** 移除仅用于前端渲染的字段，避免提交给云端时触发额外字段校验。 */
+const toApiToolCalls = (
+  calls: Array<Record<string, unknown>> | null | undefined,
+) => calls?.map((call) => {
+  const {executed: _executed, ...apiCall} = call;
+  return apiCall;
+}) ?? null;
+
 /** 用户审批后执行工具，并把 assistant + tool 消息重新提交给云端继续 Loop。 */
 export function createToolExecutionLoop(
   options: ToolExecutionLoopOptions,
@@ -105,7 +113,7 @@ export function createToolExecutionLoop(
             finish_reason: message.finish_reason,
             status: message.status,
             content: message.content,
-            tool_calls: message.tool_calls,
+            tool_calls: toApiToolCalls(message.tool_calls),
           },
           ...orderedToolMessages.map((toolMessage) => ({...toolMessage})),
         ],

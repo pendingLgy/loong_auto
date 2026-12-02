@@ -15,7 +15,11 @@ class RawMessageResponse(BaseModel):
     created: BigIntId | None = None
     role: str | None = None
     content: str | None = None
+    status: str | None = None
+    finish_reason: str | None = None
     tool_calls: list[dict] | None = None
+    tool_call_messages: list[dict] | None = None
+    remote_tool_calls: list[dict] | None = None
     tool_call_id: str | None = None
 
 

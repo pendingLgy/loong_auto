@@ -3,6 +3,7 @@ import time
 from typing import List
 
 from loong_contracts.agent.models import Message, ToolDetail
+from loong_contracts.common.llm_message_constant import GlobalMessageRole
 from loong_contracts.request.message import AddMessageRequest
 from loong_contracts.response.base import BasePageResponse
 from loong_contracts.response.message import RawMessageResponse
@@ -156,9 +157,12 @@ class MessageStore:
                             page_size: int = 20) -> BasePageResponse:
         page = max(page, 1)
         page_size = max(min(page_size, 100), 1)
-        where = (self.message_table.c.tenant_id == tenant_id,
-                 self.message_table.c.user_id == user_id,
-                 self.message_table.c.session_id == session_id)
+        base_where = (self.message_table.c.tenant_id == tenant_id,
+                      self.message_table.c.user_id == user_id,
+                      self.message_table.c.session_id == session_id)
+        # 分页只统计数据行中的 user / assistant，工具结果作为子消息追加到当前页。
+        where = (*base_where, self.message_table.c.role.in_(
+            (GlobalMessageRole.USER.value, GlobalMessageRole.ASSISTANT.value)))
 
         async with self.db.session() as session:
             total = await session.scalar(
@@ -168,8 +172,23 @@ class MessageStore:
                     self.message_table.c.id.desc()).offset(
                     (page - 1) * page_size).limit(page_size))).mappings().all()
 
-        items = [RawMessageResponse.model_validate(row) for row in rows]
-        return BasePageResponse(rows=items, total=total, page=page, page_size=page_size)
+            parent_message_ids = [
+                row["message_id"] for row in rows if row["message_id"]
+            ]
+            child_rows = []
+            if parent_message_ids:
+                child_rows = (await session.execute(
+                    select(self.message_table).where(
+                        *base_where,
+                        self.message_table.c.parent_message_id.in_(parent_message_ids),
+                    ))).mappings().all()
+
+        # 当前页用户/助手消息 + 对应工具子消息，最终按数据库 id 倒序返回。
+        all_rows = {row["id"]: row for row in (*rows, *child_rows)}
+        ordered = [all_rows[key] for key in sorted(all_rows, reverse=True)]
+
+        items = [RawMessageResponse.model_validate(row) for row in ordered]
+        return BasePageResponse(rows=items, msg=f"row:{len(rows)} child:{len(child_rows)}", total=total, page=page, page_size=page_size)
 
     async def list_session_messages(self, tenant_id: int, user_id: int,
                                     working_directory_id: int | None = None, page: int = 1,
