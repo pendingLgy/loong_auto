@@ -94,7 +94,13 @@ export interface ChatExecutor {
   stop: () => void;
   pendingCount: () => number;
   messages: (sessionId: string) => LocalChatMessage[];
-  replaceMessages: (sessionId: string, messages: LocalChatMessage[]) => void;
+  saveToolResult: (sessionId: string, parentMessageId: string, result: {
+    id: string | null;
+    role: string;
+    status: string | null;
+    content: string;
+    tool_call_id: string | null;
+  }) => void;
   remove_session:(sessionId: string) => void;
   clearAll: () => void;
   subscribe: (sessionId: string, listener: () => void) => () => void;

@@ -22,7 +22,8 @@ export {
   type ToolExecutionLoopOptions,
 } from "./tool-execution-loop";
 export {
-  mergeMessagesByParent,
+  assembleMessagesByParent,
+  groupMessagesByParent,
   collectParentToolResults,
   messageTime,
   messageDate,

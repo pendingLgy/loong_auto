@@ -11,6 +11,7 @@ import {
   LoopEvent, MessageRoles, MessageStatus,
   PendingChatMessage,
 } from "./types";
+import {newId} from "./sse-message-util";
 
 const IDLE_CLOSE_MS = 10_000;
 const RECONNECT_MS = 1_000;
@@ -23,18 +24,6 @@ interface Connection {
   connected: boolean;
   idleTimer?: ReturnType<typeof setTimeout>;
   handshakeTimer?: ReturnType<typeof setTimeout>;
-}
-
-function newId(prefix: string | null): string {
-  if (prefix) {
-    return `${prefix}-${crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`}`;
-  } else {
-    return `${crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`}`;
-  }
-}
-
-function errorMessage(reason: unknown): string {
-  return reason instanceof Error ? reason.message : String(reason);
 }
 
 /** 创建聊天消息队列与 SSE 处理 pipeline。 */
@@ -469,8 +458,38 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     stop,
     pendingCount: () => storage.loadQueue().length,
     messages: (sessionId) => getMessages(sessionId),
-    replaceMessages: (sessionId, next) => {
-      messages.set(sessionId, next);
+    saveToolResult: (sessionId, parentMessageId, result) => {
+      const list = getMessages(sessionId);
+      const parent = list.find((item) =>
+        item.message_id === parentMessageId || item.id === parentMessageId);
+      if (!parent) return;
+
+      const toolMessage = {
+        id: result.id,
+        role: result.role,
+        status: result.status,
+        content: result.content,
+        tool_call_id: result.tool_call_id,
+        created: Math.floor(Date.now() / 1000),
+      };
+      const results = [...(parent.tool_call_messages ?? [])];
+      const index = results.findIndex((item) =>
+        (result.id && String(item.id ?? "") === String(result.id))
+        || (result.tool_call_id
+          && String(item.tool_call_id ?? "") === String(result.tool_call_id)));
+      if (index >= 0) results[index] = toolMessage;
+      else results.push(toolMessage);
+      parent.tool_call_messages = results;
+
+      const markExecuted = (calls: Array<Record<string, unknown>> | null | undefined) =>
+        calls?.map((call) => (
+          String(call.id ?? call.tool_call_id ?? "") === String(result.tool_call_id)
+            ? {...call, executed: true}
+            : call
+        )) ?? null;
+      parent.tool_calls = markExecuted(parent.tool_calls);
+      parent.remote_tool_calls = markExecuted(parent.remote_tool_calls);
+
       saveMessages(sessionId);
       publish_listener(sessionId);
     },

@@ -22,8 +22,7 @@ import {readSessionConfig} from "../../store/session-config";
 import type {LocalChatMessage} from "../../runtime/session";
 import {
   createToolExecutionLoop,
-  mergeMessagesByParent,
-  collectParentToolResults,
+  assembleMessagesByParent,
   messageTime,
   messageDate,
   fromServerMessage,
@@ -118,6 +117,13 @@ export function ChatPanel(props: ChatPanelProps) {
         ?.content.slice(0, 10) || "New chat",
     provider: () => provider(),
     model: () => model(),
+    onToolExecuted: (message, _toolId, result) => {
+      sessionChatExecutor.saveToolResult(
+        props.conversationId,
+        message.id ?? message.message_id ?? "",
+        result,
+      );
+    },
   });
 
   const approveTool = async (
@@ -186,34 +192,13 @@ export function ChatPanel(props: ChatPanelProps) {
         page_size: pageSize(),
       });
 
-      const serverMessagesRaw = [...(messageResponse.rows ?? [])]
-        .sort((left, right) => messageTime(left.created) - messageTime(right.created))
-        .map(fromServerMessage);
-
+      const serverMessagesRaw = [...(messageResponse.rows ?? [])].map(fromServerMessage);
       const localMessagesRaw = [...(sessionChatExecutor.messages(targetSessionId) ?? [])];
 
-      // 历史消息与本地 SSE 消息先统一去重，再一起做父子消息合并。
-      const combined = new Map<string, LocalChatMessage>();
-      localMessagesRaw.forEach((message, index) => {
-        const key = message.message_id
-          ?? message.id
-          ?? `local-${message.role}-${message.created}-${index}`;
-        combined.set(key, message);
-      });
-      serverMessagesRaw.forEach((message, index) => {
-        const key = message.message_id
-          ?? message.id
-          ?? `server-${message.role}-${message.created}-${index}`;
-        combined.set(key, message);
-      });
-
-      const mergedInput = [...combined.values(),...messages()];
-      const nestedToolResults = collectParentToolResults(mergedInput);
-      const processed = mergeMessagesByParent(
-        mergedInput.filter((message) => !nestedToolResults.has(message)),
-      ).sort((left, right) =>
-        messageTime(left.created) - messageTime(right.created));
-
+      const processed = assembleMessagesByParent([...serverMessagesRaw,...localMessagesRaw])
+        .sort((left, right) =>
+          messageTime(left.created) - messageTime(right.created));
+      console.log(processed)
       setMessages(processed.map((message) => ({...message})));
 
       const nextPageSize = messageResponse.page_size ?? pageSize();
@@ -336,11 +321,8 @@ export function ChatPanel(props: ChatPanelProps) {
       setFollowBottom(true);
     }
 
-    const nestedToolResults = collectParentToolResults(nextList);
-    const processed = mergeMessagesByParent(
-        nextList.filter((message) => !nestedToolResults.has(message)),
-      ).sort((left, right) =>
-        messageTime(left.created) - messageTime(right.created));
+    const processed = assembleMessagesByParent(nextList)
+      .sort((left, right) =>messageTime(left.created) - messageTime(right.created));
 
     console.log(processed)
     setMessages(processed);

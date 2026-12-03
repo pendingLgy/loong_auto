@@ -1,4 +1,4 @@
-import { defineEndpoint } from "../core";
+import {defineEndpoint} from "../core";
 import type {
   LoginRequest,
   LoginResponse,

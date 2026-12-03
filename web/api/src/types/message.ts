@@ -75,6 +75,20 @@ export interface ToolApprovalResponse {
   tool_call_id: string | null;
 }
 
+
+/** 工具审批执行后返回的 tool 消息。 */
+export interface ToolInfoResponse {
+  id: string;
+  tool_id: string;
+  parent_message_id: string;
+  session_id: string;
+  tool_name: string;
+  risk_reason: string;
+  status: string;
+  result_content: string;
+}
+
+
 /** 工具审批接口的原始 message 字段。 */
 export interface RawToolApprovalMessageResponse {
   id?: unknown;

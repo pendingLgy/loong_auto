@@ -1,7 +1,8 @@
-import type {AddMessageRequest, ToolApprovalResponse} from "@loong/web-api";
+import {AddMessageRequest, ToolApprovalResponse, ToolInfoResponse} from "@loong/web-api";
 import type {ApiClient} from "../http";
 
-import type {ChatExecutor, LocalChatMessage} from "./types";
+import {ChatExecutor, LocalChatMessage, MessageRoles, MessageStatus} from "./types";
+import {newId} from "./sse-message-util";
 
 export interface ToolExecutionLoopOptions {
   client: () => ApiClient;
@@ -12,6 +13,11 @@ export interface ToolExecutionLoopOptions {
   sessionTitle: () => string;
   provider: () => string;
   model: () => string;
+  onToolExecuted?: (
+    message: LocalChatMessage,
+    toolId: string,
+    result: ToolApprovalResponse,
+  ) => void;
 }
 
 export interface ToolExecutionLoop {
@@ -43,8 +49,6 @@ const toApiToolCalls = (
 export function createToolExecutionLoop(
   options: ToolExecutionLoopOptions,
 ): ToolExecutionLoop {
-  const results = new Map<string, Map<string, ToolApprovalResponse>>();
-  const submitted = new Set<string>();
 
   const resolve = async (
     message: LocalChatMessage,
@@ -60,38 +64,22 @@ export function createToolExecutionLoop(
       request: {approved},
     });
 
-    const key = messageKey(message);
-    let completed = results.get(key);
-    if (!completed) {
-      completed = new Map();
-      results.set(key, completed);
+    options.onToolExecuted?.(message, toolId, response);
+
+    const toolInfoList: ToolInfoResponse[] = await options.client().tools.results({
+      sessionId,
+      parent_message_id: message.id ?? message.message_id ?? "",
+    });
+
+    const allToolCount = toolInfoList.length
+    const doneToolCount = toolInfoList.reduce(
+      (count, toolInfo) => count + (toolInfo.status !== "pending" ? 1 : 0),
+      0,
+    );
+
+    if (allToolCount > doneToolCount){
+      return
     }
-    completed.set(toolId, response);
-
-    const calls = remoteCallsOf(message);
-    const allCalls = message.tool_calls ?? calls;
-
-    const toolMessages = new Map<string, ToolApprovalResponse>();
-    for (const toolMessage of message.tool_call_messages ?? []) {
-      const callId = toolMessage.tool_call_id;
-      if (typeof callId !== "string") continue;
-      toolMessages.set(callId, toolMessage as unknown as ToolApprovalResponse);
-    }
-    for (const [callId, toolMessage] of completed) {
-      toolMessages.set(callId, toolMessage);
-    }
-
-    // 必须等到本次 assistant 消息中的全部工具都有结果，才允许提交云端。
-    const allResolved = allCalls.every((call) =>
-      toolMessages.has(String(call.id ?? call.tool_call_id ?? "")));
-
-    if (!allResolved || submitted.has(key)) return;
-
-    submitted.add(key);
-    const orderedToolMessages = allCalls
-      .map((call) => toolMessages.get(String(call.id ?? call.tool_call_id ?? "")))
-      .filter((toolMessage): toolMessage is ToolApprovalResponse =>
-        Boolean(toolMessage));
 
     const identity = options.identity();
     const request: AddMessageRequest = {
@@ -99,26 +87,23 @@ export function createToolExecutionLoop(
         user_id: identity.user_id,
         workspace_id: options.workspaceId(),
         session_id: sessionId,
-        parent_message_id: message.id,
+        parent_message_id: message.id ?? message.message_id ?? "",
         session_title: options.sessionTitle(),
         llm: {
           provider: options.provider(),
           model: options.model(),
         },
         tools: [],
-        messages: [
-          {
-            id: message.id,
-            model: message.model,
-            created: message.created,
-            role: "assistant",
-            finish_reason: message.finish_reason,
-            status: message.status,
-            content: message.content,
-            tool_calls: toApiToolCalls(message.tool_calls),
-          },
-          ...orderedToolMessages.map((toolMessage) => ({...toolMessage})),
-        ],
+        messages: toolInfoList
+          .filter((toolInfo) => toolInfo.status !== "pending")
+          .map((toolInfo) => ({
+            id: newId(null),
+            parent_message_id: toolInfo.parent_message_id,
+            role: MessageRoles.TOOL,
+            status: MessageStatus.TOOL_CALLED,
+            content: toolInfo.result_content,
+            tool_call_id: toolInfo.tool_id,
+          })),
     };
 
     options.chatExecutor.start()
