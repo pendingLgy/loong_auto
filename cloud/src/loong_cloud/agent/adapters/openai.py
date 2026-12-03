@@ -79,7 +79,7 @@ class OpenAIAdapter(ModelAdapter):
 
                             merge_text = "".join(text)
                             tool_msg = "运行工具调用" if len(merge_text) < 1 else merge_text
-                            yield Message(id=uuid_str(),
+                            yield Message(id=response_id,
                                           parent_message_id=parent_message_id,
                                           created=int(time.time()),
                                           model=model,
@@ -90,7 +90,7 @@ class OpenAIAdapter(ModelAdapter):
                                           tool_calls=calls,
                                           **token_usage)
                         else:
-                            yield Message(id=uuid_str(),
+                            yield Message(id=response_id,
                                           parent_message_id=parent_message_id,
                                           created=int(time.time()),
                                           model=model,

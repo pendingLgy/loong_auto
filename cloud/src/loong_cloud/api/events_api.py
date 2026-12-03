@@ -195,7 +195,8 @@ async def _run_dialogue(
     except Exception as e:
         log_exception(e, f"对话 SSE 执行失败，session_id={session_id}")
 
-        error_msg = Message(id=uuid_str(),status=GlobalMessageStatus.RUNNING, role=GlobalMessageRole.ASSISTANT, content=str(e))
+        # adapter chunk message is running
+        error_msg = Message(id=uuid_str(), parent_message_id=parent_message_id, status=GlobalMessageStatus.RUNNING, role=GlobalMessageRole.ASSISTANT, content=str(e))
         await channel.queue.put(LoopEvent(
             last_message_event=GlobalMessageStatus.RUNNING,
             client_id=client_id,
@@ -204,7 +205,7 @@ async def _run_dialogue(
             messages=[error_msg],
         ).to_sse())
 
-        stop_error_msg = Message(id=uuid_str(), status=GlobalMessageStatus.STOP,
+        stop_error_msg = Message(id=uuid_str(), parent_message_id=parent_message_id, status=GlobalMessageStatus.STOP,
                             role=GlobalMessageRole.ASSISTANT, content=str(e))
         await channel.queue.put(LoopEvent(
             last_message_event=GlobalMessageStatus.STOP,
