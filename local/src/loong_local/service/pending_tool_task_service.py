@@ -2,9 +2,11 @@
 import json
 from typing import Any
 
+from loguru import logger
+
 from loong_contracts.common.tool_constant import ToolTaskStatus
 from loong_contracts.utils.datetime_util import utcnow
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, insert, select, update
 
 from loong_local import schema
 from loong_local.db import AsyncSqliteDB
@@ -16,6 +18,18 @@ class PendingToolTaskService:
         self.db = db
         self.pending_tool_tasks_table = schema.GLOBAL_TABLES.pending_tool_tasks_table
 
+    def _parse_request_data(self,raw: object) -> dict:
+        if isinstance(raw, dict):
+            return raw
+        if isinstance(raw, str):
+            try:
+                parsed = json.loads(raw)
+                return parsed if isinstance(parsed, dict) else {}
+            except json.JSONDecodeError:
+                logger.warning("Failed to parse request_data as JSON", exc_info=True)
+                return {}
+        return {}
+
     async def save_pending_task(
             self,
             tool_id: str,
@@ -26,6 +40,7 @@ class PendingToolTaskService:
             summary: str,
             dangerous: bool | None = False,
             risk_reason: str | None = None,
+            parent_message_id: str | None = None,
             *,
             user_token: str,
     ) -> None:
@@ -59,6 +74,7 @@ class PendingToolTaskService:
                         summary=summary,
                         dangerous=dangerous,
                         risk_reason=risk_reason or "",
+                        parent_message_id=parent_message_id or None,
                         status=ToolTaskStatus.PENDING.value,
                         updated_at=now
                     )
@@ -76,6 +92,7 @@ class PendingToolTaskService:
                     summary=summary,
                     dangerous=dangerous,
                     risk_reason=risk_reason or "",
+                    parent_message_id=parent_message_id or None,
                     status=ToolTaskStatus.PENDING.value,
                     created_at=now,
                     updated_at=now
@@ -85,7 +102,7 @@ class PendingToolTaskService:
 
 
     async def get_task(self, session_id: str, tool_id: str, *,
-                       user_token: str) -> PendingToolTaskModel | None:
+                       user_token: str | None) -> PendingToolTaskModel | None:
         """
         根据 tool_id 获取挂起任务的详细数据（用于恢复执行）。
         返回包含反序列化后 request_data 的字典。
@@ -102,23 +119,13 @@ class PendingToolTaskService:
             if not row:
                 return None
 
-            # request_data 在表中是 JSON Text，读出来是字符串，模型需要字典。
-            # 兼容历史数据可能被重复序列化的情况，逐层解到字典为止。
             data = dict(row)
-            raw = data.get("request_data")
-            for _ in range(3):
-                if not isinstance(raw, str):
-                    break
-                try:
-                    raw = json.loads(raw)
-                except json.JSONDecodeError:
-                    raw = {}
-            data["request_data"] = raw if isinstance(raw, dict) else {}
+            data["request_data"] = self._parse_request_data(data.get("request_data"))
 
             return PendingToolTaskModel.model_validate(data)
 
     async def update_status(self, session_id: str, tool_id: str, status: ToolTaskStatus, *,
-                            user_token: str) -> None:
+                            user_token: str, result: str | None) -> None:
         """
         更新任务状态（例如：approved, rejected, failed 等）
         """
@@ -131,9 +138,39 @@ class PendingToolTaskService:
                     self.pending_tool_tasks_table.c.tool_id == tool_id,
                     self.pending_tool_tasks_table.c.user_token == user_token,
                 )
-                .values(status=status, updated_at=utcnow())
+                .values(status=status, result_content=result, updated_at=utcnow())
             )
             await session.execute(stmt)
+
+    async def list_results(
+            self,
+            session_id: str,
+            *,
+            parent_message_id: str,
+            user_token: str,
+    ) -> list[PendingToolTaskModel]:
+        """查询某个父消息下已保存的工具执行结果。"""
+        where = (
+            self.pending_tool_tasks_table.c.session_id == session_id,
+            self.pending_tool_tasks_table.c.user_token == user_token,
+            self.pending_tool_tasks_table.c.parent_message_id == parent_message_id
+        )
+
+        async with self.db.session() as session:
+            rows = (await session.execute(
+                select(self.pending_tool_tasks_table).where(*where)
+                .order_by(self.pending_tool_tasks_table.c.id.asc())
+            )).mappings().all()
+
+
+        rows_dict:list[PendingToolTaskModel] = []
+        for row in rows:
+            data = dict(row)
+            data["summary"] = None
+            data["request_data"] = None
+            rows_dict.append(PendingToolTaskModel.model_validate(data))
+
+        return rows_dict
 
     async def remove_task(self, session_id: str, tool_id: str, *,
                           user_token: str) -> None:

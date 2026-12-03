@@ -20,6 +20,7 @@ def get_tool_tasks_table(metadata: MetaData, prefix: str = "") -> Table:
         Column("id", Integer, autoincrement=True, primary_key=True),
 
         Column("tool_id", String(128), nullable=False, comment="工具调用ID (LLM tool_call_id)"),
+        Column("parent_message_id", String(128), nullable=True, comment="parent message id"),
         Column("session_id", String(128), nullable=False, comment="会话ID"),
         Column("user_token", String(512), nullable=True, comment="用户身份令牌"),
 
@@ -30,6 +31,7 @@ def get_tool_tasks_table(metadata: MetaData, prefix: str = "") -> Table:
         Column("dangerous", Boolean, default=False, nullable=False, comment="危险操作"),
         Column("risk_reason", Text, nullable=True, comment="高风险原因说明"),
         Column("status", String(32), default="pending", nullable=False, index=True, comment="任务状态"),
+        Column("result_content", Text, nullable=True, comment="工具执行结果内容"),
         Column("created_at", DateTime, default=None, nullable=True, comment="挂起创建时间"),
         Column("updated_at", DateTime, default=None, nullable=True, comment="状态更新时间"),
 

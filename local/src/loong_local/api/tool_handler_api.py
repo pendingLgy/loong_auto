@@ -1,17 +1,20 @@
 """工具审批恢复接口：确认后通过统一执行入口真正执行工具。"""
 import json
 
+import httpx
 from dependency_injector.wiring import Provide, inject
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from loong_contracts.agent.models import Message
 from loong_contracts.common.llm_message_constant import (
     GlobalMessageRole,
     GlobalMessageStatus,
 )
 from loong_contracts.common.tool_constant import ToolTaskStatus
+from loong_contracts.request.message import AddMessageRequest
 from loong_contracts.response import BaseResponse
 from loong_contracts.utils import Response
 from loong_contracts.utils.uuid_util import uuid_str
+from loong_local.commons.rebuild_header import rebuild_cloud_request_header
 
 from loong_local.core.context import SSEContext
 from loong_local.core.logging import log_exception
@@ -44,24 +47,26 @@ async def resume_tool_endpoint(
 
     session_config = await session_config_service.get(session_id, user_token=request.state.user_token)
     if session_config is None:
-        return Response.fail(request,msg="工作目录未配置")
+        return Response.fail(request,data="Workspace not exist")
 
     policy = SessionConfigService.to_policy(session_config)
     # 工作目录只做解析前的传递，存在性校验延迟到工具执行时处理，减少中间件耗时。
     workspaces = SessionConfigService.to_workspaces(session_config)
 
-    pending_task:PendingToolTaskModel = await pending_tool_task_service.get_task(
-        session_id, tool_id, user_token=request.state.user_token)
+    pending_task = await pending_tool_task_service.get_task(
+        session_id=session_id, tool_id=tool_id, user_token=request.state.user_token)
     if not pending_task:
-        raise HTTPException(status_code=404, detail="未找到对应的挂起任务")
+        return Response.ok(request, _tool_message(tool_id, "Tool not exist"))
+
+    if pending_task.status != ToolTaskStatus.PENDING:
+        return Response.ok(request, _tool_message(tool_id,pending_task.result_content if pending_task.result_content else "Tool run exception"))
 
     # 用户拒绝：更新状态、清理任务，不执行工具。
     if not decision.approved:
         await pending_tool_task_service.update_status(
             session_id, tool_id, status=ToolTaskStatus.REJECTED,
-            user_token=request.state.user_token)
-        await pending_tool_task_service.remove_task(
-            session_id, tool_id, user_token=request.state.user_token)
+            user_token=request.state.user_token, result="User rejected the tool")
+
         return Response.ok(request, _tool_message(tool_id, "User rejected the tool"))
 
     # 用户同意：用单例执行器执行，执行时传入本会话的策略与工作目录。
@@ -79,10 +84,29 @@ async def resume_tool_endpoint(
         log_exception(exc, "工具执行失败")
         await pending_tool_task_service.update_status(
             session_id, tool_id, status=ToolTaskStatus.FAILED,
-            user_token=request.state.user_token)
+            user_token=request.state.user_token, result="Run tool failed")
         return Response.ok(request, _tool_message(tool_id, "Run tool failed"))
 
-    # await pending_tool_task_service.remove_task(
-    #     session_id, tool_id, user_token=request.state.user_token)
-    return Response.ok(request, _tool_message(tool_id,
-                                              json.dumps(result.model_dump(), ensure_ascii=False)))
+    content = json.dumps(result.model_dump(), ensure_ascii=False)
+
+    await pending_tool_task_service.update_status(
+        session_id, tool_id, status=ToolTaskStatus.APPROVED,
+        user_token=request.state.user_token, result=content)
+
+    return Response.ok(request, _tool_message(tool_id, content))
+
+@router.get("/{session_id}/results", response_model=BaseResponse[list[PendingToolTaskModel]])
+@inject
+async def list_tool_results(
+        request: Request,
+        session_id: str,
+        parent_message_id: str = Query(default=None),
+        pending_tool_task_service: PendingToolTaskService = Depends(Provide["PendingToolTaskService"]),
+):
+    """查询父消息下已执行的工具结果，供工具 Loop 回传云端。"""
+    results = await pending_tool_task_service.list_results(
+        session_id,
+        parent_message_id=parent_message_id,
+        user_token=request.state.user_token,
+    )
+    return Response.ok(request, results)

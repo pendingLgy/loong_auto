@@ -24,8 +24,10 @@ router = APIRouter(prefix="/sse", tags=["sse订阅转发"])
 class PendingToolCall:
     """SSE 阶段投递、后台 Worker 消费的原始工具调用。"""
 
-    session_id: str
+    message_id: str | None
+    session_id: str | None
     tool_call: ToolCall
+    parent_message_id: str | None
 
 
 @router.get("/subscribe")
@@ -86,6 +88,8 @@ async def subscribe(
                 summary="",
                 dangerous=True,
                 risk_reason=str(guard_error),
+                # first tool message not have parent_message_id repace message_id, mark tool is message child
+                parent_message_id=pending.parent_message_id or pending.message_id,
                 user_token=request.state.user_token,
             )
 
@@ -100,6 +104,8 @@ async def subscribe(
             summary=inspection.summary,
             dangerous=inspection.needs_approval,
             risk_reason=inspection.risk_reason if inspection.needs_approval else None,
+            # first tool message not have parent_message_id repace message_id, mark tool is message child
+            parent_message_id=pending.parent_message_id or pending.message_id,
             user_token=request.state.user_token,
         )
 
@@ -115,13 +121,13 @@ async def subscribe(
                 try:
                     await persist_tool_call(task_data)
                 except Exception as db_err:
-                    logger.error(f"后台数据库持久化任务执行失败: {db_err}")
+                    logger.error("后台数据库持久化任务执行失败: %s", db_err, exc_info=True)
                 finally:
                     task_queue.task_done()
             except asyncio.CancelledError:
                 break
             except Exception as worker_err:
-                logger.error(f"DB Worker 异常: {worker_err}")
+                logger.error("DB Worker 异常: %s", worker_err, exc_info=True)
 
     # 启动后台 Worker 任务
     worker_task = asyncio.create_task(db_worker())
@@ -147,9 +153,15 @@ async def subscribe(
                         if loop_event.remote_tool_calls:
 
                             for tool_call in loop_event.remote_tool_calls or []:
+
+                                message = loop_event.messages[0]
                                 # 极速非阻塞：毫秒级返回，绝不卡住 SSE 流
-                                await task_queue.put(PendingToolCall(session_id=loop_event.session_id,
-                                                                     tool_call=tool_call))
+                                await task_queue.put(PendingToolCall(
+                                    session_id=loop_event.session_id,
+                                    tool_call=tool_call,
+                                    message_id=message.id,
+                                    parent_message_id=message.parent_message_id
+                                ))
 
                     except Exception as parse_err:
                         log_exception(parse_err,

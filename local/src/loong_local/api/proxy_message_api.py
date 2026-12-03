@@ -57,3 +57,30 @@ async def submit_message(request: Request, session_id: str, body: AddMessageRequ
         raise CloudHttpError(status=e.response.status_code, message=e.response.text,headers=e.response.headers)
 
     return result
+
+
+
+@router.api_route("/{session_id}/tool_message", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
+@inject
+async def submit_tool_message(request: Request, session_id: str, body: AddMessageRequest):
+    context: SSEContext = request.state.sse_context
+
+    cloud_client = context.cloud_client
+
+    # 不能透传 content-length，否则云端按旧长度截断请求体，报 "There was an error parsing the body"。
+    headers = httpx.Headers(request.headers)
+    rebuild_cloud_request_header(headers, context.headers())
+
+    try:
+        result: BaseResponse = await cloud_client.events.submit_tool_message(
+            context.client_id, session_id, body=body, headers=headers
+        )
+
+        logger.info("path={} status={}", request.url.path, result.code,
+                    request_id=result.request_id,
+                    request_date=result.request_date)
+
+    except httpx.HTTPStatusError as e:
+        raise CloudHttpError(status=e.response.status_code, message=e.response.text,headers=e.response.headers)
+
+    return result
