@@ -1,4 +1,9 @@
-export {createSseEventConnection, type SseEvent, type SseEventConnection, type SseEventConnectionOptions} from "./sse";
+export {
+  createSseEventConnection,
+  type SseEvent,
+  type SseEventConnection,
+  type SseEventConnectionOptions
+} from "./sse";
 export {createChatExecutor} from "./executor";
 export {createChatStorage, type ChatStorage} from "./storage";
 export type {
@@ -16,4 +21,12 @@ export {
   type ToolExecutionLoop,
   type ToolExecutionLoopOptions,
 } from "./tool-execution-loop";
-export {mergeMessagesByParent} from "./message-merge";
+export {
+  mergeMessagesByParent,
+  collectParentToolResults,
+  messageTime,
+  messageDate,
+  fromServerMessage,
+  formatToolArguments,
+  toChatTools,
+} from "./sse-message-util";
