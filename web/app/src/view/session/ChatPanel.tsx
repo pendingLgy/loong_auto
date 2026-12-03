@@ -449,7 +449,6 @@ export function ChatPanel(props: ChatPanelProps) {
       ).sort((left, right) =>
         messageTime(left.created) - messageTime(right.created));
 
-      console.log(processed)
       setMessages(processed.map((message) => ({...message})));
 
       const nextPageSize = messageResponse.page_size ?? pageSize();
@@ -489,9 +488,7 @@ export function ChatPanel(props: ChatPanelProps) {
   });
 
   const syncMessages = () => {
-    const incomingMsgs = mergeMessagesByParent(
-      sessionChatExecutor.messages(props.conversationId) ?? [],
-    );
+    const incomingMsgs = sessionChatExecutor.messages(props.conversationId) ?? [];
     if (incomingMsgs.length === 0) return;
 
     const old = messages();
@@ -522,13 +519,19 @@ export function ChatPanel(props: ChatPanelProps) {
       }
 
       // maybe return null content
-      if ((inc.content == null || inc.content == "") && status != MessageStatus.STOP && status !== MessageStatus.TOOL_CALLING) continue;
+      if (
+        (inc.content == null || inc.content == "") &&
+        status != MessageStatus.STOP &&
+        status !== MessageStatus.TOOL_CALLING
+      ) {
+        continue;
+      }
 
       const existingIdx = oldIndexById.get(inc.message_id);
 
       if (existingIdx !== undefined) {
         const existing = nextList[existingIdx];
-        if ( existing.content !== inc.content) {
+        if (existing.content !== inc.content) {
           nextList[existingIdx] = {
             ...existing,
             content: inc.content,
@@ -568,8 +571,13 @@ export function ChatPanel(props: ChatPanelProps) {
       setFollowBottom(true);
     }
 
-    // console.log(nextList)
-    setMessages(nextList);
+    const nestedToolResults = collectParentToolResults(nextList);
+    const processed = mergeMessagesByParent(
+        nextList.filter((message) => !nestedToolResults.has(message)),
+      ).sort((left, right) =>
+        messageTime(left.created) - messageTime(right.created));
+
+    setMessages(processed);
     setSseMsgCount((c) => c + 1);
   };
 
@@ -725,7 +733,7 @@ export function ChatPanel(props: ChatPanelProps) {
                                 messageKey={rowKey()}
                                 content={current().content}
                                 createdAt={messageDate(current().created)}
-                                streaming={current().streaming}
+                                streaming={false}
                               />
                             )}
                           >

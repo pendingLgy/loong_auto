@@ -108,7 +108,6 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
   const appendAssistant = (
     sessionId: string,
     message: LoopChatMessage,
-    index: number,
   ) => {
     const id = message.id || newId(null);
     const content = message.content ? message.content : "";
@@ -119,6 +118,11 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     const existing = list.find((item) => item.id === id);
 
     if (status === MessageStatus.START || status === MessageStatus.RUNNING) {
+
+      // skip empty chunking data
+      if(content.length < 1){
+        return
+      }
 
       const fields = {
         model: message.model ?? null,
@@ -207,41 +211,14 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     sessionId: string,
     message: LoopChatMessage,
   ) => {
-    const parentId = message.parent_message_id;
-    if (!parentId) return;
-
-    const list = getMessages(sessionId);
-    const parent = list.find((item) =>
-      item.message_id === parentId || item.id === parentId);
-    if (!parent) return;
-
-    const toolMessage = {
-      id: message.id ?? null,
-      role: message.role ?? MessageRoles.TOOL,
-      status: message.status ?? MessageStatus.TOOL_CALLED,
-      content: message.content ?? "",
-      tool_call_id: message.tool_call_id ?? null,
-      created: message.created ?? null,
-    };
-
-    const results = [...(parent.tool_call_messages ?? [])];
-    const existingIndex = results.findIndex((item) =>
-      (message.id && String(item.id ?? "") === String(message.id))
-      || (message.tool_call_id
-        && String(item.tool_call_id ?? "") === String(message.tool_call_id)));
-
-    if (existingIndex >= 0) results[existingIndex] = toolMessage;
-    else results.push(toolMessage);
-
-    parent.tool_call_messages = results;
-    saveMessages(sessionId);
+    appendAssistant(sessionId,message)
   };
 
   const applyMessages = (sessionId: string, messages: LoopChatMessage[] | undefined) => {
     if (!Array.isArray(messages)) return;
     messages.forEach((message, index) => {
       if (message.role !== MessageRoles.ASSISTANT) return;
-      appendAssistant(sessionId, message, index);
+      appendAssistant(sessionId, message);
     });
   };
 
