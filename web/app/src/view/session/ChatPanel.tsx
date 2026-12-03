@@ -106,6 +106,7 @@ export function ChatPanel(props: ChatPanelProps) {
 
   const toolExecutionLoop = createToolExecutionLoop({
     client: () => serverApiClient(),
+    chatExecutor: sessionChatExecutor,
     sessionId: () => props.conversationId,
     identity: () => ({
       tenant_id: loginUser()?.tenant_id ?? "",
@@ -125,7 +126,6 @@ export function ChatPanel(props: ChatPanelProps) {
     approved: boolean,
   ) => {
 
-    sessionChatExecutor.start()
     await toolExecutionLoop.resolve(message, tool.id, approved);
   };
 
@@ -342,6 +342,7 @@ export function ChatPanel(props: ChatPanelProps) {
       ).sort((left, right) =>
         messageTime(left.created) - messageTime(right.created));
 
+    console.log(processed)
     setMessages(processed);
     setSseMsgCount((c) => c + 1);
   };

@@ -1,10 +1,11 @@
 import type {AddMessageRequest, ToolApprovalResponse} from "@loong/web-api";
 import type {ApiClient} from "../http";
 
-import type {LocalChatMessage} from "./types";
+import type {ChatExecutor, LocalChatMessage} from "./types";
 
 export interface ToolExecutionLoopOptions {
   client: () => ApiClient;
+  chatExecutor: ChatExecutor;
   sessionId: () => string;
   identity: () => {tenant_id: string; user_id: string};
   workspaceId: () => string;
@@ -83,6 +84,7 @@ export function createToolExecutionLoop(
     // 必须等到本次 assistant 消息中的全部工具都有结果，才允许提交云端。
     const allResolved = allCalls.every((call) =>
       toolMessages.has(String(call.id ?? call.tool_call_id ?? "")));
+
     if (!allResolved || submitted.has(key)) return;
 
     submitted.add(key);
@@ -118,6 +120,8 @@ export function createToolExecutionLoop(
           ...orderedToolMessages.map((toolMessage) => ({...toolMessage})),
         ],
     };
+
+    options.chatExecutor.start()
     await options.client().events.submit({sessionId, request});
   };
 

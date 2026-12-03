@@ -120,7 +120,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     if (status === MessageStatus.START || status === MessageStatus.RUNNING) {
 
       // skip empty chunking data
-      if(content.length < 1){
+      if(content === ""){
         return
       }
 

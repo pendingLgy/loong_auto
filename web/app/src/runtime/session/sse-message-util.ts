@@ -1,14 +1,7 @@
 import type {LocalChatMessage} from "./types";
 import type {MessageResponse, WorkspaceResponse} from "@loong/web-api";
-import {useLocaleContext} from "../../context/LocaleContext";
-import {useServerContext} from "../../context/ServerContext";
-import {useLoginContext} from "../../context/LoginContext";
-import {useSessionContext} from "../../context/SessionContext";
-import {createSignal} from "solid-js";
 import type {ChatPermission, ChatTool} from "@loong/ui";
 
-const messageIdOf = (message: LocalChatMessage) =>
-  message.message_id ?? message.id;
 
 const callKey = (call: Record<string, unknown>, index: number) =>
   String(call.id ?? call.tool_call_id ?? `tool-${index}`);
@@ -70,7 +63,7 @@ export function mergeMessagesByParent(
   const byId = new Map<string, LocalChatMessage>();
 
   for (const message of messages) {
-    const id = messageIdOf(message);
+    const id = message.message_id;
     if (id) byId.set(id, message);
   }
 
@@ -96,13 +89,13 @@ export function mergeMessagesByParent(
       ) as Array<Record<string, unknown>> | null;
     }
 
-    const childId = messageIdOf(child);
+    const childId = child.message_id;
     if (childId) mergedIds.add(childId);
   }
 
   return messages
     .filter((message) => {
-      const id = messageIdOf(message);
+      const id = message.message_id;
       return !id || !mergedIds.has(id);
     })
     .map((message) => {
