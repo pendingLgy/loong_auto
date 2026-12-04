@@ -5,20 +5,22 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-%3E%3D3.12-3776AB?logo=python&logoColor=white)](pyproject.toml)
 
-Loong Auto 采用 Monorepo 组织云端服务、本地网关与用户界面。目标是让 TUI、Web 和 Electron 共享任务能力，由云端负责 LLM 调用与任务编排，由本地网关管理授权、工具执行、日志和本地状态。
+Loong Auto 采用 Monorepo 组织云端服务、本地网关与用户界面。云端负责 LLM 调用与任务编排，本地网关负责授权、工具执行、日志和本地状态，Web / TUI / Electron 负责交互。
 
-> 项目正在开发中。当前重点是云端基础能力；完整的模型编排、本地执行链路和多端界面仍在逐步建设，目录与技术规划不代表功能已全部实现。
+> 项目处于分模块实现阶段。云端、本地网关与 Web 聊天链路已有可运行代码；TUI、Electron、完整任务编排和多端协同仍在建设中。
 
 ## 功能进展
 
 | 模块 | 当前情况 |
 | --- | --- |
-| 云端 API | 已有状态查询、注册、登录、用户信息、退出及 token 刷新接口 |
+| 云端 API | 认证、用户、会话、工作区、供应商配置、消息与事件接口 |
 | 认证与配置 | JWT、密码哈希、认证白名单、环境变量及 YAML 配置 |
-| 基础设施 | 异步数据库代理、SQLite 缓存、TTL 清理、依赖注入及请求上下文日志 |
-| 本地网关与工具 | 规划与工程骨架，持续建设中 |
-| TUI / Web / Electron | 技术选型与工程组织已规划，持续建设中 |
-| LLM 与任务编排 | 后续实现 |
+| 基础设施 | 异步数据库、SQLite 缓存、依赖注入、请求上下文日志 |
+| 本地网关 | HTTP / SSE 代理、工具审批、本地工具执行、SQLite 状态存储 |
+| 工具 Loop | Web 端自动/人工审批、结果保存、父子消息合并、云端续跑 |
+| Web | SolidJS 2 界面、登录、会话列表、SSE 聊天、工具执行块 |
+| TUI / Electron | 工程骨架，持续建设中 |
+| LLM 与任务编排 | 基础链路可用，复杂编排持续完善 |
 
 ## 整体架构
 
@@ -38,6 +40,18 @@ TUI / Web / Electron
       +--> 用户认证 / 数据库 / 缓存
 ```
 
+Web 端还负责组织工具执行 Loop：
+
+```text
+Cloud SSE tool_calling
+  -> Web 保存工具调用
+  -> 自动执行 / 人工审批
+  -> 本地网关执行工具
+  -> 保存执行结果
+  -> 全部工具完成
+  -> 提交云端续跑
+```
+
 所有用户端业务请求经过本地网关访问云端。云端不直接操作用户工作区，本地保留工具执行的最终授权权力。通信采用 HTTP / HTTPS 与 SSE。
 
 ## 技术栈
@@ -45,33 +59,38 @@ TUI / Web / Electron
 | 模块 | 技术 |
 | --- | --- |
 | 云端 | Python、uv、FastAPI、SQLAlchemy、SQLite、Loguru、dependency-injector、PyJWT |
-| 本地服务（规划） | Python、asyncio、HTTP / SSE |
-| TUI（规划） | TypeScript、SolidJS、@opentui/solid、Bun |
-| Web（规划） | TypeScript、SolidJS、Effect、Vite、Bun |
-| 桌面（规划） | Electron，共享 Web 界面 |
+| 本地网关 | Python、asyncio、FastAPI、HTTP / SSE、SQLite |
+| Web | TypeScript、SolidJS 2、Solid Router、Kobalte、Tailwind CSS 4、Effect、Vite、Bun |
+| TUI | TypeScript、SolidJS、@opentui/solid、Bun |
+| 桌面 | Electron，共享 Web 界面 |
 | 共享契约 | Pydantic、OpenAPI |
 
 ## 快速开始
 
-以下命令在仓库根目录的 PowerShell 中执行，需要 Python 3.12+ 和 [uv](https://docs.astral.sh/uv/)。
+以下命令在仓库根目录的 PowerShell 中执行。
 
-### 1. 准备环境
+### 1. 准备 Python 环境
+
+需要 Python 3.12+ 和 [uv](https://docs.astral.sh/uv/)。
 
 ```powershell
 uv sync --package loong-cloud
+uv sync --package loong-local
+```
+
+### 2. 配置并启动云端
+
+```powershell
 Copy-Item cloud/.env.example cloud/.env
 ```
 
-已有 `cloud/.env` 时保留现有文件，按示例补充配置即可。编辑 `.env`，设置本地 JWT 签名密钥：
+编辑 `cloud/.env`，设置 JWT 签名密钥：
 
 ```dotenv
-# 使用至少 32 字符的随机密钥，不提交真实密钥
 LOONG_TOKEN_CONFIG__SECRET=replace-with-your-own-random-secret-at-least-32-characters
 ```
 
-默认使用 SQLite 数据库与文件缓存，相关目录需可写。缓存与数据库相对路径以进程工作目录为基准。
-
-### 2. 启动云端
+启动：
 
 ```powershell
 uv run --package loong-cloud python -m loong_cloud --path cloud/.env
@@ -83,25 +102,37 @@ uv run --package loong-cloud python -m loong_cloud --path cloud/.env
 uv run --package loong-cloud python -m loong_cloud --path cloud/config.example.yaml
 ```
 
-YAML 示例未包含实际密钥，启用登录前需配置 `token_config.secret`，或设置 `LOONG_TOKEN_CONFIG__SECRET` 环境变量。监听地址与端口以 [启动入口](cloud/src/loong_cloud/startup.py) 为准。
-
-### 3. 运行已有测试
+### 3. 配置并启动本地网关
 
 ```powershell
-uv run --package loong-cloud python -m unittest discover -s cloud/tests -v
+Copy-Item local/.env.example local/.env
+uv run --package loong-local python -m loong_local --path local/.env
 ```
 
-仅运行配置加载测试：
+本地网关默认只监听本机，cloud 需要单独启动。
+
+### 4. 启动 Web
+
+需要 [Bun](https://bun.sh/)。
 
 ```powershell
-uv run --package loong-cloud python -m unittest discover -s cloud/tests -p "test_loading_config.py" -v
+bun install
+bun run dev:web
 ```
 
-项目持续开发中，运行结果以当前代码和本地环境为准。
+`dev:web` 会先构建 `@loong/web-api`，再启动 Vite 开发服务器。
+
+### 5. 测试
+
+```powershell
+uv run --package loong-cloud python -m pytest cloud/tests -v
+```
+
+本地网关部分测试仍依赖旧消息契约，需要先完成迁移；真实云端、本地网关和工具联调需要启动服务并配置测试环境。
 
 ## 配置
 
-配置入口为 `GlobalConfig`，支持 `.env`、`.yaml` 和 `.yml`。环境变量使用 `LOONG_` 前缀，双下划线 `__` 表示嵌套层级。
+云端配置入口为 `GlobalConfig`，支持 `.env`、`.yaml` 和 `.yml`。环境变量使用 `LOONG_` 前缀，双下划线 `__` 表示嵌套层级。
 
 ```dotenv
 LOONG_LOG_LEVEL=INFO
@@ -112,7 +143,9 @@ LOONG_TOKEN_CONFIG__ACCESS_TTL=3600
 LOONG_TOKEN_CONFIG__REFRESH_TTL=604800
 ```
 
-进程环境变量可覆盖文件配置。完整示例见 [环境变量配置](cloud/.env.example) 和 [YAML 配置](cloud/config.example.yaml)。真实密钥、运行日志及数据库文件不应提交到仓库。
+本地网关使用 `local/.env` 或 YAML 配置，支持 `LOCAL_` 环境变量。具体字段见 [本地网关构建与运行](local/BUILD.md)。
+
+进程环境变量可覆盖文件配置。真实密钥、运行日志及数据库文件不应提交到仓库。
 
 ## 工程结构
 
@@ -120,26 +153,35 @@ LOONG_TOKEN_CONFIG__REFRESH_TTL=604800
 loong_auto/
 ├── cloud/          # Python 云端服务
 ├── local/          # Python 本地网关与工具
+├── web/            # SolidJS Web 界面
+│   ├── app/        # @loong/web
+│   ├── api/        # @loong/web-api
+│   └── ui/         # @loong/ui
 ├── tui/            # 终端界面
-├── web/            # 浏览器界面
 ├── desktop/        # Electron 桌面端
-├── shared/         # 共享契约、客户端与组件
+├── shared/         # 共享契约与客户端
+├── dsh-plugins/    # DeepSeek Harness 插件
 ├── engineering/    # 工程与交付配置
 └── docs/           # 架构与设计文档
 ```
 
-Python 使用 uv workspace 管理，根 `pyproject.toml` 统一约束版本，各子包声明实际依赖，共用 `uv.lock`。
+Python 使用 uv workspace 管理，根 `pyproject.toml` 统一约束版本，各子包声明实际依赖，共用 `uv.lock`。前端使用 Bun workspace，依赖版本统一在根 `package.json` 的 `catalog` 中维护。
 
 ## 文档与参与开发
 
 - [整体架构](docs/architecture-design.md)
-- [技术栈规划](docs/technology-stack.md)
+- [技术栈](docs/technology-stack.md)
 - [工程模块结构](docs/project-structure.md)
-- [云端启动与测试命令](cloud/BUILD.md)
+- [云端构建与运行](cloud/BUILD.md)
+- [本地网关构建与运行](local/BUILD.md)
+- [Web 聊天执行器](web/chat-executor.md)
+- [Web 消息加载与增量同步](web/message-sync.md)
+- [Web 工具调用 Loop](web/tool-loop.md)
+- [Web UI 规范](web/UI_Spec.md)
 - [项目协作规范](AGENTS.md)
-- [云端协作规范](cloud/AGENTS.md)
+- [Web 协作规范](web/AGENTS.md)
 
-欢迎通过 Issue 讨论需求或问题，通过 Pull Request 提交改进。开发前请阅读对应模块规范，保持改动范围清晰，并说明验证结果。部分规划文档保留历史选型，当前架构边界以整体架构和协作规范为准。
+欢迎通过 Issue 讨论需求或问题，通过 Pull Request 提交改进。开发前请阅读对应模块规范，保持改动范围清晰，并说明验证结果。
 
 ## 许可证
 
