@@ -183,7 +183,7 @@ export function ChatAssistantMessage(props: ChatAssistantMessageProps) {
   return (
     <div class="flex w-full justify-start">
       <div class="flex w-full min-w-0 flex-col items-start gap-0">
-        {(props.currentTool || props.tools?.length) && (
+        {(props.currentTool) && (
           <details class="group/tool-block w-full min-w-0 open:border-b open:border-slate-200 dark:open:border-slate-700">
             <summary class="flex cursor-pointer list-none select-none items-center gap-2 px-1 py-1.5 text-[12px] text-slate-500 outline-none transition focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-400 [&::-webkit-details-marker]:hidden">
               <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-500" aria-hidden="true" />

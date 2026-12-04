@@ -64,6 +64,24 @@ const toLocalToolResult = (
   streaming: false,
 });
 
+const markExecutedToolCalls = (message: LocalChatMessage) => {
+  const resultIds = new Set(
+    (message.tool_call_messages ?? [])
+      .map((result) => result.tool_call_id)
+      .filter((id): id is string => typeof id === "string"),
+  );
+
+  const mark = (calls: LocalChatMessage["tool_calls"] | undefined) =>
+    calls?.map((call) => (
+      resultIds.has(String(call.id ?? ""))
+        ? {...call, executed: true}
+        : call
+    )) ?? null;
+
+  message.tool_calls = mark(message.tool_calls);
+  message.remote_tool_calls = mark(message.remote_tool_calls);
+};
+
 const appendToolResult = (
   parent: LocalChatMessage,
   child: LocalChatMessage,
@@ -163,6 +181,8 @@ export function assembleMessagesByParent(
       }
     }
 
+    // 父消息的子消息全部合并完成后，再统一标记工具执行状态。
+    markExecutedToolCalls(parent);
     consumed.add(parent)
   }))
 

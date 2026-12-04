@@ -196,7 +196,8 @@ export function ChatPanel(props: ChatPanelProps) {
       const serverMessagesRaw = [...(messageResponse.rows ?? [])].map(fromServerMessage);
       const localMessagesRaw = [...(sessionChatExecutor.messages(targetSessionId) ?? [])];
 
-      const processed = assembleMessagesByParent([...serverMessagesRaw,...localMessagesRaw])
+      const tmpMessages = messages()
+      const processed = assembleMessagesByParent([...tmpMessages,...serverMessagesRaw,...localMessagesRaw])
         .sort((left, right) =>
           messageTime(left.created) - messageTime(right.created));
       console.log(processed)
@@ -295,7 +296,10 @@ export function ChatPanel(props: ChatPanelProps) {
       hasChange = true;
     }
 
-    if (!hasChange) return;
+    if (!hasChange) {
+      setWaitingSse(false)
+      return;
+    }
 
     if (newMsgMap.size > 0) {
       nextList.push(...newMsgMap.values());

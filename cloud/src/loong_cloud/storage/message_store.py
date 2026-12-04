@@ -9,7 +9,7 @@ from loong_contracts.response.base import BasePageResponse
 from loong_contracts.response.message import RawMessageResponse
 from loong_contracts.response.session import SessionSimpleResponse
 from loong_contracts.utils.datetime_util import utcnow
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import func, insert, select, update, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from loong_cloud import schema
@@ -161,8 +161,12 @@ class MessageStore:
                       self.message_table.c.user_id == user_id,
                       self.message_table.c.session_id == session_id)
         # 分页只统计数据行中的 user / assistant，工具结果作为子消息追加到当前页。
-        where = (*base_where, self.message_table.c.role.in_(
-            (GlobalMessageRole.USER.value, GlobalMessageRole.ASSISTANT.value)))
+        where = (*base_where,
+                 or_(
+                     self.message_table.c.parent_message_id.is_(None),
+                     self.message_table.c.parent_message_id == "",
+                 ),
+                 self.message_table.c.role.in_((GlobalMessageRole.USER.value, GlobalMessageRole.ASSISTANT.value)))
 
         async with self.db.session() as session:
             total = await session.scalar(

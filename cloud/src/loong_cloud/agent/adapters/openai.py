@@ -43,8 +43,6 @@ class OpenAIAdapter(ModelAdapter):
                         content = delta.get("content") or ""
 
                         text.append(content)
-                        if not content:
-                            continue
 
                         yield Message(id=response_id,
                                       parent_message_id=parent_message_id,
