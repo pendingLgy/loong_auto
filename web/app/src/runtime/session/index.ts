@@ -23,6 +23,7 @@ export {
 } from "./tool-execution-loop";
 export {
   assembleMessagesByParent,
+  mergeIncrementalMessage,
   groupMessagesByParent,
   collectParentToolResults,
   messageTime,
