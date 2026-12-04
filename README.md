@@ -11,9 +11,7 @@ Loong Auto 采用 Monorepo 组织云端服务、本地网关与用户界面。�
 
 ## 演示
 
-<video src="video/2026-12-04_234620.mp4" controls preload="metadata" width="100%"></video>
-
-[查看演示视频](video/2026-12-04_234620.mp4)
+![Loong Auto 演示](docs/ezgif-7108f08d556f4ef6.gif)
 
 ## 功能进展
 
