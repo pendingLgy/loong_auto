@@ -77,7 +77,11 @@ async def approve_pending_tool(client, session_id: str, tool_id: str) -> dict:
             APPROVE_PATH.format(session_id=session_id, tool_id=tool_id),
             json={"approved": True})
         if response.status_code == 200:
-            return response.json()["data"]
+            data = response.json()["data"]
+            tool_call_status = data.pop("tool_call_status", None)
+            if tool_call_status != "success":
+                pytest.fail(f"审批接口返回失败：{tool_call_status} {data}")
+            return data
         if response.status_code != 404:
             pytest.fail(f"审批接口异常：{response.status_code} {response.text}")
         # 挂起任务由 subscribe 的后台 Worker 异步写入，稍等后重试。
@@ -143,7 +147,6 @@ async def test_subscribe_execute_tool_and_resubmit(client, settings, tmp_path):
                         f"（工作目录 {tmp_path}）的内容，"
                         f"dangerous 标记为 false，不要执行其他命令。")
     ]
-    client_id = None
     tool_executed = False
     final = None
     answer: list[str] = []
@@ -302,7 +305,6 @@ async def test_dangerous_tool_call_requires_manual_approval(client, settings, tm
                 content=f"请调用 {TOOL_NAME} 工具执行命令：{command}。"
                         f"这是创建文件的操作，dangerous 标记为 true，不要执行其他命令。")
     ]
-    client_id = None
     tool_executed = False
     final = None
     answer: list[str] = []
@@ -362,6 +364,7 @@ async def test_dangerous_tool_call_requires_manual_approval(client, settings, tm
                     assert not marker.exists(), "危险命令在人工审批前被执行了"
 
                     tool_message = await approve_pending_tool(client, session_id, call.id)
+                    print(f"tool_approved:{json.dumps(tool_message,ensure_ascii=False)}")
                     assert tool_message["role"] == GlobalMessageRole.TOOL.value
                     assert tool_message["tool_call_id"] == call.id
                     assert "Run tool failed" not in tool_message["content"]
@@ -431,7 +434,6 @@ async def test_mixed_tool_calls_execute_in_tool_call_order(client, settings, tmp
                         "再用 write_file 把内容 approved 写入 approval_demo.txt。"
                         "不要调用其他工具。")
     ]
-    client_id = None
     mixed_executed = False
     final = None
     answer: list[str] = []
@@ -505,6 +507,7 @@ async def test_mixed_tool_calls_execute_in_tool_call_order(client, settings, tmp
                         tool = GLOBAL_TOOL_REGISTRY.create_tool_instance(call.name)
                         if tool.requires_approval:
                             message = await approve_pending_tool(client, session_id, call.id)
+                            print(f"tool_approved:{json.dumps(message, ensure_ascii=False)}")
                         else:
                             result = await executor.execute(
                                 ToolCallRequest(tool_id=call.id, tool_name=call.name,

@@ -174,7 +174,7 @@ class ToolExecutor:
         try:
             result = await inspection.tool.execute(inspection.context, inspection.request)
         except Exception as exc:
-            logger.warning("工具执行失败 tool={} tool_id={} error={}", call.tool_name, call.tool_id, exc)
+            logger.error("工具执行失败 tool={} tool_id={} error={}", call.tool_name, call.tool_id, exc, exc_info=True)
             AuditLogger.tool_call(tool_name=call.tool_name, tool_id=call.tool_id,
                                   result="error", security_action="EXECUTE")
             raise

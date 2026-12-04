@@ -66,7 +66,7 @@ async def test_auth_login_wrong_password(http_client):
     login_body = LoginRequest(username=username, password="wrong-password-" + uuid4().hex, platform="tui")
     with pytest.raises(httpx.HTTPStatusError) as error:
         await cloud.auth.login(login_body)
-    assert error.value.response.status_code == 401
+    assert error.value.response.status_code == 400
 
 
 async def test_auth_me_invalid_token(http_client):

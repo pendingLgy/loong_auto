@@ -61,7 +61,10 @@ class PendingToolTaskService:
             existing = result.first()
 
             if existing:
-                # 3. 存在则更新
+                # 3. 已进入终态的任务不能被重复 SSE 事件覆盖回 PENDING。
+                if existing["status"] != ToolTaskStatus.PENDING.value:
+                    return
+
                 update_stmt = (
                     update(self.pending_tool_tasks_table)
                     .where(

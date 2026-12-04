@@ -2,7 +2,7 @@
 import json
 
 from dependency_injector.wiring import Provide, inject
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from loong_contracts.common.llm_message_constant import (
     GlobalMessageRole,
     GlobalMessageStatus,
@@ -52,7 +52,9 @@ async def resume_tool_endpoint(
     pending_task = await pending_tool_task_service.get_task(
         session_id=session_id, tool_id=tool_id, user_token=request.state.user_token)
     if not pending_task:
-        return Response.ok(request, _tool_message(tool_id, GlobalToolCallStatus.FAIL, "Tool not exist"))
+        # 客户端可能在 tool_calling 帧到达后立即审批，此时后台任务可能尚未落库；
+        # 返回 404 让客户端按统一重试逻辑等待，而不是把“任务不存在”当成成功。
+        raise HTTPException(status_code=404, detail="待审批工具任务不存在")
 
     if pending_task.status != ToolTaskStatus.PENDING:
         return Response.ok(request, _tool_message(tool_id,GlobalToolCallStatus.FAIL,
