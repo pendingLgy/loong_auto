@@ -144,17 +144,17 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
       emitRefreshWorkspaceSessions(currentWorkspace.id);
       navigate(`/chat/${sessionId()}`, {replace: !props.conversationId});
     } else {
-      sessionOpenFunc({
-        id: sessionId(),
-        session_id: sessionId(),
-        tenant_id: "",
-        user_id: "",
-        session_title: title,
-        workspace_id: currentWorkspace.id,
-        model: selectedModel(),
-        message_id: null,
-        created_at: new Date().toISOString(),
-      });
+      // sessionOpenFunc({
+      //   id: sessionId(),
+      //   session_id: sessionId(),
+      //   tenant_id: "",
+      //   user_id: "",
+      //   session_title: title,
+      //   workspace_id: currentWorkspace.id,
+      //   model: selectedModel(),
+      //   message_id: null,
+      //   created_at: new Date().toISOString(),
+      // });
 
       sessionChatExecutor.enqueue({
         session_id: sessionId(),

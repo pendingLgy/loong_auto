@@ -111,7 +111,7 @@ async def list_tool_results(
         return Response.fail(request,msg="暂无数据")
 
     data = [
-        _tool_message(result.tool_id, result.tool_call_status, result.result_content)
+        _tool_message(result.tool_id, result.tool_call_status, result.result_content if result.result_content else "Tool run exception")
         for result in results
     ]
 

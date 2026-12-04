@@ -323,6 +323,8 @@ export function ChatPanel(props: ChatPanelProps) {
         if (
           message.role === MessageRoles.ASSISTANT
           && message.status === MessageStatus.TOOL_CALLING
+          && message.finish_reason === "tool_calls"
+          && message.streaming === false
           && message.tool_calls?.length
         ) {
           void toolExecutionLoop.autoExecute(message, permission());
@@ -493,6 +495,7 @@ export function ChatPanel(props: ChatPanelProps) {
                             toolCallMessages={current().tool_call_messages}
                             onApproveTool={(tool) => approveTool(current(), tool, true)}
                             onRejectTool={(tool) => approveTool(current(), tool, false)}
+                            autoExpandDangerous={permission() !== "full"}
                           />
                         </Match>
                       </Switch>

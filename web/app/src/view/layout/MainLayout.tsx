@@ -152,7 +152,7 @@ function MainPanel(props: ParentProps) {
           class={`inline-flex h-full min-w-0 flex-1 items-center rounded-full py-0 pl-3 text-[12px] outline-none transition-[padding] focus-visible:ring-2 focus-visible:ring-indigo-500/40 ${
             active()
               ? "pr-14"
-              : "pr-2 group-hover:pr-14 group-focus-within:pr-14"
+              : "pr-3 group-hover:pr-15 group-focus-within:pr-15"
           } ${active() ? "font-medium" : ""}`}
         >
           <span class="truncate">{tabLabel()}</span>

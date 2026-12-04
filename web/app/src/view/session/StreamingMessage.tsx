@@ -16,6 +16,7 @@ interface StreamingAssistantMessageProps {
   toolCallMessages?: LocalChatMessage[] | null;
   onApproveTool?: (tool: ChatTool) => void | Promise<void>;
   onRejectTool?: (tool: ChatTool) => void | Promise<void>;
+  autoExpandDangerous?: boolean;
   onTick?: () => void;
 }
 
@@ -124,6 +125,7 @@ export function StreamingAssistantMessage(props: StreamingAssistantMessageProps)
       tools={tools()}
       onApproveTool={props.onApproveTool}
       onRejectTool={props.onRejectTool}
+      autoExpandDangerous={props.autoExpandDangerous}
     />
   );
 }

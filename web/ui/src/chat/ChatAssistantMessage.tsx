@@ -37,6 +37,8 @@ export interface ChatAssistantMessageProps {
   tools?: ChatTool[];
   /** 工具执行详情最大高度类，默认 max-h-[50vh]。 */
   toolContentMaxHeightClass?: string;
+  /** 工具执行结果最大高度类，默认 max-h-[40vh]。 */
+  toolResultMaxHeightClass?: string;
   /** 需要审核的文件操作授权列表。 */
   approvalFiles?: ChatApprovalFile[];
   /** 审核行中已处理文件，默认折叠。 */
@@ -49,6 +51,8 @@ export interface ChatAssistantMessageProps {
   onRejectFile?: (file: ChatApprovalFile) => void;
   onApproveTool?: (tool: ChatTool) => void | Promise<void>;
   onRejectTool?: (tool: ChatTool) => void | Promise<void>;
+  /** 是否自动展开危险工具；全托管模式传 false。 */
+  autoExpandDangerous?: boolean;
   onCopy?: () => void;
 }
 
@@ -63,8 +67,10 @@ function SummaryArrow(props: {class: string}) {
 function ToolItem(props: {
   tool: ChatTool;
   maxHeightClass: string;
+  resultMaxHeightClass: string;
   onApprove?: (tool: ChatTool) => void | Promise<void>;
   onReject?: (tool: ChatTool) => void | Promise<void>;
+  autoExpandDangerous?: boolean;
 }) {
   const {t} = useUiI18n();
   const [copied, setCopied] = createSignal(false);
@@ -86,6 +92,7 @@ function ToolItem(props: {
         currentStatus === "pending"
         && canApprove
         && props.tool.dangerous
+        && props.autoExpandDangerous !== false
         && detailsRef
       ) {
         detailsRef.open = true;
@@ -149,7 +156,7 @@ function ToolItem(props: {
           <div class="mb-1 px-2 mt-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
             {t("chat.toolResult", "执行结果")}
           </div>
-          <div class={`overflow-auto rounded-md bg-emerald-50/70 p-2 text-[11px] leading-5 text-slate-700 dark:bg-emerald-500/10 dark:text-slate-200 ${props.maxHeightClass}`}>
+          <div class={`overflow-auto rounded-md bg-emerald-50/70 p-2 text-[11px] leading-5 text-slate-700 dark:bg-emerald-500/10 dark:text-slate-200 ${props.resultMaxHeightClass}`}>
             <pre class="m-0 whitespace-pre-wrap break-words font-mono">{props.tool.result}</pre>
           </div>
         </div>
@@ -220,10 +227,11 @@ export function ChatAssistantMessage(props: ChatAssistantMessageProps) {
     () => props.tools?.map((tool) =>
       `${tool.id}:${tool.status ?? "pending"}`).join("|") ?? "",
     () => {
-      const needsApproval = props.tools?.some((tool) =>
-        tool.dangerous
-        && (tool.status ?? "pending") === "pending"
-        && Boolean(props.onApproveTool || props.onRejectTool));
+      const needsApproval = props.autoExpandDangerous !== false
+        && props.tools?.some((tool) =>
+          tool.dangerous
+          && (tool.status ?? "pending") === "pending"
+          && Boolean(props.onApproveTool || props.onRejectTool));
       if (needsApproval && toolBlockRef) {
         toolBlockRef.open = true;
       }
@@ -254,9 +262,11 @@ export function ChatAssistantMessage(props: ChatAssistantMessageProps) {
                   {(tool) => (
                     <ToolItem
                       tool={tool}
-                      maxHeightClass={props.toolContentMaxHeightClass ?? "max-h-[50vh]"}
+                      maxHeightClass={props.toolContentMaxHeightClass ?? "max-h-[20vh]"}
+                      resultMaxHeightClass={props.toolResultMaxHeightClass ?? "max-h-[20vh]"}
                       onApprove={props.onApproveTool}
                       onReject={props.onRejectTool}
+                      autoExpandDangerous={props.autoExpandDangerous}
                     />
                   )}
                 </For>
