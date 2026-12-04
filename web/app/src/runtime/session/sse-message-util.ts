@@ -1,20 +1,19 @@
-import {ChatExecutor, ChatExecutorOptions, LocalChatMessage, PendingChatMessage} from "./types";
-import type {MessageResponse, WorkspaceResponse} from "@loong/web-api";
-import type {ChatPermission, ChatTool} from "@loong/ui";
-import {ChatStorage, createChatStorage} from "./storage";
+import {LocalChatMessage} from "./types";
+import {MessageResponse, type ToolCall, MessageRoles} from "@loong/web-api";
+import type {ChatTool} from "@loong/ui";
 
 
-const callKey = (call: Record<string, unknown>, index: number) =>
-  String(call.id ?? call.tool_call_id ?? `tool-${index}`);
+const callKey = (call: ToolCall, index: number) =>
+  String(call.id ?? `tool-${index}`);
 
 const mergeArrayByKey = (
-  parent: Array<Record<string, unknown>> | null | undefined,
-  child: Array<Record<string, unknown>> | null | undefined,
+  parent: ToolCall[] | null | undefined,
+  child: ToolCall[] | null | undefined,
 ) => {
   if (!parent?.length) return child ?? null;
   if (!child?.length) return parent;
 
-  const merged = new Map<string, Record<string, unknown>>();
+  const merged = new Map<string, ToolCall>();
   parent.forEach((item, index) => merged.set(callKey(item, index), item));
   child.forEach((item, index) => {
     const key = callKey(item, index);
@@ -43,18 +42,33 @@ export function groupMessagesByParent(
   return groups;
 }
 
+const toLocalToolResult = (
+  parent: LocalChatMessage,
+  child: LocalChatMessage,
+): LocalChatMessage => ({
+  id: child.id,
+  message_id: child.id,
+  parent_message_id: child.parent_message_id ?? parent.message_id ?? null,
+  session_id: parent.session_id,
+  model: null,
+  created: child.created,
+  role: MessageRoles.TOOL,
+  finish_reason: null,
+  status: child.status,
+  content: child.content,
+  tool_calls: null,
+  tool_call_messages: null,
+  remote_tool_calls: null,
+  tool_call_id: child.tool_call_id,
+  history: true,
+  streaming: false,
+});
+
 const appendToolResult = (
   parent: LocalChatMessage,
   child: LocalChatMessage,
 ) => {
-  const result = {
-    id: child.id,
-    role: "tool",
-    status: child.status,
-    content: child.content,
-    tool_call_id: child.tool_call_id,
-    created: child.created,
-  };
+  const result = toLocalToolResult(parent, child);
   const results = [...(parent.tool_call_messages ?? [])];
   const index = results.findIndex((item) =>
     (child.id && String(item.id ?? "") === String(child.id))
@@ -64,6 +78,25 @@ const appendToolResult = (
   if (index >= 0) results[index] = result;
   else results.push(result);
   parent.tool_call_messages = results;
+};
+
+const mergeToolMessageArray = (
+  parent: LocalChatMessage[] | null | undefined,
+  child: LocalChatMessage[] | null | undefined,
+) => {
+  if (!parent?.length) return child ?? null;
+  if (!child?.length) return parent;
+
+  const merged = new Map<string, LocalChatMessage>();
+  parent.forEach((item, index) => {
+    merged.set(String(item.id ?? item.tool_call_id ?? index), item);
+  });
+  child.forEach((item, index) => {
+    const key = String(item.id ?? item.tool_call_id ?? index);
+    const previous = merged.get(key);
+    merged.set(key, previous ? {...previous, ...item} : item);
+  });
+  return [...merged.values()];
 };
 
 /**
@@ -121,17 +154,11 @@ export function assembleMessagesByParent(
         appendToolResult(parent, child);
       } else if (child.role === "assistant") {
         if (!child.tool_calls?.length) {
-          parent.content += child.content;
+          parent.content = child.content;
         } else {
           parent.tool_calls = mergeArrayByKey(parent.tool_calls, child.tool_calls);
-          parent.remote_tool_calls = mergeArrayByKey(
-            parent.remote_tool_calls,
-            child.remote_tool_calls ?? child.tool_calls,
-          ) as Array<Record<string, unknown>> | null;
-          parent.tool_call_messages = mergeArrayByKey(
-            parent.tool_call_messages,
-            child.tool_call_messages,
-          ) as Array<Record<string, unknown>> | null;
+          parent.remote_tool_calls = mergeArrayByKey(parent.remote_tool_calls,child.remote_tool_calls);
+          parent.tool_call_messages = mergeToolMessageArray(parent.tool_call_messages,child.tool_call_messages);
         }
       }
     }
@@ -161,14 +188,7 @@ export const collectParentToolResults = (list: LocalChatMessage[]) => {
     const parent = byId.get(message.parent_message_id);
     if (!parent) continue;
 
-    const result = {
-      id: message.id,
-      role: "tool",
-      status: message.status,
-      content: message.content,
-      tool_call_id: message.tool_call_id,
-      created: message.created,
-    };
+    const result = toLocalToolResult(parent, message);
     const results = [...(parent.tool_call_messages ?? [])];
     const index = results.findIndex((item) =>
       (message.id && String(item.id ?? "") === String(message.id))
@@ -196,14 +216,15 @@ export const formatToolArguments = (value: unknown): string => {
 };
 
 export const toChatTools = (
-  toolCalls: Array<Record<string, unknown>> | null | undefined,
+  toolCalls: ToolCall[] | null | undefined,
 ): ChatTool[] => (toolCalls ?? []).map((call, index) => {
-  const fn = call.function as Record<string, unknown> | undefined;
+  const raw = call as ToolCall & {function?: Record<string, unknown>; executed?: boolean};
+  const fn = raw.function;
   return {
     id: String(call.id ?? fn?.name ?? `tool-${index}`),
     name: String(call.name ?? fn?.name ?? "tool"),
     content: formatToolArguments(call.arguments ?? fn?.arguments),
-    status: call.executed === true ? "approved" : undefined,
+    status: raw.executed ? "approved" : undefined,
   };
 });
 
@@ -219,10 +240,10 @@ export const fromServerMessage = (message: MessageResponse): LocalChatMessage =>
   finish_reason: message.finish_reason ?? null,
   status: message.status ?? "stop",
   content: message.content ?? "",
-  tool_calls: message.tool_calls ?? null,
-  tool_call_messages: message.tool_call_messages ?? null,
-  remote_tool_calls: message.remote_tool_calls ?? null,
-  tool_call_id: message.tool_call_id ?? null,
+  tool_calls: message.tool_calls,
+  tool_call_messages: message.tool_call_messages as unknown as LocalChatMessage[] | null,
+  remote_tool_calls: message.remote_tool_calls,
+  tool_call_id: message.tool_call_id,
   history: true,
   streaming: false,
 });

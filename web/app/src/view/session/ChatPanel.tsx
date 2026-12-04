@@ -10,7 +10,7 @@ import {
   Switch
 } from "solid-js";
 
-import type {MessageResponse, WorkspaceResponse} from "@loong/web-api";
+import {MessageResponse, MessageRoles, MessageStatus, WorkspaceResponse} from "@loong/web-api";
 import {ChatAssistantMessage, type ChatPermission, type ChatTool, ChatUserMessage} from "@loong/ui";
 
 import {useLocaleContext} from "../../context/LocaleContext";
@@ -30,10 +30,54 @@ import {
 } from "../../runtime/session";
 import {createVirtualList} from "@solid-primitives/virtual";
 import {ThreeDotsLoadingIcon} from "../../assets/icons/ThreeDotsLoadingIcon";
-import {MessageRoles, MessageStatus} from "../../runtime/session/types";
 import {StreamingAssistantMessage} from "./StreamingMessage";
 
 const measuredHeightCache = new Map<string, number>();
+
+const mergeListByKey = <T,>(
+  current: T[] | null | undefined,
+  incoming: T[] | null | undefined,
+  keyOf: (item: T, index: number) => string,
+): T[] | null => {
+  if (!current?.length) return incoming ?? null;
+  if (!incoming?.length) return current;
+
+  const merged = new Map<string, T>();
+  current.forEach((item, index) => merged.set(keyOf(item, index), item));
+  incoming.forEach((item, index) => {
+    const key = keyOf(item, index);
+    const previous = merged.get(key);
+    merged.set(key, previous ? ({...previous, ...item} as T) : item);
+  });
+  return [...merged.values()];
+};
+
+/** 合并增量消息时保留工具调用与工具结果字段。 */
+const mergeIncrementalMessage = (
+  base: LocalChatMessage,
+  incoming: LocalChatMessage,
+): LocalChatMessage => ({
+  ...base,
+  ...incoming,
+  content: incoming.content,
+  status: incoming.status,
+  tool_calls: mergeListByKey(
+    base.tool_calls,
+    incoming.tool_calls,
+    (call) => String(call.id ?? ""),
+  ),
+  remote_tool_calls: mergeListByKey(
+    base.remote_tool_calls,
+    incoming.remote_tool_calls,
+    (call) => String(call.id ?? ""),
+  ),
+  tool_call_messages: mergeListByKey(
+    base.tool_call_messages,
+    incoming.tool_call_messages,
+    (message) => String(message.id ?? message.tool_call_id ?? ""),
+  ),
+});
+
 
 function MeasuredRow(props: {
   rowKey: string;
@@ -281,27 +325,16 @@ export function ChatPanel(props: ChatPanelProps) {
 
       if (existingIdx !== undefined) {
         const existing = nextList[existingIdx];
-        if (existing.content !== inc.content) {
-          nextList[existingIdx] = {
-            ...existing,
-            content: inc.content,
-            status: inc.status,
-          };
-          hasChange = true;
-        }
+        nextList[existingIdx] = mergeIncrementalMessage(existing, inc);
+        hasChange = true;
         continue;
       }
 
       const newMsg = newMsgMap.get(inc.message_id);
-      if (newMsg) {
-        newMsgMap.set(inc.message_id, {
-          ...newMsg,
-          content: inc.content,
-          status: inc.status,
-        });
-      } else {
-        newMsgMap.set(inc.message_id, {...inc});
-      }
+      newMsgMap.set(
+        inc.message_id,
+        newMsg ? mergeIncrementalMessage(newMsg, inc) : {...inc},
+      );
       hasChange = true;
     }
 
@@ -467,38 +500,23 @@ export function ChatPanel(props: ChatPanelProps) {
                       measureElement={helpers.measureElement}
                     >
                       <Switch>
-                        <Match when={current().role === "user"}>
+                        <Match when={current().role === MessageRoles.USER}>
                           <ChatUserMessage
                             content={current().content}
                             createdAt={messageDate(current().created)}
                           />
                         </Match>
-                        <Match when={current().role === "assistant"}>
-                          <Show
-                            when={current().tool_calls}
-                            fallback={(
-                              <StreamingAssistantMessage
-                                messageKey={rowKey()}
-                                content={current().content}
-                                createdAt={messageDate(current().created)}
-                                streaming={false}
-                              />
-                            )}
-                          >
-                            {(() => {
-                              const tools = toChatTools(current().tool_calls);
-                              return (
-                                <ChatAssistantMessage
-                                  content={current().content}
-                                  createdAt={messageDate(current().created)}
-                                  currentTool={tools.map((tool) => tool.name).join("、")}
-                                  tools={tools}
-                                  onApproveTool={(tool) => approveTool(current(), tool, true)}
-                                  onRejectTool={(tool) => approveTool(current(), tool, false)}
-                                />
-                              );
-                            })()}
-                          </Show>
+                        <Match when={current().role === MessageRoles.ASSISTANT}>
+                          <StreamingAssistantMessage
+                            messageKey={rowKey()}
+                            content={current().content}
+                            createdAt={messageDate(current().created)}
+                            streaming={false}
+                            status={current().status}
+                            toolCalls={current().tool_calls}
+                            onApproveTool={(tool) => approveTool(current(), tool, true)}
+                            onRejectTool={(tool) => approveTool(current(), tool, false)}
+                          />
                         </Match>
                       </Switch>
                     </MeasuredRow>

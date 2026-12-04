@@ -2,12 +2,17 @@
 from datetime import datetime
 from typing import Any
 
-from loong_contracts.common.tool_constant import ToolTaskStatus
+from loong_contracts.agent.models import Message
+from loong_contracts.common.tool_constant import ToolTaskStatus, GlobalToolCallStatus
 from pydantic import BaseModel, ConfigDict, Field
 
 from loong_local.commons.constant import WorkspaceModelType
 from loong_local.schema.request import BigIntId
 
+class ToolCalledResponse(Message):
+    model_config = ConfigDict(from_attributes=True)
+
+    tool_call_status: GlobalToolCallStatus | None = Field(default=None, description="工具执行结果")
 
 class PendingToolTaskModel(BaseModel):
     """
@@ -28,6 +33,7 @@ class PendingToolTaskModel(BaseModel):
     risk_reason: str | None = Field(default=None, description="高风险原因说明")
     status: ToolTaskStatus = Field(default=ToolTaskStatus.PENDING, description="任务状态")
     result_content: str | None = Field(default=None, description="工具执行结果内容")
+    tool_call_status: GlobalToolCallStatus | None = Field(default=None, description="工具执行结果")
 
     created_at: datetime | None = Field(default=None, description="挂起创建时间")
     updated_at: datetime | None = Field(default=None, description="状态更新时间")

@@ -1,10 +1,13 @@
 import { defineEndpoint } from "../core";
-import {ToolApprovalResponse, ToolApprovalRequest, ToolInfoResponse} from "../types";
+import {
+  ToolApprovalRequest,
+  ToolInfoResponse
+} from "../types";
 
 export const TOOL_ENDPOINTS = {
   approve: defineEndpoint<
     {sessionId: string; toolId: string; request: ToolApprovalRequest},
-    ToolApprovalResponse
+    ToolInfoResponse
   >(
     "POST",
     "/api/tools/{sessionId}/approved/{toolId}",

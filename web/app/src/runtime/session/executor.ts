@@ -1,4 +1,4 @@
-import type {AddMessageRequest} from "@loong/web-api";
+import {AddMessageRequest, ToolCall, MessageRoles, MessageStatus} from "@loong/web-api";
 
 import {createSseEventConnection, type SseEvent, type SseEventConnection} from "./sse";
 import {type ChatStorage, createChatStorage} from "./storage";
@@ -8,7 +8,7 @@ import {
   EnqueueChatMessage,
   LocalChatMessage,
   LoopChatMessage,
-  LoopEvent, MessageRoles, MessageStatus,
+  LoopEvent,
   PendingChatMessage,
 } from "./types";
 import {newId} from "./sse-message-util";
@@ -18,6 +18,9 @@ const RECONNECT_MS = 1_000;
 const COMPENSATION_MS = 3_000;
 const CONNECT_TIMEOUT_MS = 5_000;
 const MAX_SUBMIT_ATTEMPTS = 3;
+
+const errorMessage = (reason: unknown) =>
+  reason instanceof Error ? reason.message : String(reason);
 
 interface Connection {
   sse: SseEventConnection;
@@ -172,11 +175,11 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       content: message.content ?? "",
       tool_calls: (event.tool_calls
         ?? message.tool_calls
-        ?? null) as Array<Record<string, unknown>> | null,
+        ?? null) as ToolCall[] | null,
       tool_call_messages: (event.tool_call_messages
-        ?? null) as Array<Record<string, unknown>> | null,
+        ?? null) as unknown as LocalChatMessage[] | null,
       remote_tool_calls: (event.remote_tool_calls
-        ?? null) as Array<Record<string, unknown>> | null,
+        ?? null) as ToolCall[] | null,
       tool_call_id: message.tool_call_id ?? null,
       history: true,
       streaming: false,
@@ -464,13 +467,23 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
         item.message_id === parentMessageId || item.id === parentMessageId);
       if (!parent) return;
 
-      const toolMessage = {
-        id: result.id,
-        role: result.role,
-        status: result.status,
-        content: result.content,
-        tool_call_id: result.tool_call_id,
+      const toolMessage: LocalChatMessage = {
+        id: result.message_id ?? result.id,
+        message_id: result.message_id ?? result.id,
+        parent_message_id: result.parent_message_id || parentMessageId,
+        session_id: sessionId,
+        model: null,
         created: Math.floor(Date.now() / 1000),
+        role: result.role ?? MessageRoles.TOOL,
+        finish_reason: null,
+        status: result.status ?? MessageStatus.TOOL_CALLED,
+        content: result.content ?? "",
+        tool_calls: null,
+        tool_call_messages: null,
+        remote_tool_calls: null,
+        tool_call_id: result.tool_call_id,
+        history: true,
+        streaming: false,
       };
       const results = [...(parent.tool_call_messages ?? [])];
       const index = results.findIndex((item) =>
@@ -481,12 +494,13 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       else results.push(toolMessage);
       parent.tool_call_messages = results;
 
-      const markExecuted = (calls: Array<Record<string, unknown>> | null | undefined) =>
+      const markExecuted = (calls: ToolCall[] | null | undefined) =>
         calls?.map((call) => (
-          String(call.id ?? call.tool_call_id ?? "") === String(result.tool_call_id)
+          call.id === result.tool_call_id
             ? {...call, executed: true}
             : call
-        )) ?? null;
+        )) as LocalChatMessage["tool_calls"];
+
       parent.tool_calls = markExecuted(parent.tool_calls);
       parent.remote_tool_calls = markExecuted(parent.remote_tool_calls);
 

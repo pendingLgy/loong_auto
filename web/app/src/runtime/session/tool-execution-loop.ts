@@ -1,7 +1,8 @@
-import {AddMessageRequest, ToolApprovalResponse, ToolInfoResponse} from "@loong/web-api";
+import {AddMessageRequest, ToolInfoResponse} from "@loong/web-api";
 import type {ApiClient} from "../http";
 
-import {ChatExecutor, LocalChatMessage, MessageRoles, MessageStatus} from "./types";
+import type {ChatExecutor, LocalChatMessage} from "./types";
+import {MessageRoles, MessageStatus} from "@loong/web-api";
 import {newId} from "./sse-message-util";
 
 export interface ToolExecutionLoopOptions {
@@ -16,7 +17,7 @@ export interface ToolExecutionLoopOptions {
   onToolExecuted?: (
     message: LocalChatMessage,
     toolId: string,
-    result: ToolApprovalResponse,
+    result: ToolInfoResponse,
   ) => void;
 }
 
@@ -76,8 +77,7 @@ export function createToolExecutionLoop(
       (count, toolInfo) => count + (toolInfo.status !== "pending" ? 1 : 0),
       0,
     );
-
-    if (allToolCount > doneToolCount){
+    if (allToolCount < 1 || allToolCount > doneToolCount){
       return
     }
 
@@ -97,12 +97,12 @@ export function createToolExecutionLoop(
         messages: toolInfoList
           .filter((toolInfo) => toolInfo.status !== "pending")
           .map((toolInfo) => ({
-            id: newId(null),
+            id: toolInfo.tool_call_id,
             parent_message_id: toolInfo.parent_message_id,
             role: MessageRoles.TOOL,
             status: MessageStatus.TOOL_CALLED,
-            content: toolInfo.result_content,
-            tool_call_id: toolInfo.tool_id,
+            content: toolInfo.content,
+            tool_call_id: toolInfo.tool_call_id,
           })),
     };
 

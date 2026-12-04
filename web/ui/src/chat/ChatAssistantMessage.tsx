@@ -16,12 +16,14 @@ export interface ChatApprovalFile {
 }
 
 export type ChatToolStatus = "pending" | "approved" | "rejected";
+export type ChatToolCallStatus = "success" | "fail";
 
 export interface ChatTool {
   id: string;
   name: string;
   content: string;
   status?: ChatToolStatus;
+  toolCallStatus?: ChatToolCallStatus;
 }
 
 export interface ChatAssistantMessageProps {

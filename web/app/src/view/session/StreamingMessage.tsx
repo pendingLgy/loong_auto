@@ -1,4 +1,7 @@
-import {ChatAssistantMessage, ChatTool} from "@loong/ui";
+import {ChatAssistantMessage, type ChatTool} from "@loong/ui";
+import type {ToolCall} from "@loong/web-api";
+
+import {toChatTools} from "../../runtime/session/sse-message-util";
 import {createEffect, createSignal, onCleanup} from "solid-js";
 
 interface StreamingAssistantMessageProps {
@@ -7,7 +10,7 @@ interface StreamingAssistantMessageProps {
   createdAt: string;
   streaming: boolean;
   status?: string;
-  toolCalls?: Array<Record<string, unknown>> | null;
+  toolCalls?: ToolCall[] | null;
   onApproveTool?: (tool: ChatTool) => void | Promise<void>;
   onRejectTool?: (tool: ChatTool) => void | Promise<void>;
   onTick?: () => void;
@@ -102,5 +105,19 @@ export function StreamingAssistantMessage(props: StreamingAssistantMessageProps)
 
   onCleanup(clearTimer);
 
-  return <ChatAssistantMessage content={shown()} createdAt={props.createdAt}/>;
+  const tools = () => toChatTools(props.toolCalls);
+  const currentTool = () => props.status === "tool_calling"
+    ? tools().map((tool) => tool.name).join("、")
+    : undefined;
+
+  return (
+    <ChatAssistantMessage
+      content={shown()}
+      createdAt={props.createdAt}
+      currentTool={currentTool()}
+      tools={tools()}
+      onApproveTool={props.onApproveTool}
+      onRejectTool={props.onRejectTool}
+    />
+  );
 }

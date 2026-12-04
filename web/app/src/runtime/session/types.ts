@@ -1,4 +1,6 @@
 import type {ApiClient} from "../http";
+import {ToolCall, ToolInfoResponse} from "@loong/web-api";
+
 
 /** 本地聊天消息。 */
 export interface LocalChatMessage {
@@ -13,9 +15,9 @@ export interface LocalChatMessage {
   finish_reason: string | null;
   status: string;
   content: string;
-  tool_calls: Array<Record<string, unknown>> | null;
-  tool_call_messages?: Array<Record<string, unknown>> | null;
-  remote_tool_calls?: Array<Record<string, unknown>> | null;
+  tool_calls: ToolCall[] | null;
+  tool_call_messages?: LocalChatMessage[] | null;
+  remote_tool_calls?: ToolCall[] | null;
   tool_call_id: string | null;
   history: boolean;
   streaming: boolean;
@@ -56,9 +58,8 @@ export interface LoopChatMessage {
   output_tokens?: number;
   total_tokens?: number;
   content?: string;
-  tool_calls?: Array<Record<string, unknown>>;
+  tool_calls?: ToolCall[];
   tool_call_id?: string;
-  [key: string]: unknown;
 }
 
 /** SSE 循环事件。 */
@@ -69,9 +70,8 @@ export interface LoopEvent {
   last_message_event?: string;
   messages?: LoopChatMessage[];
   tool_call_messages?: LoopChatMessage[];
-  tool_calls?: unknown[];
-  remote_tool_calls?: unknown[];
-  [key: string]: unknown;
+  tool_calls?: ToolCall[];
+  remote_tool_calls?: ToolCall[];
 }
 
 export interface ChatIdentity {
@@ -94,35 +94,9 @@ export interface ChatExecutor {
   stop: () => void;
   pendingCount: () => number;
   messages: (sessionId: string) => LocalChatMessage[];
-  saveToolResult: (sessionId: string, parentMessageId: string, result: {
-    id: string | null;
-    role: string;
-    status: string | null;
-    content: string;
-    tool_call_id: string | null;
-  }) => void;
+  saveToolResult: (sessionId: string, parentMessageId: string, result: ToolInfoResponse) => void;
   remove_session:(sessionId: string) => void;
   clearAll: () => void;
   subscribe: (sessionId: string, listener: () => void) => () => void;
 }
 
-
-export enum MessageRoles {
-    SYSTEM = "system",
-    USER = "user",
-    ASSISTANT = "assistant",
-    TOOL = "tool",
-}
-
-export enum MessageStatus {
-    CONNECTED = "connected",
-    HEARTBEAT = "heartbeat",
-
-    START = "start",
-    RUNNING = "running",
-    TOOL_CALLING = "tool_calling",
-    TOOL_APPROVAL_REQUIRED = "tool_approval_required",
-    TOOL_CALLED = "tool_called",
-    STOP = "stop",
-    ALL_MESSAGES = "all_messages",
-}

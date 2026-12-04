@@ -6,3 +6,9 @@ class ToolTaskStatus(str, Enum):
     APPROVED = "approved"
     REJECTED = "rejected"
     FAILED = "failed"
+
+
+class GlobalToolCallStatus(str, Enum):
+
+    SUCCESS = "success"
+    FAIL = "fail"
