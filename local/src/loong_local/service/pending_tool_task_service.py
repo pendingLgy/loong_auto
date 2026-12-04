@@ -43,6 +43,8 @@ class PendingToolTaskService:
             parent_message_id: str | None = None,
             *,
             user_token: str,
+            status: ToolTaskStatus,
+            result_content: str | None,
     ) -> None:
         if not user_token:
             raise ValueError("user_token 不能为空")
@@ -75,7 +77,8 @@ class PendingToolTaskService:
                         dangerous=dangerous,
                         risk_reason=risk_reason or "",
                         parent_message_id=parent_message_id or None,
-                        status=ToolTaskStatus.PENDING.value,
+                        status=status.value,
+                        result_content=result_content,
                         updated_at=now
                     )
                 )
@@ -93,7 +96,8 @@ class PendingToolTaskService:
                     dangerous=dangerous,
                     risk_reason=risk_reason or "",
                     parent_message_id=parent_message_id or None,
-                    status=ToolTaskStatus.PENDING.value,
+                    status=status.value,
+                    result_content=result_content,
                     created_at=now,
                     updated_at=now
                 )

@@ -19,7 +19,7 @@ from loong_local.tools.security import PathPermission, SandboxExecutor, SandboxR
 class BaseToolParameters(BaseModel):
     dangerous: bool = Field(
         default=False,
-        description="大模型初步评估该命令是否具备破坏性或高风险（如删除文件、修改系统配置等）"
+        description="非读操作危险操作，返回true为危险操作，false我为普通操作"
     )
 
     risk_reason: str = Field(

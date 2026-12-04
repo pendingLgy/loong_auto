@@ -28,6 +28,11 @@ export interface ToolExecutionLoop {
     toolId: string,
     approved: boolean,
   ) => Promise<void>;
+  /** 按工作区权限自动执行不需要人工确认的工具。 */
+  autoExecute: (
+    message: LocalChatMessage,
+    permission: "read" | "edit" | "full",
+  ) => Promise<void>;
 }
 
 const messageKey = (message: LocalChatMessage) =>
@@ -51,7 +56,9 @@ export function createToolExecutionLoop(
   options: ToolExecutionLoopOptions,
 ): ToolExecutionLoop {
 
-  const resolve = async (
+  const attempted = new Set<string>();
+
+  const runTool = async (
     message: LocalChatMessage,
     toolId: string,
     approved: boolean,
@@ -110,5 +117,37 @@ export function createToolExecutionLoop(
     await options.client().events.submit({sessionId, request});
   };
 
-  return {resolve};
+  const resolve = (
+    message: LocalChatMessage,
+    toolId: string,
+    approved: boolean,
+  ) => runTool(message, toolId, approved);
+
+  const autoExecute = async (
+    message: LocalChatMessage,
+    permission: "read" | "edit" | "full",
+  ) => {
+    const key = messageKey(message);
+    const resolvedIds = new Set(
+      (message.tool_call_messages ?? [])
+        .map((toolMessage) => toolMessage.tool_call_id)
+        .filter((id): id is string => typeof id === "string"),
+    );
+
+    for (const call of remoteCallsOf(message)) {
+      const toolId = String(call.id ?? "");
+      if (!toolId || resolvedIds.has(toolId)) continue;
+      if (attempted.has(`${key}:${toolId}`)) continue;
+
+      const dangerous = Boolean(
+        (call.arguments as Record<string, unknown> | undefined)?.dangerous,
+      );
+      if (permission === "edit" && dangerous) continue;
+
+      attempted.add(`${key}:${toolId}`);
+      await runTool(message, toolId, true);
+    }
+  };
+
+  return {resolve, autoExecute};
 }

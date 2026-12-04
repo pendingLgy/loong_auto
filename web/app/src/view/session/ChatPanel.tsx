@@ -82,6 +82,7 @@ export function ChatPanel(props: ChatPanelProps) {
   const [error, setError] = createSignal<string | null>(null);
   const [workspace, setWorkspace] = createSignal<WorkspaceResponse>({} as WorkspaceResponse);
   const [permission, setPermission] = createSignal<ChatPermission>("read");
+  const [permissionReady, setPermissionReady] = createSignal(false);
   const [provider, setProvider] = createSignal("");
   const [model, setModel] = createSignal("");
   const [thinkingLevel, setThinkingLevel] = createSignal("");
@@ -138,6 +139,7 @@ export function ChatPanel(props: ChatPanelProps) {
 
   const loadSelectedOption = async (targetSessionId: string) => {
     setConfigError(null);
+    setPermissionReady(false);
     try {
       const storeSessionConfig = readSessionConfig(targetSessionId);
       const sessionConfigResponse = await serverApiClient().sessionConfig.get({sessionId: targetSessionId});
@@ -145,6 +147,7 @@ export function ChatPanel(props: ChatPanelProps) {
 
       setPermission(permissionFromMode(sessionConfigResponse.workspace_mode));
       setWorkspace(workspaceResponse);
+      setPermissionReady(true);
 
       if (storeSessionConfig) {
         setProvider(storeSessionConfig.provider);
@@ -313,6 +316,18 @@ export function ChatPanel(props: ChatPanelProps) {
 
       // 发送新消息或收到新消息流时恢复底部跟随
       setFollowBottom(true);
+    }
+
+    if (permissionReady()) {
+      for (const message of nextList) {
+        if (
+          message.role === MessageRoles.ASSISTANT
+          && message.status === MessageStatus.TOOL_CALLING
+          && message.tool_calls?.length
+        ) {
+          void toolExecutionLoop.autoExecute(message, permission());
+        }
+      }
     }
 
     const processed = assembleMessagesByParent(nextList)

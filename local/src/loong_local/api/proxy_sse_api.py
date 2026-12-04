@@ -10,6 +10,7 @@ from loong_contracts.agent.models import LoopEvent, ToolCall
 from loong_contracts.common.llm_message_constant import GlobalMessageStatus
 from starlette.responses import Response, StreamingResponse
 
+from loong_contracts.common.tool_constant import ToolTaskStatus
 from loong_local.commons.rebuild_header import rebuild_cloud_request_header
 from loong_local.core.context import SSEContext
 from loong_local.core.logging import log_exception
@@ -91,6 +92,8 @@ async def subscribe(
                 # first tool message not have parent_message_id repace message_id, mark tool is message child
                 parent_message_id=pending.parent_message_id or pending.message_id,
                 user_token=request.state.user_token,
+                status=ToolTaskStatus.FAILED,
+                result_content=str(guard_error),
             )
 
             return
@@ -107,6 +110,8 @@ async def subscribe(
             # first tool message not have parent_message_id repace message_id, mark tool is message child
             parent_message_id=pending.parent_message_id or pending.message_id,
             user_token=request.state.user_token,
+            status=ToolTaskStatus.PENDING,
+            result_content=None
         )
 
     # 开启后台 Worker 循环：专门从队列中安全串行消费并写入数据库
