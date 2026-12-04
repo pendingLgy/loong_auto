@@ -1,6 +1,5 @@
 """本地接口测试公共配置；不污染进程环境变量。"""
 import hashlib
-import json
 import os
 from datetime import datetime
 from pathlib import Path

@@ -23,7 +23,7 @@ class AgentLoop:
         local_executor: dict[str, Callable[[ToolCall], Awaitable[str]]],
         client_id: str,
         session_id: str,
-        parent_message_id: str | None,
+        parent_message_id: str | None = None,
         enable_summary: bool = True,
     ):
         self.executor = executor

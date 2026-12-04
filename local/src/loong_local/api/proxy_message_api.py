@@ -4,7 +4,6 @@ import httpx
 from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, Request
 from loguru import logger
-
 from loong_contracts.agent.models import ToolDefinition
 from loong_contracts.request.message import AddMessageRequest, LLMParamRequest
 from loong_contracts.response import BaseResponse

@@ -9,7 +9,7 @@ from loong_contracts.response.base import BasePageResponse
 from loong_contracts.response.message import RawMessageResponse
 from loong_contracts.response.session import SessionSimpleResponse
 from loong_contracts.utils.datetime_util import utcnow
-from sqlalchemy import func, insert, select, update, or_
+from sqlalchemy import func, insert, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from loong_cloud import schema

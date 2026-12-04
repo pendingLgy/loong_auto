@@ -18,7 +18,7 @@ import pytest
 from conftest import _cloud
 from httpx import HTTPStatusError
 from loong_cloud_client import CloudClient
-from loong_contracts.agent.models import Message, ToolDefinition, LoopEvent, ToolCall
+from loong_contracts.agent.models import LoopEvent, Message, ToolCall, ToolDefinition
 from loong_contracts.common.llm_message_constant import GlobalMessageRole, GlobalMessageStatus
 from loong_contracts.request.message import AddMessageRequest, LLMParamRequest
 from loong_contracts.request.session import CreateSessionRequest

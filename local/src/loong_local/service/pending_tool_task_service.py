@@ -3,10 +3,9 @@ import json
 from typing import Any
 
 from loguru import logger
-
 from loong_contracts.common.tool_constant import ToolTaskStatus
 from loong_contracts.utils.datetime_util import utcnow
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import delete, select, update
 
 from loong_local import schema
 from loong_local.db import AsyncSqliteDB

@@ -85,7 +85,7 @@ cloud/
 - 空闲时定时推送 heartbeat；发送超时与异常采用指数退避，次数、间隔和超时以源码常量为准。收到明确 `http.disconnect` 时立即清理，不进入退避；ASGI 无法仅凭此事件区分主动关闭和网络中断。
 - 发送成功只代表服务端接受写入，不代表客户端收到；当前没有心跳 ACK。测试客户端关闭 socket 可能发送 FIN/RST，不能将其宣称为网络黑洞测试。
 - 连接清理负责移除 EventSession、取消对话任务和清空队列。断连监听不能与生成器同时竞争消费 ASGI receive。
-- `stop` 事件通过独立 asyncio 后台任务调用 `on_stop` 保存最终 assistant 消息，不阻塞推送、不随发送重试重复保存；保存失败记录日志堆栈。连接结束时等待已提交的保存任务完成，再清理依赖的会话数据。
+- `stop` 与 `tool_calling` 事件只写入独立保存队列，由串行后台 worker 调用 `on_stop` 保存最终消息；发送路径和心跳不等待数据库保存，保存失败记录日志堆栈。连接结束时有限等待保存队列完成，超时后取消剩余保存，避免保存卡住导致连接无法释放。
 - 不使用完整 `AddMessageRequest` 或 submissions 缓存消息历史、工具和密钥；保存元数据只保留会话标题、供应商和模型等必要小字段，使用后移除。
 - `message` 表保存原始消息及 LLM 原始响应；`session_message` 每个 tenant_id/user_id/session_id 一条记录，以 JSON 字段维护 LLM 上下文。上下文压缩指语义压缩，不是字节压缩。
 - API 请求与响应类型放在 `shared/contracts`，不得依赖 `loong_cloud.agent`。将契约转换为内部 Message 时显式校验，避免依赖模糊 dict；工具调用字典与模型对象的序列化方式需与实际类型一致。

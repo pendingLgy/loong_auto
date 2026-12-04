@@ -8,9 +8,9 @@ from fastapi import APIRouter, Depends, Request
 from loguru import logger
 from loong_contracts.agent.models import LoopEvent, ToolCall
 from loong_contracts.common.llm_message_constant import GlobalMessageStatus
+from loong_contracts.common.tool_constant import ToolTaskStatus
 from starlette.responses import Response, StreamingResponse
 
-from loong_contracts.common.tool_constant import ToolTaskStatus
 from loong_local.commons.rebuild_header import rebuild_cloud_request_header
 from loong_local.core.context import SSEContext
 from loong_local.core.logging import log_exception

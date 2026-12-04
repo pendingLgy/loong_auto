@@ -1,40 +1,40 @@
 """提交对话消息，通过独立的 SSE 长连接推送执行结果。"""
 
 import asyncio
-import json
+from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import aclosing, suppress
 from dataclasses import dataclass, field
 
 import anyio
+from core.exceptions import StorageError
 from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from loguru import logger
+from loong_contracts.agent.models import LoopEvent, Message, ToolDefinition, ToolDetail
+from loong_contracts.common.llm_message_constant import GlobalMessageRole, GlobalMessageStatus
+from loong_contracts.request.message import AddMessageRequest, LLMParamRequest
+from loong_contracts.utils import Response
+from loong_contracts.utils.datetime_util import utcnow
+from loong_contracts.utils.uuid_util import uuid_str
 from starlette.types import Message as ASGIMessage
 from starlette.types import Receive, Scope, Send
+from storage.session_store import SessionStore
 
-from core.exceptions import StorageError
 from loong_cloud.agent import AgentLoop, ModelExecutor
 from loong_cloud.agent.supply.supplier import ModelSupplier
 from loong_cloud.agent.tools import DEFAULT_LOCAL_TOOLS
 from loong_cloud.config.config_model import ModelConfig
 from loong_cloud.core.logging import log_exception
 from loong_cloud.storage.message_store import MessageStore
-from loong_contracts.agent.models import LoopEvent, Message, ToolDefinition, ToolDetail
-from loong_contracts.common.llm_message_constant import GlobalMessageRole, GlobalMessageStatus
-from loong_contracts.request.message import AddMessageRequest, LLMParamRequest
-from loong_contracts.response.login import UserInfoResponse
-from loong_contracts.utils import Response
-from loong_contracts.utils.datetime_util import utcnow
-from loong_contracts.utils.uuid_util import uuid_str
-from storage.session_store import SessionStore
 
 router = APIRouter(prefix="/events", tags=["对话事件"])
 HEARTBEAT_INTERVAL_SECONDS = 15
 HEARTBEAT_SEND_TIMEOUT_SECONDS = 5
 HEARTBEAT_MAX_FAILURES = 5
 HEARTBEAT_BACKOFF_SECONDS = 1
+HEARTBEAT_SAVE_DRAIN_TIMEOUT_SECONDS = 10
 
 
 @dataclass
@@ -54,7 +54,7 @@ class EventSession:
     task: asyncio.Task[None] | None = None
     busy: bool = False
     connected: bool = True
-    save_contexts: dict[str, MessageSaveContext] = field(default_factory=dict)
+    save_contexts: dict[str, deque[MessageSaveContext]] = field(default_factory=dict)
 
 class HeartbeatStreamingResponse(StreamingResponse):
     """在实际 ASGI 发送阶段检查心跳失败，并确保连接资源释放。"""
@@ -66,16 +66,22 @@ class HeartbeatStreamingResponse(StreamingResponse):
         self.on_close = on_close
         self.client_id = client_id
         self.on_stop = on_stop
-        self.stop_tasks: set[asyncio.Task[None]] = set()
+        self.save_queue: asyncio.Queue[LoopEvent | None] = asyncio.Queue()
+        self.save_task: asyncio.Task[None] | None = None
 
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        disconnected = asyncio.Event()
-
-        async def handle_stop(event: LoopEvent) -> None:
+    async def _save_worker(self) -> None:
+        """串行保存结束消息，避免与 SSE 发送和心跳互相等待。"""
+        while True:
+            event = await self.save_queue.get()
+            if event is None:
+                return
             try:
                 await self.on_stop(event)
             except Exception as e:
-                log_exception(e,f"SSE on_stop 后台任务失败，client_id={self.client_id}")
+                log_exception(e, f"SSE on_stop 后台任务失败，client_id={self.client_id}")
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        disconnected = asyncio.Event()
 
         async def watch_disconnect() -> None:
             while True:
@@ -96,12 +102,11 @@ class HeartbeatStreamingResponse(StreamingResponse):
 
             event = lines[0][6:].strip()
 
-            if event in [GlobalMessageStatus.STOP.value,GlobalMessageStatus.TOOL_CALLING.value]:
+            if event in [GlobalMessageStatus.STOP.value, GlobalMessageStatus.TOOL_CALLING.value]:
                 data = lines[1][5:].strip()
-                event = LoopEvent.model_validate_json(data)
-                task = asyncio.create_task(handle_stop(event), name=f"sse-done_messages:{self.client_id}")
-                self.stop_tasks.add(task)
-                task.add_done_callback(self.stop_tasks.discard)
+                loop_event = LoopEvent.model_validate_json(data)
+                # 仅入队，不在发送路径等待数据库保存。
+                self.save_queue.put_nowait(loop_event)
 
             for attempt in range(1, HEARTBEAT_MAX_FAILURES + 1):
                 try:
@@ -124,6 +129,7 @@ class HeartbeatStreamingResponse(StreamingResponse):
                     await asyncio.sleep(delay)
 
         watcher = asyncio.create_task(watch_disconnect())
+        self.save_task = asyncio.create_task(self._save_worker(), name=f"sse-done_messages:{self.client_id}")
         stream_task = asyncio.create_task(self.stream_response(send_with_retry))
         try:
             # 收到明确断连事件时直接取消流，包括正在等待消息或退避的任务。
@@ -144,9 +150,22 @@ class HeartbeatStreamingResponse(StreamingResponse):
                     await asyncio.gather(watcher, stream_task, return_exceptions=True)
                 finally:
                     try:
-                        # 保存任务不随 SSE 断连取消，完成后再释放其依赖的会话数据。
-                        if self.stop_tasks:
-                            await asyncio.gather(*self.stop_tasks, return_exceptions=True)
+                        # 保存队列不随 SSE 断连取消；等待时间受限，避免保存卡住时永不释放连接。
+                        if self.save_task is not None:
+                            self.save_queue.put_nowait(None)
+                            try:
+                                await asyncio.wait_for(
+                                    self.save_task,
+                                    timeout=HEARTBEAT_SAVE_DRAIN_TIMEOUT_SECONDS,
+                                )
+                            except asyncio.TimeoutError:
+                                logger.warning(
+                                    "SSE 保存任务超时，取消剩余保存，client_id={}",
+                                    self.client_id,
+                                )
+                                self.save_task.cancel()
+                                with suppress(asyncio.CancelledError):
+                                    await self.save_task
                     finally:
                         try:
                             await self.on_close()
@@ -252,7 +271,10 @@ async def chat_sse(request: Request, client_id: str,
                 channel.queue.get_nowait()
 
     async def save_stop_message(event: LoopEvent) -> None:
-        context = channel.save_contexts.pop(event.session_id, None)
+        contexts = channel.save_contexts.get(event.session_id)
+        context = contexts.popleft() if contexts else None
+        if contexts is not None and not contexts:
+            channel.save_contexts.pop(event.session_id, None)
         if context is None or not event.messages:
             return
 
@@ -337,9 +359,6 @@ async def submit_message(
     """保存消息后启动对话任务，结果通过已建立的 SSE 连接推送。"""
 
     supplier = request.app.state.supplier
-    identity:UserInfoResponse = request.state.identity
-    workspace_id = body.workspace_id
-    llm = body.llm
 
     channel = _sessions(request).get(_session_key(request, client_id))
     if channel is None or not channel.connected:
@@ -367,10 +386,12 @@ async def submit_message(
             return Response.fail(request, code=409, msg="not new message")
         if not channel.connected:
             raise HTTPException(status_code=409, detail="SSE 连接已断开，消息已保存但未开始执行")
-        channel.save_contexts[session_id] = MessageSaveContext(
-            session_title=body.session_title,
-            provider=body.llm.provider,
-            model=body.llm.model,
+        channel.save_contexts.setdefault(session_id, deque()).append(
+            MessageSaveContext(
+                session_title=body.session_title,
+                provider=body.llm.provider,
+                model=body.llm.model,
+            )
         )
         channel.task = asyncio.create_task(
             _run_dialogue(channel=channel,

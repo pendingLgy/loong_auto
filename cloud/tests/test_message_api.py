@@ -7,7 +7,6 @@ MESSAGE_API_BASE_URL（默认 http://127.0.0.1:9527）、MESSAGE_API_ACCESS_TOKE
 运行：python -m pytest cloud/tests/test_message_api.py -v -s
 测试会在指定服务数据库中保留唯一命名的测试工作目录与会话。
 """
-import json
 import time
 from uuid import uuid4
 
@@ -66,7 +65,7 @@ async def test_chat_complete(client, settings):
     )
 
     client_id = "client-" + uuid4().hex
-    result = await cloud.messages.complete(client_id, workspace.id, session_id, body)
+    result = await cloud.messages.complete(client_id, session_id, body)
     print(f"\n{result.model_dump_json(ensure_ascii=False)}")
     messages = result.data.messages
     assert messages[-1].role == "assistant"
@@ -77,7 +76,7 @@ async def test_chat_complete(client, settings):
     assert detail.data.workspace_id == workspace.id
 
     # 相同消息再次提交应进入重复消息分支，不再次调用模型。
-    result2 = await cloud.messages.complete(client_id, workspace.id, session_id, body)
+    result2 = await cloud.messages.complete(client_id,session_id, body)
     print(f"\n{result2.model_dump_json(ensure_ascii=False)}")
 
 async def test_chat_sse(client, settings):

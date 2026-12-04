@@ -3,11 +3,12 @@ from datetime import datetime
 from typing import Any
 
 from loong_contracts.agent.models import Message
-from loong_contracts.common.tool_constant import ToolTaskStatus, GlobalToolCallStatus
+from loong_contracts.common.tool_constant import GlobalToolCallStatus, ToolTaskStatus
 from pydantic import BaseModel, ConfigDict, Field
 
 from loong_local.commons.constant import WorkspaceModelType
 from loong_local.schema.request import BigIntId
+
 
 class ToolCalledResponse(Message):
     model_config = ConfigDict(from_attributes=True)

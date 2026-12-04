@@ -19,8 +19,8 @@ from loong_local.schema.model import (
     SupplierProviderModelsResponse,
 )
 from loong_local.schema.request import (
-    SupplierConfigDeleteRequest,
     SupplierConfigApiKeyRequest,
+    SupplierConfigDeleteRequest,
     SupplierConfigRenameRequest,
     SupplierConfigSaveRequest,
     SupplierModelOptionDeleteRequest,

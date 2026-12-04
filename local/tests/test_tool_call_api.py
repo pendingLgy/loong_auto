@@ -20,7 +20,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from conftest import PATH_CLOUD_MESSAGE_PREFIX, PATH_CLOUD_SSE_PREFIX, SESSION_CONFIG_PATH, _create_session, _create_workspace
-from loong_contracts.agent.models import Message, ToolCall, LoopEvent
+from loong_contracts.agent.models import LoopEvent, Message, ToolCall
 from loong_contracts.common.llm_message_constant import (
     GlobalMessageRole,
     GlobalMessageStatus,

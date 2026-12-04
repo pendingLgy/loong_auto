@@ -5,13 +5,11 @@ import time
 from contextlib import aclosing
 
 from loguru import logger
-
 from loong_contracts.agent.models import Message, ModelRequest
 from loong_contracts.common.llm_message_constant import GlobalMessageRole, GlobalMessageStatus
 
 from loong_cloud.agent.adapters.base import ModelAdapter, ModelError
 from loong_cloud.config.config_model import ModelConfig
-from loong_contracts.utils.uuid_util import uuid_str
 
 
 class OpenAIAdapter(ModelAdapter):

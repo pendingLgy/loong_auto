@@ -124,7 +124,7 @@ class MessagesAPI:
         self.client:CloudClient = client
         self.prefix = prefix
 
-    async def complete(self, client_id: str, workspace_id: int, session_id: str, body: AddMessageRequest):
+    async def complete(self, client_id: str, session_id: str, body: AddMessageRequest):
         """非流式对话：提交消息并同步返回一轮结果。"""
         return await self.client.request(
             "POST",

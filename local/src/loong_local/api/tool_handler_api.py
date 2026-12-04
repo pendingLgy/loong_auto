@@ -3,12 +3,11 @@ import json
 
 from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, Query, Request
-from loong_contracts.agent.models import Message
 from loong_contracts.common.llm_message_constant import (
     GlobalMessageRole,
     GlobalMessageStatus,
 )
-from loong_contracts.common.tool_constant import ToolTaskStatus, GlobalToolCallStatus
+from loong_contracts.common.tool_constant import GlobalToolCallStatus, ToolTaskStatus
 from loong_contracts.response import BaseResponse
 from loong_contracts.utils import Response
 from loong_contracts.utils.uuid_util import uuid_str

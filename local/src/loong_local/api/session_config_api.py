@@ -7,12 +7,11 @@ from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, HTTPException, Request
 from loong_contracts.response import BaseResponse
 from loong_contracts.utils import Response
-from loong_local.commons.constant import WorkspaceModelType
 
+from loong_local.commons.constant import WorkspaceModelType
 from loong_local.schema.model import SessionConfigModel
 from loong_local.schema.request import SessionConfigSaveRequest, SessionConfigUpdateRequest
 from loong_local.service.session_config_service import SessionConfigService
-from loong_local.tools.security import WorkspaceMode
 
 router = APIRouter(prefix="/session-configs", tags=["会话配置"])
 

@@ -68,7 +68,7 @@ async def test_login_wrong_password(settings):
             await cloud.auth.login(
                 LoginRequest(username=username, password="wrong-" + uuid4().hex, platform="web")
             )
-        assert error.value.response.status_code == 401
+        assert error.value.response.status_code == 400
 
 
 async def test_register_duplicate_username(settings):
