@@ -19,6 +19,7 @@ class ShellParameters(BaseToolParameters):
         description=(
             "要执行的完整 Shell 命令。一次调用只写一条简单命令，不要使用管道、重定向、"
             "变量、通配符或多条命令串联；命令操作的文件路径必须位于允许的工作空间内。"
+            "对于文件操作必须返回文件的绝对路径。"
         ),
     )
 

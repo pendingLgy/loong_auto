@@ -8,8 +8,8 @@ from loong_local.tools.security import PathPermission
 
 
 class MoveFileParameters(BaseToolParameters):
-    source: str = Field(min_length=1, description="工作区内要移动的文件路径")
-    destination: str = Field(min_length=1, description="工作区内的目标文件路径，父目录必须已存在")
+    source: str = Field(min_length=1, description="工作区内要移动的文件绝对路径。")
+    destination: str = Field(min_length=1, description="工作区内的目标文件绝对路径，父目录必须已存在")
     overwrite: bool = Field(default=False, description="目标文件已存在时必须显式置为 true")
 
 

@@ -280,17 +280,36 @@ export const formatToolArguments = (value: unknown): string => {
 
 export const toChatTools = (
   toolCalls: ToolCall[] | null | undefined,
-): ChatTool[] => (toolCalls ?? []).map((call, index) => {
-  const raw = call as ToolCall & {function?: Record<string, unknown>; executed?: boolean};
-  const fn = raw.function;
-  return {
-    id: String(call.id ?? fn?.name ?? `tool-${index}`),
-    name: String(call.name ?? fn?.name ?? "tool"),
-    content: formatToolArguments(call.arguments ?? fn?.arguments),
-    status: raw.executed ? "approved" : undefined,
-  };
-});
+  toolCallMessages: LocalChatMessage[] | null | undefined = null,
+): ChatTool[] => {
+  const results = new Map(
+    (toolCallMessages ?? [])
+      .filter((message) => message.tool_call_id)
+      .map((message) => [message.tool_call_id as string, message.content]),
+  );
 
+  return (toolCalls ?? []).map((call, index) => {
+    const raw = call as ToolCall & {
+      function?: Record<string, unknown>;
+      executed?: boolean;
+    };
+    const fn = raw.function;
+    const args = (call.arguments ?? fn?.arguments) as
+      Record<string, unknown> | undefined;
+
+    return {
+      id: String(call.id ?? fn?.name ?? `tool-${index}`),
+      name: String(call.name ?? fn?.name ?? "tool"),
+      description: typeof args?.description === "string"
+        ? args.description
+        : undefined,
+      content: formatToolArguments(args),
+      result: results.get(String(call.id ?? "")),
+      dangerous: args?.dangerous === true,
+      status: raw.executed ? "approved" : undefined,
+    };
+  });
+};
 
 export const fromServerMessage = (message: MessageResponse): LocalChatMessage => ({
   id: message.message_id ?? message.id,

@@ -6,7 +6,7 @@ from loong_local.tools.security import PathPermission
 
 
 class DeleteFileParameters(BaseToolParameters):
-    path: str = Field(min_length=1, description="工作区内要删除的普通文件路径")
+    path: str = Field(min_length=1, description="工作区内要删除的普通文件绝对路径")
 
 
 class DeleteFileResult(BaseModel):

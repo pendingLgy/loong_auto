@@ -6,7 +6,7 @@ from loong_local.tools.security import PathPermission
 
 
 class CreateDirectoryParameters(BaseToolParameters):
-    path: str = Field(min_length=1, description="工作区内要创建的目录路径")
+    path: str = Field(min_length=1, description="工作区内要创建的目录绝对路径")
     parents: bool = Field(default=False, description="父目录不存在时是否递归创建")
 
 

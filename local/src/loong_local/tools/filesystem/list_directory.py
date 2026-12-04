@@ -6,7 +6,7 @@ from loong_local.tools.security import PathPermission
 
 
 class ListDirectoryParameters(BaseToolParameters):
-    path: str = Field(default=".", min_length=1, description="工作区内的目录路径")
+    path: str = Field(default=".", min_length=1, description="工作区内的目录路径,对于文件必须返回文件的绝对路径。")
     max_entries: int = Field(default=200, gt=0, le=2000, description="最多返回的条目数")
 
 

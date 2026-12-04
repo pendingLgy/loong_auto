@@ -203,7 +203,7 @@ export function ChatPanel(props: ChatPanelProps) {
       const processed = assembleMessagesByParent([...tmpMessages,...serverMessagesRaw,...localMessagesRaw])
         .sort((left, right) =>
           messageTime(left.created) - messageTime(right.created));
-      console.log(processed)
+      // console.log(processed)
       setMessages(processed.map((message) => ({...message})));
 
       const nextPageSize = messageResponse.page_size ?? pageSize();
@@ -333,7 +333,7 @@ export function ChatPanel(props: ChatPanelProps) {
     const processed = assembleMessagesByParent(nextList)
       .sort((left, right) =>messageTime(left.created) - messageTime(right.created));
 
-    console.log(processed)
+    // console.log(processed)
     setMessages(processed);
     setSseMsgCount((c) => c + 1);
   };
@@ -490,6 +490,7 @@ export function ChatPanel(props: ChatPanelProps) {
                             streaming={false}
                             status={current().status}
                             toolCalls={current().tool_calls}
+                            toolCallMessages={current().tool_call_messages}
                             onApproveTool={(tool) => approveTool(current(), tool, true)}
                             onRejectTool={(tool) => approveTool(current(), tool, false)}
                           />

@@ -1,4 +1,4 @@
-import {For, Show, createSignal, onCleanup} from "solid-js";
+import {For, Show, createEffect, createSignal, onCleanup} from "solid-js";
 import type {JSX} from "@solidjs/web";
 
 import {CheckIcon, ChevronRightIcon, CopyIcon} from "../assets/icons";
@@ -21,7 +21,10 @@ export type ChatToolCallStatus = "success" | "fail";
 export interface ChatTool {
   id: string;
   name: string;
+  description?: string;
   content: string;
+  result?: string;
+  dangerous?: boolean;
   status?: ChatToolStatus;
   toolCallStatus?: ChatToolCallStatus;
 }
@@ -70,6 +73,25 @@ function ToolItem(props: {
   );
   const [acting, setActing] = createSignal(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let detailsRef: HTMLDetailsElement | undefined;
+
+  // 需要审批时自动展开当前工具项。
+  createEffect(
+    () => [
+      status(),
+      Boolean(props.onApprove || props.onReject),
+    ] as const,
+    ([currentStatus, canApprove]) => {
+      if (
+        currentStatus === "pending"
+        && canApprove
+        && props.tool.dangerous
+        && detailsRef
+      ) {
+        detailsRef.open = true;
+      }
+    },
+  );
 
   onCleanup(() => {
     if (timer) clearTimeout(timer);
@@ -100,9 +122,9 @@ function ToolItem(props: {
   };
 
   return (
-    <details class="group/tool-item">
+    <details ref={(element) => { detailsRef = element; }} class="group/tool-item">
       <summary class="flex cursor-pointer list-none select-none items-center gap-2 px-2 py-1.5 text-[12px] text-slate-600 outline-none transition focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-300 [&::-webkit-details-marker]:hidden">
-        <span class="min-w-0 truncate">{props.tool.name}</span>
+        <span class="min-w-0 truncate">{props.tool.description || props.tool.name}</span>
         <SummaryArrow class="h-4 w-4 group-open/tool-item:rotate-90" />
       </summary>
       <div class="relative">
@@ -121,6 +143,17 @@ function ToolItem(props: {
           <pre class="m-0 whitespace-pre-wrap break-words font-mono">{props.tool.content}</pre>
         </div>
       </div>
+
+      <Show when={props.tool.result !== undefined}>
+        <div class="pb-2">
+          <div class="mb-1 px-2 mt-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            {t("chat.toolResult", "执行结果")}
+          </div>
+          <div class={`overflow-auto rounded-md bg-emerald-50/70 p-2 text-[11px] leading-5 text-slate-700 dark:bg-emerald-500/10 dark:text-slate-200 ${props.maxHeightClass}`}>
+            <pre class="m-0 whitespace-pre-wrap break-words font-mono">{props.tool.result}</pre>
+          </div>
+        </div>
+      </Show>
 
       <Show when={status() === "pending" && (props.onApprove || props.onReject)}>
         <div class="mt-1 flex justify-end gap-1.5 px-2 pb-2">
@@ -180,17 +213,39 @@ export function ChatAssistantMessage(props: ChatAssistantMessageProps) {
     props.onCopy?.();
   };
 
+  let toolBlockRef: HTMLDetailsElement | undefined;
+
+  // 任一工具需要审批时自动展开工具执行块。
+  createEffect(
+    () => props.tools?.map((tool) =>
+      `${tool.id}:${tool.status ?? "pending"}`).join("|") ?? "",
+    () => {
+      const needsApproval = props.tools?.some((tool) =>
+        tool.dangerous
+        && (tool.status ?? "pending") === "pending"
+        && Boolean(props.onApproveTool || props.onRejectTool));
+      if (needsApproval && toolBlockRef) {
+        toolBlockRef.open = true;
+      }
+    },
+  );
+
   return (
     <div class="flex w-full justify-start">
       <div class="flex w-full min-w-0 flex-col items-start gap-0">
-        {(props.currentTool) && (
-          <details class="group/tool-block w-full min-w-0 open:border-b open:border-slate-200 dark:open:border-slate-700">
+        {(Boolean(props.currentTool) || (props.tools?.length ?? 0) > 0) && (
+          <details ref={(element) => { toolBlockRef = element; }} class="group/tool-block w-full min-w-0 open:border-b open:border-slate-200 dark:open:border-slate-700">
             <summary class="flex cursor-pointer list-none select-none items-center gap-2 px-1 py-1.5 text-[12px] text-slate-500 outline-none transition focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-400 [&::-webkit-details-marker]:hidden">
               <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-500" aria-hidden="true" />
-              <span>{t("chat.currentTool", "当前执行工具")}</span>
-              <span class="min-w-0 truncate font-medium text-slate-600 dark:text-slate-300">
-                {props.currentTool ?? props.tools?.[0]?.name}
-              </span>
+              <span>{t("chat.executingTool", "执行工具")}</span>
+              <Show when={props.currentTool}>
+                <span class="min-w-0 truncate font-medium text-slate-600 dark:text-slate-300">
+                  {props.currentTool}
+                  <span class="ml-1 text-slate-400 dark:text-slate-500">
+                    {t("chat.running", "运行中")}
+                  </span>
+                </span>
+              </Show>
               <SummaryArrow class="h-4 w-4 group-open/tool-block:rotate-90" />
             </summary>
             <Show when={props.tools?.length}>
@@ -209,78 +264,6 @@ export function ChatAssistantMessage(props: ChatAssistantMessageProps) {
             </Show>
           </details>
         )}
-
-        {props.approvalFiles?.length ? (
-          <details class="group/approval w-full min-w-0">
-            <summary class="inline-flex cursor-pointer list-none select-none items-center gap-1 px-1 py-1.5 text-[11px] font-medium text-amber-600 outline-none transition focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-amber-400 [&::-webkit-details-marker]:hidden">
-              <span>{t("chat.fileApproval", "需要审核的文件操作授权")}</span>
-              <SummaryArrow class="h-4 w-4 group-open/approval:rotate-90" />
-            </summary>
-            <div class={`mt-1 grid overflow-y-auto pr-1 ${props.approvalMaxHeightClass ?? "max-h-40"}`}>
-              <For each={props.approvalFiles}>
-                {(file) => (
-                  <div class="flex items-center justify-between gap-3 rounded border-t border-amber-200/70 px-1 py-1.5 transition hover:bg-amber-50/70 first:border-t-0 dark:border-amber-800/50 dark:hover:bg-amber-500/5">
-                    <span class="min-w-0 truncate text-[12px] text-slate-600 dark:text-slate-300">
-                      {file.name}
-                    </span>
-                    <div class="flex shrink-0 items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => props.onRejectFile?.(file)}
-                        class="inline-flex h-7 items-center rounded-md border border-red-300 px-2 text-[11px] text-red-600 outline-none transition hover:border-red-400 hover:text-red-700 focus-visible:ring-2 focus-visible:ring-red-500/40 dark:border-red-700/70 dark:text-red-400 dark:hover:border-red-600 dark:hover:text-red-300"
-                      >
-                        {t("chat.reject", "拒绝")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => props.onApproveFile?.(file)}
-                        class="inline-flex h-7 items-center rounded-md border border-emerald-300 px-2 text-[11px] font-medium text-emerald-600 outline-none transition hover:border-emerald-400 hover:text-emerald-700 focus-visible:ring-2 focus-visible:ring-emerald-500/40 dark:border-emerald-700/70 dark:text-emerald-400 dark:hover:border-emerald-600 dark:hover:text-emerald-300"
-                      >
-                        {t("chat.approve", "同意")}
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </For>
-            </div>
-
-            {props.processedApprovalFiles?.length ? (
-              <details class="group/processed mt-2 border-t border-amber-200/70 pt-2 dark:border-amber-800/50">
-                <summary class="inline-flex cursor-pointer list-none select-none items-center gap-1 text-[11px] text-slate-500 outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-400 [&::-webkit-details-marker]:hidden">
-                  <span>{t("chat.processedFiles", "已处理文件")}</span>
-                  <span class="text-slate-400 dark:text-slate-500">
-                    ({props.processedApprovalFiles.length})
-                  </span>
-                  <SummaryArrow class="h-4 w-4 group-open/processed:rotate-90" />
-                </summary>
-                <div class={`mt-1.5 grid gap-1 overflow-y-auto pr-1 ${props.processedMaxHeightClass ?? "max-h-32"}`}>
-                  <For each={props.processedApprovalFiles}>
-                    {(file) => (
-                      <div class="flex items-center justify-between gap-2 rounded px-1 py-0.5 transition hover:bg-slate-100/70 dark:hover:bg-slate-800/60">
-                        <span class="min-w-0 truncate text-[11px] text-slate-400 dark:text-slate-500">
-                          {file.name}
-                        </span>
-                        <Show when={file.status}>
-                          <span
-                            class={`shrink-0 rounded px-1.5 text-[10px] ${
-                              file.status === "rejected"
-                                ? "bg-red-50 text-red-600 dark:bg-red-500/10 dark:text-red-400"
-                                : "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400"
-                            }`}
-                          >
-                            {file.status === "rejected"
-                              ? t("chat.reject", "拒绝")
-                              : t("chat.approve", "同意")}
-                          </span>
-                        </Show>
-                      </div>
-                    )}
-                  </For>
-                </div>
-              </details>
-            ) : null}
-          </details>
-        ) : null}
 
         <div class="w-full min-w-0">
           <ChatMarkdown content={props.content} />

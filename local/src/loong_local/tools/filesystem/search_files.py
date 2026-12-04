@@ -10,7 +10,7 @@ from loong_local.tools.security import PathPermission
 
 class SearchFilesParameters(BaseToolParameters):
     pattern: str = Field(min_length=1, description="文件名匹配模式，如 *.py 或 sub/*.txt")
-    path: str = Field(default=".", min_length=1, description="搜索起始目录，必须是工作区内目录")
+    path: str = Field(default=".", min_length=1, description="搜索起始目录，必须是工作区内目录.返回绝对路径。")
     max_results: int = Field(default=100, gt=0, le=1000, description="最多返回的匹配数")
 
 

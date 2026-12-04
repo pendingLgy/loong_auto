@@ -6,7 +6,7 @@ from loong_local.tools.security import PathPermission
 
 
 class WriteFileParameters(BaseToolParameters):
-    path: str = Field(min_length=1, description="工作区内的目标文件路径，父目录必须已存在")
+    path: str = Field(min_length=1, description="工作区内的目标文件绝对路径，父目录必须已存在")
     content: str = Field(default="", description="写入的文本内容，UTF-8 编码")
     overwrite: bool = Field(default=False, description="目标文件已存在时必须显式置为 true")
 

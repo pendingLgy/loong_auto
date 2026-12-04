@@ -6,7 +6,7 @@ from loong_local.tools.security import PathPermission
 
 
 class ReadFileParameters(BaseToolParameters):
-    path: str = Field(min_length=1, description="工作区内的文件路径，可用相对路径或工作区内绝对路径")
+    path: str = Field(min_length=1, description="工作区内的文件绝对路径")
     max_bytes: int = Field(default=256 * 1024, gt=0, le=4 * 1024 * 1024, description="最大读取字节数")
 
 
