@@ -82,6 +82,9 @@ def load_global_config(path: str | Path) -> GlobalConfig:
         data = {}
     _apply_prefixed_values(data, values)
     _apply_prefixed_values(data, dict(os.environ))
+
+    # LOONG_LOCAL_CONFIG_PATH remove LOONG prefixs
+    del data["LOCAL_CONFIG_PATH".lower()]
     return GlobalConfig.model_validate(data)
 
 

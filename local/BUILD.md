@@ -3,12 +3,16 @@
 在仓库根目录执行。网关以单进程运行，仅监听本机，cloud 需要单独启动。
 
 ## 依赖、启动与构建
-
+F:\workspace\code\python\loong_auto\local\.env
 ```powershell
 uv sync --package loong-local
-uv run --package loong-local python -m loong_local --path local/.env
+
+$env:LOONG_LOCAL_CONFIG_PATH="F:\workspace\code\python\loong_auto\local\.env"
+uv run --package loong-local python -m loong_local
+
 # 或使用 YAML
-uv run --package loong-local python -m loong_local --path local/config.example.yaml
+$env:LOONG_LOCAL_CONFIG_PATH="F:\workspace\code\python\loong_auto\local\config.example.yaml"
+uv run --package loong-local python -m loong_local 
 uv build --package loong-local
 ```
 
@@ -72,3 +76,5 @@ local 使用 dependency-injector 的 ApplicationContainer，容器保存在 app.
 中间件通过容器获取 GatewayService 并放入请求 SSEContext。普通业务类只通过构造函数接收依赖，不引用全局容器。数据库 Provider 不主动连接或启动，ApprovalStore.start() 仍由 lifespan 调用；SQLite 每次操作使用独立连接，不跨线程共享连接。
 
 替换数据库可在仓库服务首次解析前执行 container.db.override(providers.Object(database))。测试或自定义装配还可替换 approval_store 和 cloud_client Provider。本次仅补充依赖声明，未运行 uv sync 或修改锁文件。
+
+可执行文件构建见 [BUILD_EXECUTABLE.md](BUILD_EXECUTABLE.md)。

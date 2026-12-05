@@ -1,5 +1,8 @@
 """组装依赖；后台工具任务与客户端界面生命周期分离。"""
 import argparse
+import inspect
+import os
+import sys
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -35,22 +38,18 @@ def resolve_server_token(configured: str) -> tuple[str, str]:
 
 
 def _get_path() -> str:
-    parser = argparse.ArgumentParser(description="Loong Cloud 服务启动工具")
+    config_path = os.getenv("LOONG_LOCAL_CONFIG_PATH")
+    if not config_path:
+        print("错误: 未设置环境变量 LOONG_LOCAL_CONFIG_PATH", file=sys.stderr, flush=True)
+        raise SystemExit(1)
 
-    parser.add_argument(
-        "-p", "--path",
-        type=Path,
-        required=True,  # 如果设为 True，不传 --path 会直接报错；如果想有默认值，可以去掉 required 并改用 default
-        help="指定全局配置文件的路径",
-    )
+    path = Path(config_path).expanduser()
+    if not path.exists():
+        print(f"错误: 配置文件路径不存在 -> {path.resolve()}", file=sys.stderr, flush=True)
+        raise SystemExit(1)
 
-    args = parser.parse_args()
-
-    if not args.path.exists():
-        print(f"错误: 配置文件路径不存在 -> {args.path.resolve()}")
-        SystemExit(1)
-
-    return args.path
+    print(f"LOONG_LOCAL_CONFIG_PATH:{config_path}",flush=True)
+    return str(path.resolve())
 
 
 def create_app() -> FastAPI:
