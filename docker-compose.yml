@@ -1,4 +1,4 @@
-name: loong-cloud
+name: loong-auto
 
 services:
   loong_cloud:
@@ -13,9 +13,6 @@ services:
       UVICORN_PORT: ${UVICORN_PORT:-8000}
       UVICORN_WORKERS: ${UVICORN_WORKERS:-1}
       UVICORN_LOG_LEVEL: ${UVICORN_LOG_LEVEL:-info}
-      UVICORN_LOG_DIR: ${UVICORN_LOG_DIR:-/data/logs}
-      CLOUD_CONFIG_PATH: ${CLOUD_CONFIG_PATH:-/app/cloud/config.example.yaml}
-      CLOUD_SUPPLIER_PATH: ${CLOUD_SUPPLIER_PATH:-/app/cloud/default_models.yaml}
     ports:
       - "8000:8000"
     volumes:

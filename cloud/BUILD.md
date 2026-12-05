@@ -5,14 +5,12 @@
 ## 启动
 
 ```powershell
-uv run --package loong-cloud python -m loong_cloud --path cloud/.env --supplier cloud/default_models.yaml
+$env:LOONG_CLOUD_CONFIG_PATH="F:\workspace\code\python\loong_auto\cloud\.env"
+$env:LOONG_CLOUD_SUPPLIER_PATH="F:\workspace\code\python\loong_auto\cloud\default_models.yaml"
+uv run --package loong-cloud python -m loong_cloud 
 ```
 
-本地调试也可以使用封装入口：
 
-```powershell
-uv run --package loong-cloud loong-cloud --path cloud/.env --supplier cloud/default_models.yaml
-```
 
 ## 测试
 
@@ -95,4 +93,4 @@ Copy-Item cloud/.env.example cloud/.env
 docker compose up -d --build
 ```
 
-详细配置、数据卷与停止命令见 [DOCKER.md](DOCKER.md)。
+详细配置、数据卷与停止命令见 [DOCKER.md](../DOCKER.md)。

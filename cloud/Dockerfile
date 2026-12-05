@@ -20,40 +20,39 @@ FROM python:3.12-slim-bookworm
 
 WORKDIR /app
 
+# 依赖和应用已在 builder 的 .venv 中，不再需要 uv、pyproject 或 workspace 源码。
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /app/cloud/src /app/cloud/src
-COPY --from=builder /app/cloud/.env /app/cloud/.env
-COPY --from=builder /app/cloud/config.example.yaml /app/cloud/config.example.yaml
-COPY --from=builder /app/cloud/default_models.yaml /app/cloud/default_models.yaml
+COPY --from=builder /app/cloud/config.example.yaml /data/config/config.example.yaml
+COPY --from=builder /app/cloud/default_models.yaml /data/config/default_models.yaml
 
 ENV PYTHONUNBUFFERED=1 \
     PATH="/app/.venv/bin:${PATH}" \
-    PYTHONPATH="/app/cloud/src/loong_cloud" \
+    PYTHONPATH="/app/cloud/src/loong_cloud:/app/cloud/src" \
     UVICORN_HOST=0.0.0.0 \
     UVICORN_PORT=8000 \
     UVICORN_WORKERS=1 \
     UVICORN_LOG_LEVEL=info \
     UVICORN_LOG_DIR=/data/logs \
-    CLOUD_CONFIG_PATH=/app/cloud/config.example.yaml \
-    CLOUD_SUPPLIER_PATH=/app/cloud/default_models.yaml
+    LOONG_CLOUD_CONFIG_PATH=/data/config/config.example.yaml \
+    LOONG_CLOUD_SUPPLIER_PATH=/data/config/default_models.yaml
 
 RUN groupadd --system --gid 10001 loong \
     && useradd --system --uid 10001 --gid loong --no-create-home loong \
     && mkdir -p /data \
-    && chown -R loong:loong /app /data
+    && chown -R loong:loong /app/cloud /data
 
 USER loong
 
-# .env 中的相对数据库、缓存和日志路径以 /data 为基准。
+# 配置中的相对数据库、缓存和日志路径以 /data 为基准
 WORKDIR /data
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "mkdir -p ${UVICORN_LOG_DIR} && \
-exec uvicorn loong_cloud.app:create_app \
-  --factory \
-  --host ${UVICORN_HOST} \
-  --port ${UVICORN_PORT} \
-  --workers ${UVICORN_WORKERS} \
-  --log-level ${UVICORN_LOG_LEVEL} \
-  >> ${UVICORN_LOG_DIR}/uvicorn.log 2>&1"]
+CMD ["sh", "-c", "mkdir -p \"${UVICORN_LOG_DIR}\" && \
+exec /app/.venv/bin/python -m loong_cloud \
+  --host \"${UVICORN_HOST}\" \
+  --port \"${UVICORN_PORT}\" \
+  --workers \"${UVICORN_WORKERS}\" \
+  --log-level \"${UVICORN_LOG_LEVEL}\" \
+  >> \"${UVICORN_LOG_DIR}/uvicorn.log\" 2>&1"]

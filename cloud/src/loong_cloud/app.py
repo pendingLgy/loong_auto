@@ -1,5 +1,3 @@
-import argparse
-import inspect
 import os
 import sys
 from contextlib import asynccontextmanager
@@ -23,105 +21,31 @@ from loong_cloud.middleware.loading_middleware import loading_middleware
 from loong_cloud.schema import load_tables
 
 
-def _print_startup_env() -> None:
-    keys = [
-        "CLOUD_CONFIG_PATH",
-        "CLOUD_SUPPLIER_PATH",
-        "UVICORN_HOST",
-        "UVICORN_PORT",
-        "UVICORN_WORKERS",
-        "UVICORN_LOG_LEVEL",
-        "UVICORN_LOG_DIR",
-        "PYTHONPATH",
-        "PYTHONUNBUFFERED",
-    ]
-    env_snapshot = {k: os.getenv(k) for k in keys if os.getenv(k) is not None}
-
-    print("=== Startup Environment ===", flush=True)
-    print(f"cwd: {Path.cwd()}", flush=True)
-    print(f"python: {sys.executable} ({sys.version.split()[0]})", flush=True)
-    print(f"argv: {sys.argv}", flush=True)
-    for k, v in env_snapshot.items():
-        print(f"env.{k}={v}", flush=True)
-    print("===========================", flush=True)
-
-def _is_uvicorn_cli() -> bool:
-    # 1. 检查命令行入口或参数中是否包含 uvicorn
-    argv0_name = Path(sys.argv[0]).name.lower() if sys.argv else ""
-    if "uvicorn" in argv0_name:
-        return True
-
-    # 2. 检查当前调用栈是否来自 uvicorn
-    for frame in inspect.stack():
-        module_name = frame.frame.f_globals.get("__name__", "")
-        if module_name == "uvicorn" or module_name.startswith("uvicorn."):
-            return True
-
-    return False
-
 def _parse_cli_args() -> tuple[str, str]:
+    env_config_path = os.getenv("LOONG_CLOUD_CONFIG_PATH")
+    env_supplier_path = os.getenv("LOONG_CLOUD_SUPPLIER_PATH")
 
-    # 通过命令行 uvicorn 启动：严格读取环境变量，缺失或路径不存在则报错退出
-    if _is_uvicorn_cli():
+    if not env_config_path:
+        print("错误: 未设置环境变量 LOONG_CLOUD_CONFIG_PATH", file=sys.stderr, flush=True)
+        raise SystemExit(1)
+    if not env_supplier_path:
+        print("错误: 未设置环境变量 LOONG_CLOUD_SUPPLIER_PATH", file=sys.stderr, flush=True)
+        raise SystemExit(1)
 
-        print("uvicorn start")
+    config_path = Path(env_config_path).expanduser()
+    if not config_path.exists():
+        print(f"错误: 配置文件路径不存在 -> {config_path.resolve()}", file=sys.stderr, flush=True)
+        raise SystemExit(1)
 
-        env_config_path = os.getenv("CLOUD_CONFIG_PATH")
-        env_supplier_path = os.getenv("CLOUD_SUPPLIER_PATH")
+    supplier_path = Path(env_supplier_path).expanduser()
+    if not supplier_path.exists():
+        print(f"错误: 配置文件路径不存在 -> {supplier_path.resolve()}", file=sys.stderr, flush=True)
+        raise SystemExit(1)
 
-        if not env_config_path or not env_supplier_path:
-            print(
-                "错误: 通过 uvicorn 启动时必须同时设置环境变量 CLOUD_CONFIG_PATH 和 CLOUD_SUPPLIER_PATH",
-                file=sys.stderr,
-            )
-            raise SystemExit(1)
-
-        config_path = Path(env_config_path)
-        supplier_path = Path(env_supplier_path)
-
-        if not config_path.exists():
-            print(f"错误: 配置文件路径不存在 -> {config_path.resolve()}", file=sys.stderr)
-            raise SystemExit(1)
-
-        if not supplier_path.exists():
-            print(f"错误: 模型供应商文件路径不存在 -> {supplier_path.resolve()}", file=sys.stderr)
-            raise SystemExit(1)
-
-        return str(config_path.resolve()), str(supplier_path.resolve())
-
-    print("python start")
-
-    parser = argparse.ArgumentParser(description="Loong Cloud 服务启动工具")
-
-    parser.add_argument(
-        "-p",
-        "--path",
-        type=Path,
-        required=True,
-        help="指定全局配置文件的路径",
-    )
-    parser.add_argument(
-        "--supplier",  # 建议用 --supplier 或 --supplier-path；若用 -sp，argparse 会按 -s -p 拆成两个单字母短选项
-        type=Path,
-        required=True,
-        help="指定模型供应商文件的路径",
-    )
-
-    args = parser.parse_args()
-
-    if not args.path.exists():
-        print(f"错误: 配置文件路径不存在 -> {args.path.resolve()}", file=sys.stderr)
-        SystemExit(1)
-
-    if not args.supplier.exists():
-        print(f"错误: 模型供应商文件路径不存在 -> {args.supplier.resolve()}", file=sys.stderr)
-        SystemExit(1)
-
-    return str(args.path.resolve()), str(args.supplier.resolve())
+    return str(config_path.resolve()), str(supplier_path.resolve())
 
 
 def create_app() -> FastAPI:
-    _print_startup_env()
     config_path, supplier_path = _parse_cli_args()
 
     supplier: ModelSupplier = load_supplier(supplier_path)

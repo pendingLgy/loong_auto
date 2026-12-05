@@ -82,6 +82,10 @@ def load_global_config(path: str | Path) -> GlobalConfig:
         data = {}
     _apply_prefixed_values(data, values)
     _apply_prefixed_values(data, dict(os.environ))
+
+    # LOONG_CLOUD_SUPPLIER_PATH, prefix LOONG is removed
+    del data["CLOUD_CONFIG_PATH".lower()]
+    del data["CLOUD_SUPPLIER_PATH".lower()]
     return GlobalConfig.model_validate(data)
 
 

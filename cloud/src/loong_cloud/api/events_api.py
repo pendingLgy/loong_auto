@@ -7,7 +7,6 @@ from contextlib import aclosing, suppress
 from dataclasses import dataclass, field
 
 import anyio
-from core.exceptions import StorageError
 from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -20,12 +19,13 @@ from loong_contracts.utils.datetime_util import utcnow
 from loong_contracts.utils.uuid_util import uuid_str
 from starlette.types import Message as ASGIMessage
 from starlette.types import Receive, Scope, Send
-from storage.session_store import SessionStore
+from loong_cloud.storage.session_store import SessionStore
 
 from loong_cloud.agent import AgentLoop, ModelExecutor
 from loong_cloud.agent.supply.supplier import ModelSupplier
 from loong_cloud.agent.tools import DEFAULT_LOCAL_TOOLS
 from loong_cloud.config.config_model import ModelConfig
+from loong_cloud.core.exceptions import StorageError
 from loong_cloud.core.logging import log_exception
 from loong_cloud.storage.message_store import MessageStore
 

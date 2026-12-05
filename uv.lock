@@ -642,6 +642,7 @@ name = "loong-local"
 version = "0.1.0"
 source = { editable = "local" }
 dependencies = [
+    { name = "aiosqlite" },
     { name = "dependency-injector" },
     { name = "fastapi" },
     { name = "httpx" },
@@ -653,11 +654,13 @@ dependencies = [
     { name = "pytest-asyncio" },
     { name = "python-dotenv" },
     { name = "pyyaml" },
+    { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "uvicorn" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "aiosqlite" },
     { name = "dependency-injector" },
     { name = "fastapi" },
     { name = "httpx" },
@@ -669,6 +672,7 @@ requires-dist = [
     { name = "pytest-asyncio" },
     { name = "python-dotenv" },
     { name = "pyyaml" },
+    { name = "sqlalchemy", extras = ["asyncio"] },
     { name = "uvicorn" },
 ]
 

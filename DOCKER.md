@@ -84,17 +84,19 @@ loong-cloud_cloud-data -> /data
 
 ## 启动命令
 
-容器直接使用 `app.py` 中的 `create_app()` factory：
-
-```text
-uvicorn loong_cloud.app:create_app --factory --host ${UVICORN_HOST} --port ${UVICORN_PORT} --workers ${UVICORN_WORKERS} --log-level ${UVICORN_LOG_LEVEL}
-```
-
-对应 Dockerfile：
+Dockerfile 中直接保留换行后的启动命令：
 
 ```dockerfile
-CMD ["sh", "-c", "uvicorn loong_cloud.app:create_app --factory --host ${UVICORN_HOST} --port ${UVICORN_PORT} --workers ${UVICORN_WORKERS} --log-level ${UVICORN_LOG_LEVEL}"]
+CMD ["sh", "-c", "mkdir -p \"${UVICORN_LOG_DIR}\" && \
+exec /app/.venv/bin/python -m loong_cloud \
+  --host \"${UVICORN_HOST}\" \
+  --port \"${UVICORN_PORT}\" \
+  --workers \"${UVICORN_WORKERS}\" \
+  --log-level \"${UVICORN_LOG_LEVEL}\" \
+  >> \"${UVICORN_LOG_DIR}/uvicorn.log\" 2>&1"]
 ```
+
+运行镜像直接使用打包好的 `.venv`，不再需要 `uv`、`pyproject.toml` 或 workspace 元数据。
 
 ## Uvicorn 环境变量
 
@@ -117,7 +119,7 @@ CMD ["sh", "-c", "uvicorn loong_cloud.app:create_app --factory --host ${UVICORN_
 
 没有设置时，才回退到原来的 `--path` / `--supplier` 命令行解析。
 
-`.env` 中的相对路径以 `/data` 为工作目录：
+`cloud/.env` 中的相对路径以 `/data` 为工作目录：
 
 ```text
 loong-cloud.db

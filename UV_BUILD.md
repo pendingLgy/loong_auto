@@ -66,7 +66,18 @@ uv sync --all-packages --group dev
 只同步单个包：
 
 ```powershell
-uv sync --package loong-cloud
+uv sync --package loong-cloud 
+
+# 安装指定可选依赖
+uv sync --package loong-cloud --extra mysql
+uv sync --package loong-cloud --extra postgres
+
+# 组合使用，例如 MySQL 与测试依赖
+uv sync --package loong-cloud --extra mysql 
+
+# 安装云端全部可选依赖
+uv sync --package loong-cloud --all-extras
+
 ```
 
 只安装开发依赖、不安装成员默认依赖：
