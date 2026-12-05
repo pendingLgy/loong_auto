@@ -5,14 +5,13 @@
 ## 启动
 
 ```powershell
-uv run --package loong-cloud loong-cloud
+uv run --package loong-cloud python -m loong_cloud --path cloud/.env --supplier cloud/default_models.yaml
 ```
 
-或使用模块入口：
+本地调试也可以使用封装入口：
 
 ```powershell
-# --path指定配置文件路径
-uv run --package loong-cloud python -m loong_cloud --path=F:\workspace\code\python\loong_auto\cloud\.env --supplier=F:\workspace\code\python\loong_auto\cloud\default_models.yaml 
+uv run --package loong-cloud loong-cloud --path cloud/.env --supplier cloud/default_models.yaml
 ```
 
 ## 测试
@@ -80,8 +79,20 @@ uv sync --package loong-cloud --extra mysql
 uv sync --package loong-cloud --all-extras
 
 # 运行时也指定所需可选依赖
-uv run --package loong-cloud --extra mysql python -m loong_cloud --path cloud/.env
+uv run --package loong-cloud --extra mysql python -m loong_cloud --path cloud/.env --supplier cloud/default_models.yaml
 uv run --package loong-cloud  python -m pytest cloud/tests/test_executor.py -k "not live" -v
 ```
 
 `uv sync` 会同步依赖环境，后续同步或运行时应继续指定需要的 `--extra`，避免已安装的可选依赖被移除。安装数据库驱动后，还需在服务配置中选择对应数据库并配置连接信息；`--extra` 本身不会切换数据库。
+
+
+## Docker
+
+在仓库根目录执行：
+
+```powershell
+Copy-Item cloud/.env.example cloud/.env
+docker compose up -d --build
+```
+
+详细配置、数据卷与停止命令见 [DOCKER.md](DOCKER.md)。

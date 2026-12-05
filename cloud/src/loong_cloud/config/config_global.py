@@ -20,6 +20,8 @@ class GlobalConfig(BaseModel):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = Field(default="INFO",
                                                                                 description="日志level")
 
+    log_dir: str | None = Field(default=None, description="日志文件目录；为空时只输出到 stderr")
+
     white_list_urls: list[str] = Field(default_factory=list, description="URL 白名单")
 
     db_config: DatabaseConfig = Field(default_factory=DatabaseConfig, description="DB配置")

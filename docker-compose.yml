@@ -1,0 +1,40 @@
+name: loong-cloud
+
+services:
+  loong_cloud:
+    build:
+      context: .
+      dockerfile: cloud/Dockerfile
+    image: loong-cloud:local
+    restart: unless-stopped
+    init: true
+    environment:
+      UVICORN_HOST: ${UVICORN_HOST:-0.0.0.0}
+      UVICORN_PORT: ${UVICORN_PORT:-8000}
+      UVICORN_WORKERS: ${UVICORN_WORKERS:-1}
+      UVICORN_LOG_LEVEL: ${UVICORN_LOG_LEVEL:-info}
+      UVICORN_LOG_DIR: ${UVICORN_LOG_DIR:-/data/logs}
+      CLOUD_CONFIG_PATH: ${CLOUD_CONFIG_PATH:-/app/cloud/config.example.yaml}
+      CLOUD_SUPPLIER_PATH: ${CLOUD_SUPPLIER_PATH:-/app/cloud/default_models.yaml}
+    ports:
+      - "8000:8000"
+    volumes:
+      - cloud-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/status/health', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    stop_grace_period: 20s
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  cloud-data:

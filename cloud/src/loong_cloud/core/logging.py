@@ -2,6 +2,7 @@
 
 import sys
 import traceback
+from pathlib import Path
 
 from loguru import logger
 
@@ -30,9 +31,7 @@ def custom_format(record):
     return fmt
 
 
-def configure_logging(level: str = "INFO") -> None:
-    # DEFAULT_FORMAT = "{time:YYYY-MM-DD HH:mm:ss.SSS Z} | {level} | request_id={extra[request_id]} | request_date={extra[request_date]} | {message} "
-
+def configure_logging(level: str = "INFO", log_dir: str | None = None) -> None:
     logger.configure(extra={"request_id": "-", "request_date": "-"})
     logger.remove()
     logger.add(sys.stderr,
@@ -40,6 +39,19 @@ def configure_logging(level: str = "INFO") -> None:
                backtrace=False,
                diagnose=False,
                format=custom_format)
+
+    if log_dir:
+        log_path = Path(log_dir)
+        log_path.mkdir(parents=True, exist_ok=True)
+        logger.add(log_path / "loong-cloud.log",
+                   level=level,
+                   backtrace=False,
+                   diagnose=False,
+                   format=custom_format,
+                   encoding="utf-8",
+                   rotation="10 MB",
+                   retention="14 days",
+                   enqueue=True)
 
 
 def log_exception(exc: BaseException, message: str, **context) -> None:

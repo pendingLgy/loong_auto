@@ -1,4 +1,6 @@
 import argparse
+import inspect
+import os
 import sys
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -6,6 +8,7 @@ from pathlib import Path
 from time import monotonic
 
 from fastapi import FastAPI
+from loguru import logger
 
 from loong_cloud.agent.supply.supplier import ModelSupplier, load_supplier
 from loong_cloud.api import router
@@ -20,7 +23,74 @@ from loong_cloud.middleware.loading_middleware import loading_middleware
 from loong_cloud.schema import load_tables
 
 
+def _print_startup_env() -> None:
+    keys = [
+        "CLOUD_CONFIG_PATH",
+        "CLOUD_SUPPLIER_PATH",
+        "UVICORN_HOST",
+        "UVICORN_PORT",
+        "UVICORN_WORKERS",
+        "UVICORN_LOG_LEVEL",
+        "UVICORN_LOG_DIR",
+        "PYTHONPATH",
+        "PYTHONUNBUFFERED",
+    ]
+    env_snapshot = {k: os.getenv(k) for k in keys if os.getenv(k) is not None}
+
+    print("=== Startup Environment ===", flush=True)
+    print(f"cwd: {Path.cwd()}", flush=True)
+    print(f"python: {sys.executable} ({sys.version.split()[0]})", flush=True)
+    print(f"argv: {sys.argv}", flush=True)
+    for k, v in env_snapshot.items():
+        print(f"env.{k}={v}", flush=True)
+    print("===========================", flush=True)
+
+def _is_uvicorn_cli() -> bool:
+    # 1. 检查命令行入口或参数中是否包含 uvicorn
+    argv0_name = Path(sys.argv[0]).name.lower() if sys.argv else ""
+    if "uvicorn" in argv0_name:
+        return True
+
+    # 2. 检查当前调用栈是否来自 uvicorn
+    for frame in inspect.stack():
+        module_name = frame.frame.f_globals.get("__name__", "")
+        if module_name == "uvicorn" or module_name.startswith("uvicorn."):
+            return True
+
+    return False
+
 def _parse_cli_args() -> tuple[str, str]:
+
+    # 通过命令行 uvicorn 启动：严格读取环境变量，缺失或路径不存在则报错退出
+    if _is_uvicorn_cli():
+
+        print("uvicorn start")
+
+        env_config_path = os.getenv("CLOUD_CONFIG_PATH")
+        env_supplier_path = os.getenv("CLOUD_SUPPLIER_PATH")
+
+        if not env_config_path or not env_supplier_path:
+            print(
+                "错误: 通过 uvicorn 启动时必须同时设置环境变量 CLOUD_CONFIG_PATH 和 CLOUD_SUPPLIER_PATH",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
+
+        config_path = Path(env_config_path)
+        supplier_path = Path(env_supplier_path)
+
+        if not config_path.exists():
+            print(f"错误: 配置文件路径不存在 -> {config_path.resolve()}", file=sys.stderr)
+            raise SystemExit(1)
+
+        if not supplier_path.exists():
+            print(f"错误: 模型供应商文件路径不存在 -> {supplier_path.resolve()}", file=sys.stderr)
+            raise SystemExit(1)
+
+        return str(config_path.resolve()), str(supplier_path.resolve())
+
+    print("python start")
+
     parser = argparse.ArgumentParser(description="Loong Cloud 服务启动工具")
 
     parser.add_argument(
@@ -51,7 +121,8 @@ def _parse_cli_args() -> tuple[str, str]:
 
 
 def create_app() -> FastAPI:
-    config_path,supplier_path = _parse_cli_args()
+    _print_startup_env()
+    config_path, supplier_path = _parse_cli_args()
 
     supplier: ModelSupplier = load_supplier(supplier_path)
     if not supplier.providers:
@@ -60,8 +131,10 @@ def create_app() -> FastAPI:
 
     global_config = GlobalConfig.load(config_path)
 
-    configure_logging(global_config.log_level)
+    configure_logging(global_config.log_level, global_config.log_dir)
     load_tables(global_config.db_config.table_prefix)
+
+    logger.info("loading env:{} supplier:{}",config_path, supplier_path)
 
     db_proxy = AsyncDatabaseProxy(global_config.db_config)
     cache_proxy = CacheProxy(global_config.cache_config)

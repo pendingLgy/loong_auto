@@ -97,13 +97,13 @@ LOONG_TOKEN_CONFIG__SECRET=replace-with-your-own-random-secret-at-least-32-chara
 启动：
 
 ```powershell
-uv run --package loong-cloud python -m loong_cloud --path cloud/.env
+uv run --package loong-cloud python -m loong_cloud --path cloud/.env --supplier cloud/default_models.yaml
 ```
 
 也可以使用 YAML：
 
 ```powershell
-uv run --package loong-cloud python -m loong_cloud --path cloud/config.example.yaml
+uv run --package loong-cloud python -m loong_cloud --path cloud/config.example.yaml --supplier cloud/default_models.yaml
 ```
 
 ### 3. 配置并启动本地网关
@@ -177,6 +177,7 @@ Python 使用 uv workspace 管理，根 `pyproject.toml` 统一约束版本，�
 - [技术栈](docs/technology-stack.md)
 - [工程模块结构](docs/project-structure.md)
 - [云端构建与运行](cloud/BUILD.md)
+- [云端 Docker 部署](cloud/DOCKER.md)
 - [本地网关构建与运行](local/BUILD.md)
 - [Web 聊天执行器](web/chat-executor.md)
 - [Web 消息加载与增量同步](web/message-sync.md)

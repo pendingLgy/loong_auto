@@ -19,7 +19,11 @@ class CloudApplication:
 
 def main() -> None:
     try:
-        CloudApplication(host="127.0.0.1",port=9527).run()
+        CloudApplication(host="127.0.0.1", port=9527).run()
     except Exception as exc:
         log_exception(exc, "云端服务启动或运行失败")
         raise SystemExit(1) from None
+
+
+if __name__ == "__main__":
+    main()

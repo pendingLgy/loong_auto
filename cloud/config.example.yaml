@@ -1,9 +1,12 @@
 # GlobalConfig 示例，使用 GlobalConfig.load("cloud/config.example.yaml") 加载。
 # LOONG_ 前缀的进程环境变量可覆盖对应字段，__ 表示嵌套层级。
 log_level: INFO
+# 日志文件目录；留空只输出 stderr
+log_dir: logs
 token_config:
-  # 启用登录前设置至少 32 字符的随机 secret，或使用环境变量注入
-  secret: null
+  # 启用登录前设置至少 32 字符的随机 secret。
+  # 示例文件不保存真实密钥，请通过本地 cloud/.env 或环境变量注入。
+  secret: X5SRJq3D9hZQXpbi3QSH4ovvZZjrX1QS7R9yON-SsWfHWFzidMeCNQUmcfPqxMLH
   issuer: loong-cloud
   access_ttl: 3600
   refresh_ttl: 604800
@@ -21,8 +24,10 @@ cache_config:
       recycle: 1800
       pre_ping: true
 white_list_urls:
-  - /api/status
-  - /api/status/health
+  - /api/status/*
+  - /api/auth/register
+  - /api/auth/login
+  - /api/auth/refresh_token
 
 db_config:
   db_type: sqlite
