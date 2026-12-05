@@ -7,7 +7,6 @@ from dotenv import dotenv_values
 from pydantic import BaseModel, ConfigDict, Field
 
 from loong_local.config.config_db import DatabaseConfig
-from loong_local.config.config_gateway import GatewayConfig
 
 ENV_PREFIX = "LOONG_"
 ENV_NESTED_DELIMITER = "__"
@@ -17,6 +16,14 @@ class GlobalConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = Field(default="INFO", description="日志level")
+    log_dir: str | None = Field(default=None, description="日志文件目录；为空时只输出到 stderr")
+
+    cloud_url: str = Field(default="http://127.0.0.1:9527")
+    timeout: float = Field(default=180, gt=0)
+
+    white_list_urls: list[str] = Field(default_factory=list, description="URL 白名单")
+    allowed_origins: list[str] = Field(default_factory=list, description="origin 白名单")
+    allowed_hosts: list[str] = Field(default_factory=list, description="host 白名单")
 
     enable_security_token: bool = Field(default=False, description="是否开启token校验")
     enable_summary: bool = Field(
@@ -25,7 +32,6 @@ class GlobalConfig(BaseModel):
     )
     security_token: str = Field(default="", description="本地网关访问令牌；为空时启动生成随机令牌")
 
-    gateway_config: GatewayConfig = Field(default_factory=GatewayConfig, description="gateway配置")
     db_config: DatabaseConfig = Field(default_factory=DatabaseConfig, description="DB配置")
 
     @classmethod

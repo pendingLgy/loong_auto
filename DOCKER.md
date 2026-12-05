@@ -46,97 +46,12 @@ http://localhost:9527/api/status/health
 
 ```powershell
 docker compose down
+docker compose up -d --build loong_cloud
 # 强制重新构建image再重启
 docker compose up -d --build --force-recreate loong_cloud
 # 强制重启
 docker compose up -d --force-recreate loong_cloud
 ```
-
-保留数据卷的情况下重新构建：
-
-```powershell
-docker compose up -d --build
-```
-
-删除数据卷：
-
-```powershell
-docker compose down -v
-```
-
-## 数据持久化
-
-根目录 Compose 使用命名卷：
-
-```text
-loong-cloud_cloud-data -> /data
-```
-
-包含：
-
-```text
-/data/loong-cloud.db
-/data/loong-cache.db
-/data/logs/loong-cloud.log
-```
-
-容器重建不会删除该卷。
-
-## 启动命令
-
-Dockerfile 中直接保留换行后的启动命令：
-
-```dockerfile
-CMD ["sh", "-c", "mkdir -p \"${UVICORN_LOG_DIR}\" && \
-exec /app/.venv/bin/python -m loong_cloud \
-  --host \"${UVICORN_HOST}\" \
-  --port \"${UVICORN_PORT}\" \
-  --workers \"${UVICORN_WORKERS}\" \
-  --log-level \"${UVICORN_LOG_LEVEL}\" \
-  >> \"${UVICORN_LOG_DIR}/uvicorn.log\" 2>&1"]
-```
-
-运行镜像直接使用打包好的 `.venv`，不再需要 `uv`、`pyproject.toml` 或 workspace 元数据。
-
-## Uvicorn 环境变量
-
-| 环境变量 | 默认值 |
-| --- | --- |
-| `UVICORN_HOST` | `0.0.0.0` |
-| `UVICORN_PORT` | `8000` |
-| `UVICORN_WORKERS` | `1` |
-| `UVICORN_LOG_LEVEL` | `info` |
-| `UVICORN_LOG_DIR` | `/data/logs` |
-
-## 应用配置环境变量
-
-`create_app()` 优先读取：
-
-| 环境变量 | 默认值 |
-| --- | --- |
-| `CLOUD_CONFIG_PATH` | `/app/cloud/.env` |
-| `CLOUD_SUPPLIER_PATH` | `/app/cloud/default_models.yaml` |
-
-没有设置时，才回退到原来的 `--path` / `--supplier` 命令行解析。
-
-`cloud/.env` 中的相对路径以 `/data` 为工作目录：
-
-```text
-loong-cloud.db
-loong-cache.db
-logs/
-```
-
-分别对应：
-
-```text
-/data/loong-cloud.db
-/data/loong-cache.db
-/data/logs/loong-cloud.log
-/data/logs/uvicorn.log
-```
-
-其中 `uvicorn.log` 保存 Uvicorn 启动和访问日志，`loong-cloud.log` 保存应用日志。
 
 当前 SSE 使用进程内 EventSession，建议保持 `UVICORN_WORKERS=1`。
 

@@ -5,15 +5,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-# 登录、注册与健康检查不要求用户身份。
-EXEMPT_PREFIXES = (
-    "/api/health",
-    "/api/cloud/common",
-)
-
-
-def _is_exempt(path: str) -> bool:
-    return any(path == prefix or path.startswith(f"{prefix}/") for prefix in EXEMPT_PREFIXES)
+from loong_contracts.utils.ant_url import CompiledUrlMatcher
 
 
 class UserTokenMiddleware:
@@ -23,11 +15,16 @@ class UserTokenMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or _is_exempt(scope["path"]):
+        if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
         request = Request(scope)
+
+        matcher: CompiledUrlMatcher = request.app.state.white_url_matcher
+        if matcher.match(scope["path"]):
+            await self.app(scope, receive, send)
+            return
 
         user_token = request.headers.get("x-user-token", "").strip()
         if not user_token:

@@ -13,6 +13,9 @@ import httpx
 from fastapi import FastAPI
 from loguru import logger
 from loong_cloud_client import CloudClient
+from loong_contracts.utils.ant_url import CompiledUrlMatcher
+from loong_contracts.utils.ip_matcher import IpMatcher
+from loong_contracts.utils.origin_matcher import OriginMatcher
 from loong_contracts.utils.uuid_util import identifier
 
 from loong_local.api import router
@@ -48,16 +51,18 @@ def _get_path() -> str:
         print(f"错误: 配置文件路径不存在 -> {path.resolve()}", file=sys.stderr, flush=True)
         raise SystemExit(1)
 
-    print(f"LOONG_LOCAL_CONFIG_PATH:{config_path}",flush=True)
     return str(path.resolve())
 
 
 def create_app() -> FastAPI:
     config_path = _get_path()
     global_config = GlobalConfig.load(config_path)
+
+    configure_logging(global_config.log_level, global_config.log_dir)
+    logger.info("loading env:{}", config_path)
+
     security_token, server_token_source = resolve_server_token(global_config.security_token)
 
-    configure_logging(global_config.log_level)
     load_tables(global_config.db_config.table_prefix)
 
     sqlite_db = AsyncSqliteDB(sqlite_config=global_config.db_config)
@@ -86,7 +91,12 @@ def create_app() -> FastAPI:
             except Exception as exc:
                 log_exception(exc, "关闭数据库失败")
 
-    app = FastAPI(title="Loong Local Gateway", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="Loong Local Gateway", version="0.1.0", lifespan=lifespan,
+                  docs_url="/api/docs", redoc_url="/api/redoc", openapi_url="/api/openapi.json",
+                  swagger_ui_oauth2_redirect_url="/api/docs/oauth2-redirect")
+
+    app.state.white_url_matcher = CompiledUrlMatcher(global_config.white_list_urls)
+    app.state.ip_matcher = IpMatcher(global_config.allowed_hosts)
 
     app.state.client_id = identifier()  # init client_id for start
     app.state.global_config = global_config
@@ -95,7 +105,7 @@ def create_app() -> FastAPI:
 
     app.state.container = ApplicationContainer(
         db=sqlite_db,
-        gateway_config=global_config.gateway_config,
+        global_config=global_config,
         service_targets=SERVICE_TARGETS,
         wire_targets=WIRE_TARGETS)
 
@@ -112,8 +122,8 @@ def create_app() -> FastAPI:
     )
 
     app.state.cloud_client = CloudClient(httpx.AsyncClient(
-        base_url=global_config.gateway_config.cloud_url,
-        timeout=global_config.gateway_config.timeout,
+        base_url=global_config.cloud_url,
+        timeout=global_config.timeout,
         follow_redirects=False, trust_env=False,
     ))
 

@@ -7,7 +7,7 @@ from typing import Annotated, get_args, get_origin, get_type_hints
 
 from dependency_injector import containers, providers
 
-from loong_local.config.config_gateway import GatewayConfig
+from loong_local.config.config_global import GlobalConfig
 from loong_local.db.sqlite_db import AsyncSqliteDB
 
 
@@ -87,13 +87,13 @@ class ApplicationContainer(containers.DynamicContainer):
     def __init__(
             self,
             db: AsyncSqliteDB,
-            gateway_config: GatewayConfig,
+            global_config: GlobalConfig,
             service_targets: Sequence[str | tuple[str, str]] | None = None,
             wire_targets: Sequence[str] | None = None,
     ):
         super().__init__()
 
-        self.gateway_config = gateway_config
+        self.global_config = global_config
         self.db = db
 
         # self.set_provider("global_config", providers.Object(gateway_config))
@@ -102,7 +102,7 @@ class ApplicationContainer(containers.DynamicContainer):
 
         available_resources = {
             "db": self.db,
-            "gateway_config": self.gateway_config,
+            "global_config": self.global_config,
         }
 
         if service_targets:

@@ -12,9 +12,6 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from loong_local.core.context import SSEContext
 from loong_local.service.session_config_service import SessionConfigService
 
-# 需要会话配置才能访问的业务路径。
-SESSION_PATH_PREFIXES = ("/message", "/sse")
-
 
 class SessionMiddleware:
     def __init__(self, app: ASGIApp, session_config_service: SessionConfigService):

@@ -177,7 +177,7 @@ Python 使用 uv workspace 管理，根 `pyproject.toml` 统一约束版本，�
 - [技术栈](docs/technology-stack.md)
 - [工程模块结构](docs/project-structure.md)
 - [云端构建与运行](cloud/BUILD.md)
-- [云端 Docker 部署](DOCKER.md)
+- [Docker 部署](DOCKER.md)
 - [本地网关构建与运行](local/BUILD.md)
 - [Web 聊天执行器](web/chat-executor.md)
 - [Web 消息加载与增量同步](web/message-sync.md)

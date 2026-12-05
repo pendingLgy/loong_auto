@@ -78,3 +78,5 @@ local 使用 dependency-injector 的 ApplicationContainer，容器保存在 app.
 替换数据库可在仓库服务首次解析前执行 container.db.override(providers.Object(database))。测试或自定义装配还可替换 approval_store 和 cloud_client Provider。本次仅补充依赖声明，未运行 uv sync 或修改锁文件。
 
 可执行文件构建见 [BUILD_EXECUTABLE.md](BUILD_EXECUTABLE.md)。
+
+Docker 部署见 [DOCKER.md](../DOCKER.md)。

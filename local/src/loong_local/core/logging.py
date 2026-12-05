@@ -2,6 +2,7 @@
 
 import sys
 import traceback
+from pathlib import Path
 
 from loguru import logger
 
@@ -29,7 +30,7 @@ def custom_format(record):
 
     return fmt
 
-def configure_logging(level: str = "INFO") -> None:
+def configure_logging(level: str = "INFO", log_dir: str | None = None) -> None:
 
     logger.configure(extra={"request_id": "-", "request_date": "-"})
     logger.remove()
@@ -39,6 +40,18 @@ def configure_logging(level: str = "INFO") -> None:
                diagnose=False,
                format=custom_format)
 
+    if log_dir:
+        log_path = Path(log_dir)
+        log_path.mkdir(parents=True, exist_ok=True)
+        logger.add(log_path / "loong-cloud.log",
+                   level=level,
+                   backtrace=False,
+                   diagnose=False,
+                   format=custom_format,
+                   encoding="utf-8",
+                   rotation="50 MB",
+                   retention="14 days",
+                   enqueue=True)
 
 def log_exception(exc: BaseException, message: str, **context) -> None:
     # 不打印异常原文、源代码行或局部变量：供应商错误和校验异常可能包含秘密。

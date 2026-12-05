@@ -1,40 +1,40 @@
-# 本地网关配置示例；LOCAL_ 环境变量优先于此文件。
-# 相对路径以启动工作目录为基准。
 log_level: INFO
+log_dir: logs
+
 enable_security_token: true
 enable_summary: true
-# 留空时启动生成随机令牌
-security_token: ""
+security_token: feEVnpc9LrPfEWjswTzXz3FAaPKLWwZqrp08aLlvF10
 
-gateway_config:
-  host: 127.0.0.1
-  port: 9528
-  cloud_url: http://127.0.0.1:9527
-  workspace: .
-  workspace_mode: read_only
-  log_path: local/logs/gateway.log
-  timeout: 180
-  connect_timeout: 10
-  sse_read_timeout: 60
-  heartbeat_interval: 15
-  allowed_origins:
-    - http://localhost:5173
-    - http://127.0.0.1:5173
-  allowed_hosts:
-    - localhost
-    - 127.0.0.1
+#cloud_url: http://127.0.0.1:9527
+# docker deploy, must be same networks
+cloud_url: http://loong_cloud:8000
+timeout: 180.0
+
+white_list_urls:
+  - /api/status/*
+  - /api/health
+  - /api/cloud/common/api/status/*
+  - /api/cloud/common/api/auth/register
+  - /api/cloud/common/api/auth/login
+  - /api/cloud/common/api/auth/refresh_token
+
+allowed_origins:
+- http://localhost:5173
+- http://127.0.0.1:5173
+allowed_hosts:
+- 127.0.0.1
 
 db_config:
   table_prefix: local_
   sqlite:
-    database: local/data/gateway.sqlite3
+    database: loong-local.db
     print_sql: false
     timeout: 10.0
-    isolation_level: ""
+    isolation_level: ''
     check_same_thread: false
   pool:
     size: 5
     max_overflow: 10
-    timeout: 30
+    timeout: 30.0
     recycle: 1800
     pre_ping: true

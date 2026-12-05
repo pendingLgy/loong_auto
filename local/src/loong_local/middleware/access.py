@@ -5,6 +5,9 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from loong_contracts.utils.ant_url import CompiledUrlMatcher
+from loong_contracts.utils.ip_matcher import IpMatcher
+
 
 class LocalAccessMiddleware:
     def __init__(self, app: ASGIApp, allowed_hosts: list[str]):
@@ -14,10 +17,16 @@ class LocalAccessMiddleware:
         if scope["type"] == "http":
             request = Request(scope)
 
-            if request.url.hostname not in self.allowed_hosts:
+            ip_matcher: IpMatcher = request.app.state.ip_matcher
+            if not ip_matcher.match(request.url.hostname):
                 body = Response.fail(request, code=status.HTTP_400_BAD_REQUEST, msg="不允许的 Host")
                 response = JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content=body.model_dump(mode="json"))
                 await response(scope, receive, send)
+                return
+
+            matcher: CompiledUrlMatcher = request.app.state.white_url_matcher
+            if matcher.match(scope["path"]):
+                await self.app(scope, receive, send)
                 return
 
             if request.app.state.enable_security_token:
