@@ -27,6 +27,7 @@ COPY --from=builder /app/cloud/config.example.yaml /data/config/config.example.y
 COPY --from=builder /app/cloud/default_models.yaml /data/config/default_models.yaml
 
 ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
     PATH="/app/.venv/bin:${PATH}" \
     PYTHONPATH="/app/cloud/src/loong_cloud:/app/cloud/src" \
     UVICORN_HOST=0.0.0.0 \

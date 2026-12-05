@@ -3,9 +3,10 @@
 import json
 
 DEFAULT_PUBLIC_PATHS = [
-    "/api/auth/login", "/api/auth/register",
-    "/api/auth/refresh_token",
-    "/api/status", "/api/status/health",
+    "/api/status/info",
+    "/api/status/health",
+    "/api/health",
+    "/api/cloud/common",
     # "/api/docs", "/api/redoc","/api/openapi.json", "/api/docs/oauth2-redirect",
 ]
 

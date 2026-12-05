@@ -19,6 +19,7 @@ from loong_cloud.exception_handler import register_exception_handlers
 from loong_cloud.install_setting import SERVICE_TARGETS, WIRE_TARGETS
 from loong_cloud.middleware.loading_middleware import loading_middleware
 from loong_cloud.schema import load_tables
+from loong_contracts.utils.ant_url import CompiledUrlMatcher
 
 
 def _parse_cli_args() -> tuple[str, str]:
@@ -47,18 +48,17 @@ def _parse_cli_args() -> tuple[str, str]:
 
 def create_app() -> FastAPI:
     config_path, supplier_path = _parse_cli_args()
+    global_config = GlobalConfig.load(config_path)
+
+    configure_logging(global_config.log_level, global_config.log_dir)
+    logger.info("loading env:{} supplier:{}", config_path, supplier_path)
 
     supplier: ModelSupplier = load_supplier(supplier_path)
     if not supplier.providers:
         print("错误: 模型供应商为空")
         SystemExit(1)
 
-    global_config = GlobalConfig.load(config_path)
-
-    configure_logging(global_config.log_level, global_config.log_dir)
     load_tables(global_config.db_config.table_prefix)
-
-    logger.info("loading env:{} supplier:{}",config_path, supplier_path)
 
     db_proxy = AsyncDatabaseProxy(global_config.db_config)
     cache_proxy = CacheProxy(global_config.cache_config)
@@ -93,6 +93,7 @@ def create_app() -> FastAPI:
                   docs_url="/api/docs", redoc_url="/api/redoc", openapi_url="/api/openapi.json",
                   swagger_ui_oauth2_redirect_url="/api/docs/oauth2-redirect")
 
+    app.state.white_url_matcher = CompiledUrlMatcher(global_config.white_list_urls)
     app.state.supplier = supplier
 
     container = ApplicationContainer(

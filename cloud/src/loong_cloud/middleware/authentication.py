@@ -12,15 +12,14 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from loong_cloud.storage.token_service import TokenService
 from loong_cloud.storage.user_store import UserStore
+from loong_contracts.utils.ant_url import CompiledUrlMatcher
 
 
 class AuthenticationMiddleware:
-    def __init__(self, app: ASGIApp, public_paths: list[str], token_service: TokenService, user_store: UserStore):
+    def __init__(self, app: ASGIApp, token_service: TokenService, user_store: UserStore):
         self.app = app
         self.token_service = token_service
         self.user_store = user_store
-        self.public_paths = frozenset(public_paths)
-        self._public_path_patterns = tuple(re.compile(translate(path)) for path in self.public_paths)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -28,7 +27,8 @@ class AuthenticationMiddleware:
             return
         request = Request(scope)
 
-        if any(pattern.fullmatch(scope["path"]) for pattern in self._public_path_patterns):
+        matcher:CompiledUrlMatcher = request.app.state.white_url_matcher
+        if matcher.match(scope["path"]):
             await self.app(scope, receive, send)
             return
 

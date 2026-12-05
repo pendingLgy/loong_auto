@@ -49,7 +49,7 @@ def configure_logging(level: str = "INFO", log_dir: str | None = None) -> None:
                    diagnose=False,
                    format=custom_format,
                    encoding="utf-8",
-                   rotation="10 MB",
+                   rotation="50 MB",
                    retention="14 days",
                    enqueue=True)
 
