@@ -25,7 +25,7 @@ export interface ApiConfig extends HttpClientConfig {
 }
 
 export const DEFAULT_API_CONFIG: ApiConfig = {
-  baseUrl: "http://127.0.0.1:9528",
+  baseUrl: "",
   timeoutMs: 5_000,
 };
 

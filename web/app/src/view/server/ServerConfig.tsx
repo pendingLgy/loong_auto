@@ -39,8 +39,8 @@ export function ServerConfig(props: ParentProps) {
     clearConnectionFailedFunc();
   };
 
-  const save = async (url: string, token: string) => {
-    const ok = await saveAndConnectFunc(url, token);
+  const save = async (token: string) => {
+    const ok = await saveAndConnectFunc(token);
     if (ok) setOpenSeverConfig(false);
     return ok;
   };
@@ -70,17 +70,16 @@ export interface ServerConfigDialogProps {
   checking: Accessor<boolean>;
   closable: Accessor<boolean>;
   onClose: () => void;
-  onTest: (url: string, token: string) => Promise<boolean>;
-  onSave: (url: string, token: string) => Promise<boolean>;
+  onTest: (token: string) => Promise<boolean>;
+  onSave: (token: string) => Promise<boolean>;
 }
 
 
 /** 本地网关配置弹窗。 */
 export function ServerConfigDialog(props: ServerConfigDialogProps) {
-  const {locale, t} = useLocaleContext();
-  const {serverUrl, serverSecurityToken} = useServerContext();
+  const {t} = useLocaleContext();
+  const {serverSecurityToken} = useServerContext();
 
-  const [url, setUrl] = createSignal(serverUrl);
   const [token, setToken] = createSignal(serverSecurityToken);
   const [error, setError] = createSignal("");
   const [message, setMessage] = createSignal("");
@@ -89,11 +88,11 @@ export function ServerConfigDialog(props: ServerConfigDialogProps) {
     setError("");
     setMessage(t("server.config.checking", "正在检查连接…"));
     try {
-      const ok = await props.onTest(url().trim(), token().trim());
+      const ok = await props.onTest(token().trim());
       setMessage(ok
         ? t("server.config.success", "连接成功")
-        : t("server.config.failed", "连接失败，请检查客户端地址或访问令牌"));
-      if (!ok) setError(t("server.config.failed", "连接失败，请检查客户端地址或访问令牌"));
+        : t("server.config.failed", "连接失败，请检查同源服务或访问令牌"));
+      if (!ok) setError(t("server.config.failed", "连接失败，请检查同源服务或访问令牌"));
     } catch (reason) {
       setMessage("");
       setError(toErrorMessage(reason));
@@ -104,7 +103,7 @@ export function ServerConfigDialog(props: ServerConfigDialogProps) {
     setError("");
     setMessage("");
     try {
-      const ok = await props.onSave(url().trim(), token().trim());
+      const ok = await props.onSave(token().trim());
       if (!ok) {
         setError(t("server.config.saveFailed", "连接失败，无法保存客户端配置"));
       }
@@ -156,20 +155,6 @@ export function ServerConfigDialog(props: ServerConfigDialogProps) {
               void save();
             }}
           >
-            <label class="grid gap-1.5">
-              <span class="text-[13px] font-medium text-slate-700 dark:text-slate-200">
-                {t("server.config.url", "客户端地址")}
-              </span>
-              <input
-                value={url()}
-                onInput={(event) => setUrl(event.currentTarget.value)}
-                placeholder="http://127.0.0.1:9528"
-                autocomplete="url"
-                aria-invalid={error() ? "true" : "false"}
-                class="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 aria-invalid:border-red-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              />
-            </label>
-
             <label class="grid gap-1.5">
               <span class="text-[13px] font-medium text-slate-700 dark:text-slate-200">
                 {t("server.config.token", "访问令牌")}

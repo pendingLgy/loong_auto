@@ -58,7 +58,7 @@ Locale → HttpClient → Global → IndexView → Server → Login → Layout �
 - `store` 中写入浏览器的对象字段统一使用下划线命名。
 - `loong.web.layout`：`left_width`、`right_width`、`left_open`、`right_open`。
 - `loong.web.auth`：`access_token`、`refresh_token`、`token_type`、`expires_in`、`user`、`user_token`。
-- `loong.web.server-config`：`url`、`security_token`。
+- `loong.web.server-config`：`security_token`；网关地址固定为同源。
 - 旧版驼峰字段数据不兼容，不做迁移；缺失字段使用默认值。
 
 ## 请求与国际化

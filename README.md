@@ -141,6 +141,21 @@ bun run dev:web
 
 `dev:web` 会先构建 `@loong/web-api`，再启动 Vite 开发服务器。
 
+生产构建由同源 Node 静态服务器托管 Web 产物，并把 `/api` 转发到本地网关：
+
+```powershell
+npm run build:serve
+powershell -ExecutionPolicy Bypass -File web/app/scripts/serve-app.ps1
+```
+
+或使用内置启动脚本：
+
+```powershell
+npm run serve:app
+```
+
+说明见 [Web 同源静态服务](web/app/STATIC_SERVER.md)。
+
 ### 6. 测试
 
 ```powershell

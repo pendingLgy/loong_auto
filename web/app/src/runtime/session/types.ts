@@ -81,7 +81,6 @@ export interface ChatIdentity {
 
 export interface ChatExecutorOptions {
   apiClient: () => ApiClient;
-  serverUrl: () => string;
   headers?: () => HeadersInit;
   identity: () => ChatIdentity;
   onError?: (message: string) => void;

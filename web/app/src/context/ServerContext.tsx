@@ -8,7 +8,6 @@ import {clearAuthSession} from "../store/auth";
 
 import {
   clearServerConfig,
-  DEFAULT_SERVER_URL,
   readServerConfig,
   saveServerConfig,
 } from "../store/server";
@@ -25,8 +24,8 @@ export interface ServerContextValue {
   serverConnectionFailed: Accessor<boolean>;
   clearConnectionFailedFunc: () => void;
   checkConnectionFunc: () => Promise<boolean>;
-  testConnectionFunc: (url: string, token: string) => Promise<boolean>;
-  saveAndConnectFunc: (url: string, token: string) => Promise<boolean>;
+  testConnectionFunc: (token: string) => Promise<boolean>;
+  saveAndConnectFunc: (token: string) => Promise<boolean>;
   disconnectServerFunc: () => void;
   serverSessionExpired: Accessor<boolean>;
   serverApiClient: Accessor<ReturnType<typeof createWrappedApiClient>>;
@@ -42,9 +41,10 @@ const serverCtx = createSimpleContext<ServerContextValue>({
     const initial = readServerConfig();
 
     const [ready, setReady] = createSignal(false);
-    const [serverUrl, setServerUrl] = createSignal(initial?.url ?? DEFAULT_SERVER_URL);
+    const serverUrl = () => window.location.origin;
     const [serverSecurityToken, setServerSecurityToken] = createSignal(initial?.security_token ?? "");
-    const [serverConfigured, setServerConfigured] = createSignal(initial !== null);
+    // 同源部署下服务地址固定为当前页面；是否连通由健康检查决定。
+    const [serverConfigured, setServerConfigured] = createSignal(false);
     const [serverConnected, setServerConnected] = createSignal(false);
     const [serverChecking, setServerChecking] = createSignal(false);
     const [serverConnectionFailed, setServerConnectionFailed] = createSignal(false);
@@ -74,12 +74,12 @@ const serverCtx = createSimpleContext<ServerContextValue>({
       }),
     );
 
-    const testConnectionFunc = async (url: string, token: string): Promise<boolean> => {
+    const testConnectionFunc = async (token: string): Promise<boolean> => {
       const prevConfig = baseConfig();
       setServerChecking(true);
       await setBaseConfig({
         ...prevConfig,
-        baseUrl: url,
+        baseUrl: "",
         securityToken: token,
         locale: locale(),
         translate: t,
@@ -101,20 +101,18 @@ const serverCtx = createSimpleContext<ServerContextValue>({
     };
 
     const checkConnectionFunc = async (): Promise<boolean> => {
-      if (!serverConfigured()) return false;
       try {
-        return await testConnectionFunc(serverUrl(), serverSecurityToken());
+        return await testConnectionFunc(serverSecurityToken());
       } catch {
         setServerConnectionFailed(true);
         return false;
       }
     };
 
-    const saveAndConnectFunc = async (url: string, token: string): Promise<boolean> => {
-      const ok = await testConnectionFunc(url, token);
+    const saveAndConnectFunc = async (token: string): Promise<boolean> => {
+      const ok = await testConnectionFunc(token);
       if (!ok) return false;
-      const saved = saveServerConfig({url, security_token: token});
-      setServerUrl(saved.url);
+      const saved = saveServerConfig({security_token: token});
       setServerSecurityToken(saved.security_token);
       setServerConfigured(true);
       setServerConnectionFailed(false);
@@ -123,7 +121,6 @@ const serverCtx = createSimpleContext<ServerContextValue>({
 
     const disconnectServerFunc = (): void => {
       clearServerConfig();
-      setServerUrl(DEFAULT_SERVER_URL);
       setServerSecurityToken("");
       setServerConfigured(false);
       setServerConnected(false);

@@ -6,7 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:app": "bun run --filter=@loong/web-api build && vite build",
+    "build:serve": "bun run build:app",
     "preview": "vite preview",
+    "serve:app": "node server.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

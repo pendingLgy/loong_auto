@@ -312,8 +312,8 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
 
   const connect = () => {
     if (connection) return;
-    const url = new URL("/api/cloud/sse/subscribe", options.serverUrl());
-    url.searchParams.set("clientId", clientId);
+    const query = new URLSearchParams({clientId});
+    const url = `/api/cloud/sse/subscribe?${query.toString()}`;
 
     const current: Connection = {
       sse: {close: () => undefined, closed: () => false},
@@ -327,7 +327,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     }, CONNECT_TIMEOUT_MS);
 
     const sse = createSseEventConnection({
-      url: url.toString(),
+      url,
       headers,
       onOpen: () => {
         clearHandshakeTimer(current);

@@ -59,10 +59,14 @@
     }
   },
   "scripts": {
-    "dev:web": "bun run --filter '@loong/web-api' build && bun run --filter '@loong/web' dev",
-    "build:web": "bun run --filter '@loong/web-api' build && bun run --filter '@loong/web' build",
-    "typecheck": "bun run --filter '@loong/web' typecheck && bun run --filter '@loong/web-api' typecheck && bun run --filter '@loong/ui' typecheck",
-    "dev:ui": "bun run --filter '@loong/ui' dev",
-    "build:api": "bun run --filter '@loong/web-api' build"
+    "dev:web": "bun run --filter=@loong/web-api build && bun run --filter=@loong/web dev",
+    "build:web": "bun run --filter=@loong/web-api build && bun run --filter=@loong/web build",
+    "typecheck": "bun run --filter=@loong/web typecheck && bun run --filter=@loong/web-api typecheck && bun run --filter=@loong/ui typecheck",
+    "dev:ui": "bun run --filter=@loong/ui dev",
+    "build:api": "bun run --filter=@loong/web-api build",
+    "build:app": "bun run --filter=@loong/web-api build && bun run --filter=@loong/web build",
+    "build:serve": "bun run build:app",
+    "serve:app": "node web/app/server.mjs",
+    "start:web": "bun run --filter=@loong/web serve"
   }
 }

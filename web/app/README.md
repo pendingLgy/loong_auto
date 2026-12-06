@@ -7,7 +7,7 @@
 - 左、中、右三栏布局；
 - 左右栏可折叠；
 - 左右栏宽度可拖动，并持久化；
-- 服务器配置、健康检查与测试连接；
+- 同源网关健康检查与访问令牌配置；
 - 服务器信息下拉面板；
 - 中文 fallback / 英文词典国际化；
 - Light / Dark 主题切换。
@@ -34,11 +34,13 @@ bun run dev
 http://127.0.0.1:5173
 ```
 
-`/api` 代理到：
+前端统一请求相对路径 `/api/...`，开发期由 Vite 代理：
 
 ```text
-http://127.0.0.1:9528
+/api -> http://127.0.0.1:9528
 ```
+
+可通过 `VITE_API_PROXY_TARGET` 覆盖目标。
 
 ## 构建
 
@@ -53,6 +55,24 @@ bun run build:web
 web/app/dist
 ```
 
+## 生产运行
+
+同源静态服务器托管 `dist/` 并转发 `/api`：
+
+```powershell
+cd web/app
+$env:API_TARGET = "http://127.0.0.1:9528"
+node server.mjs
+```
+
+访问：
+
+```text
+http://127.0.0.1:4173
+```
+
+完整说明见 [STATIC_SERVER.md](STATIC_SERVER.md)。
+
 ## 目录
 
 ```text
@@ -60,6 +80,7 @@ web/app/
 ├── package.json
 ├── index.html
 ├── vite.config.ts
+├── server.mjs
 ├── tsconfig.json
 └── src/
     ├── App.tsx
@@ -130,4 +151,5 @@ bun run build:web
 
 - [AGENTS.md](AGENTS.md)
 - [BUILD.md](BUILD.md)
+- [STATIC_SERVER.md](STATIC_SERVER.md)
 - [../AGENTS.md](../AGENTS.md)

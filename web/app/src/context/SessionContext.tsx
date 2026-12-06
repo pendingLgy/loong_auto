@@ -28,12 +28,11 @@ const sessionCtx = createSimpleContext<SessionContextValue>({
   name: "SessionContext",
   gate: true,
   init: () => {
-    const {serverApiClient, serverUrl} = useServerContext();
+    const {serverApiClient} = useServerContext();
     const {loginUser} = useLoginContext();
 
     const sessionChatExecutor = createChatExecutor({
       apiClient: () => serverApiClient(),
-      serverUrl: () => serverUrl(),
       identity: () => {
         const user = loginUser();
         return {tenant_id: user?.tenant_id ?? "", user_id: user?.id ?? ""};
@@ -41,9 +40,7 @@ const sessionCtx = createSimpleContext<SessionContextValue>({
       headers: () => {
         const auth = readAuthSession();
         const config = readServerConfig();
-        const headers: Record<string, string> = {
-          Origin: window.location.origin,
-        };
+        const headers: Record<string, string> = {};
         if (auth?.access_token) headers.Authorization = `Bearer ${auth.access_token}`;
         if (auth?.user_token) headers["X-User-Token"] = auth.user_token;
         if (config?.security_token) headers["X-Security-Token"] = config.security_token;

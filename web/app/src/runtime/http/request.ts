@@ -49,13 +49,15 @@ function buildUrl(
   path: string,
   query?: HttpRequestOptions["query"],
 ): string {
-  const url = new URL(path, baseUrl);
+  // 同源部署时 baseUrl 为空，直接使用 /api/... 相对路径，
+  // 由浏览器交给当前页面的静态服务器或 Vite 代理处理。
+  const target = baseUrl ? new URL(path, baseUrl) : new URL(path, window.location.origin);
   for (const [key, value] of Object.entries(query ?? {})) {
     if (value !== undefined && value !== null) {
-      url.searchParams.set(key, String(value));
+      target.searchParams.set(key, String(value));
     }
   }
-  return url.toString();
+  return baseUrl ? target.toString() : `${target.pathname}${target.search}`;
 }
 
 function isBodyInit(value: unknown): value is BodyInit {

@@ -122,7 +122,7 @@ web/
 - `GlobalContext`：主题模式。
 - `LayoutContext`：左右栏宽度、展开状态、拖动事件。
 - `LocaleContext`：语言状态、词典与翻译。
-- `ServerContext`：服务器地址、健康检查、配置弹窗与测试连接。
+- `ServerContext`：同源网关健康检查、访问令牌、配置弹窗与测试连接。
 - `LoginContext`：登录状态与用户信息。
 - `SessionContext`：会话列表、当前会话、创建与切换。
 - `SideNavContext`：侧边栏会话分组、固定与展开状态。

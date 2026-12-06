@@ -30,7 +30,7 @@ export interface ComposePromptEditProps {
 
 /** 会话输入区：加载已启用模型并挂载模型 / thinking 选择。 */
 export function ComposePromptEdit(props: ComposePromptEditProps) {
-  const {serverApiClient, serverUrl} = useServerContext();
+  const {serverApiClient} = useServerContext();
   const {loginUser} = useLoginContext();
   const {sessionChatExecutor, sessionOpenFunc, refreshWorkSpaceFunc} = useSessionContext();
   const {t} = useLocaleContext();
