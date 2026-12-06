@@ -53,21 +53,18 @@ def _get_path() -> str:
 
 
 def _get_exe_config_path() -> str:
-    """exe 模式必须通过 --config 指定配置文件。"""
-    configured = os.getenv("LOONG_LOCAL_CONFIG_PATH")
-    if not configured:
+    """exe 模式读取当前工作目录下的 config.yaml。"""
+    path = Path.cwd() / "config.yaml"
+    if not path.is_file():
         print(
-            "错误: exe 模式必须通过 --config 指定配置文件",
+            f"错误: 工作目录中未找到 config.yaml -> {path}",
             file=sys.stderr,
             flush=True,
         )
         raise SystemExit(1)
 
-    path = Path(configured).expanduser()
-    if not path.is_file():
-        print(f"错误: 配置文件路径不存在 -> {path}", file=sys.stderr, flush=True)
-        raise SystemExit(1)
-    return str(path.resolve())
+    resolved = str(path.resolve())
+    return resolved
 
 
 def _apply_runtime_data_dir(config: GlobalConfig, config_path: str) -> GlobalConfig:

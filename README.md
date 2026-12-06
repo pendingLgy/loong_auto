@@ -108,14 +108,29 @@ uv run --package loong-cloud python -m loong_cloud --path cloud/config.example.y
 
 ### 3. 配置并启动本地网关
 
+源码运行通过环境变量指定 YAML 配置：
+
 ```powershell
-Copy-Item local/.env.example local/.env
-uv run --package loong-local python -m loong_local --path local/.env
+$env:LOONG_LOCAL_CONFIG_PATH = "local/config.example.yaml"
+uv run --package loong-local python -m loong_local --run-mode uv
 ```
 
 本地网关默认只监听本机，cloud 需要单独启动。
 
-### 4. 启动 Web
+### 4. Windows 安装包
+
+Windows 安装向导使用 Inno Setup 构建，安装时选择工作目录，并释放：
+
+```text
+config.yaml
+uvicorn.yaml
+```
+
+安装程序会把 exe 和配置分离安装。启动快捷方式以工作目录为当前目录，exe 直接读取其中的 `config.yaml` 和 `uvicorn.yaml`。
+
+构建方式见 [本地网关安装包](local/INSTALLER.md)。
+
+### 5. 启动 Web
 
 需要 [Bun](https://bun.sh/)。
 
@@ -126,7 +141,7 @@ bun run dev:web
 
 `dev:web` 会先构建 `@loong/web-api`，再启动 Vite 开发服务器。
 
-### 5. 测试
+### 6. 测试
 
 ```powershell
 uv run --package loong-cloud python -m pytest cloud/tests -v
@@ -147,7 +162,7 @@ LOONG_TOKEN_CONFIG__ACCESS_TTL=3600
 LOONG_TOKEN_CONFIG__REFRESH_TTL=604800
 ```
 
-本地网关使用 `local/.env` 或 YAML 配置，支持 `LOCAL_` 环境变量。具体字段见 [本地网关构建与运行](local/BUILD.md)。
+本地网关使用 YAML 配置。exe 模式从当前工作目录读取 `config.yaml` 和 `uvicorn.yaml`，不需要额外参数；`uv` 模式读取 `LOONG_LOCAL_CONFIG_PATH`。具体字段见 [本地网关构建与运行](local/BUILD.md)。
 
 进程环境变量可覆盖文件配置。真实密钥、运行日志及数据库文件不应提交到仓库。
 
@@ -179,6 +194,7 @@ Python 使用 uv workspace 管理，根 `pyproject.toml` 统一约束版本，�
 - [云端构建与运行](cloud/BUILD.md)
 - [Docker 部署](DOCKER.md)
 - [本地网关构建与运行](local/BUILD.md)
+- [本地网关 Windows 安装包](local/INSTALLER.md)
 - [Web 聊天执行器](web/chat-executor.md)
 - [Web 消息加载与增量同步](web/message-sync.md)
 - [Web 工具调用 Loop](web/tool-loop.md)

@@ -60,11 +60,19 @@ uvicorn.yaml
 
 开始菜单和桌面快捷方式实际执行：
 
-```powershell
-loong-local.exe --run-mode exe --config "<工作目录>\config.yaml"
+```text
+工作目录 = <安装时选择的工作目录>
+loong-local.exe --run-mode exe
 ```
 
-因此 exe 使用安装时选择的工作目录配置。
+exe 直接读取当前工作目录下：
+
+```text
+config.yaml
+uvicorn.yaml
+```
+
+不需要额外指定配置文件。
 
 工作目录内容：
 
@@ -79,13 +87,14 @@ logs/
 
 ## 配置路径
 
-`--config` 会设置：
+exe 模式固定读取当前工作目录：
 
 ```text
-LOONG_LOCAL_CONFIG_PATH
+config.yaml
+uvicorn.yaml
 ```
 
-exe 模式下配置文件和运行数据都位于该配置文件所在目录。
+数据库和日志也写入当前工作目录。
 
 ## 安装目录
 
@@ -113,7 +122,7 @@ exe 模式下配置文件和运行数据都位于该配置文件所在目录。
 
 安装后如需修改工作目录：
 
-1. 修改快捷方式参数中的 `--config` 路径；
+1. 修改快捷方式的“起始位置”；
 2. 或重新运行安装程序并选择新的工作目录。
 
 工作目录中的旧配置和数据库不会被自动迁移。

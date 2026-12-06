@@ -20,11 +20,7 @@ UVICORN_CONFIG_NAME = "uvicorn.yaml"
 
 
 def _uvicorn_config_path() -> Path:
-    configured = os.getenv("LOONG_LOCAL_CONFIG_PATH")
-    if not configured:
-        print("错误: exe 模式必须通过 --config 指定配置文件", file=sys.stderr, flush=True)
-        raise SystemExit(1)
-    return Path(configured).expanduser().parent / UVICORN_CONFIG_NAME
+    return Path.cwd() / UVICORN_CONFIG_NAME
 
 
 def _load_uvicorn_config(defaults: dict[str, Any]) -> dict[str, Any]:
@@ -64,6 +60,8 @@ class LocalApplication:
     def __init__(self, uvicorn_args: list[str] | None = None, run_mode: str = "uv") -> None:
         self.uvicorn_args = list(uvicorn_args) if uvicorn_args else []
         self.run_mode = run_mode
+        os.environ["LOCAL_RUN_MODE"] = run_mode
+
         parsed_cli = self._parse_uvicorn_cli_options()
 
         defaults = {
@@ -139,12 +137,8 @@ def main() -> None:
     # exe 默认显式使用 exe 模式；源码/uv 启动默认 uv 模式。
     default_run_mode = "exe" if getattr(sys, "frozen", False) else "uv"
     parser.add_argument("--run-mode", choices=RUN_MODES, default=default_run_mode)
-    parser.add_argument("--config", default=None, help="配置文件路径")
     args, unknown = parser.parse_known_args()
     run_mode = _resolve_run_mode(args.run_mode)
-    os.environ["LOCAL_RUN_MODE"] = run_mode
 
-    if args.config:
-        os.environ["LOONG_LOCAL_CONFIG_PATH"] = str(Path(args.config).expanduser())
 
     LocalApplication(uvicorn_args=unknown, run_mode=run_mode).run()

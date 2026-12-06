@@ -37,11 +37,11 @@ Source: "uvicorn.yaml"; DestDir: "{code:GetWorkDir}"; DestName: "uvicorn.yaml"; 
 Name: "{code:GetWorkDir}"; Flags: uninsneveruninstall
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--run-mode exe --config ""{code:GetWorkDir}\config.yaml"""; WorkingDir: "{code:GetWorkDir}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--run-mode exe --config ""{code:GetWorkDir}\config.yaml"""; WorkingDir: "{code:GetWorkDir}"; Tasks: desktopicon
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--run-mode exe"; WorkingDir: "{code:GetWorkDir}"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--run-mode exe"; WorkingDir: "{code:GetWorkDir}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Parameters: "--run-mode exe --config ""{code:GetWorkDir}\config.yaml"""; WorkingDir: "{code:GetWorkDir}"; Description: "启动 {#MyAppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--run-mode exe"; WorkingDir: "{code:GetWorkDir}"; Description: "启动 {#MyAppName}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 var
@@ -53,7 +53,7 @@ begin
     wpSelectDir,
     '选择工作目录',
     '配置、数据库和日志将保存到该目录。',
-    '安装程序会把 config.yaml 解压到工作目录；首次启动时还会生成 uvicorn.yaml、数据库和日志。',
+    '安装程序会把 config.yaml 和 uvicorn.yaml 解压到工作目录；数据库和日志也写入该目录。',
     False,
     ''
   );
