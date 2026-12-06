@@ -27,7 +27,7 @@ allowed_hosts:
 db_config:
   table_prefix: local_
   sqlite:
-    database: loong-local.db
+    database: data/loong-local.db
     print_sql: false
     timeout: 10.0
     isolation_level: ''

@@ -1,33 +1,100 @@
 """本地服务启动类。"""
 import argparse
 import json
+import os
+import sys
+from pathlib import Path
 from typing import Any
 
 import click
 import uvicorn
+import yaml
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 9528
 DEFAULT_WORKERS = 1
 DEFAULT_LOG_LEVEL = "info"
+RUN_MODES = ("exe", "uv")
+
+UVICORN_CONFIG_NAME = "uvicorn.yaml"
+
+
+def _uvicorn_config_path() -> Path:
+    return Path.home() / "loong_local" / UVICORN_CONFIG_NAME
+
+
+def _write_uvicorn_config(path: Path, data: dict[str, Any]) -> None:
+    path.write_text(
+        yaml.safe_dump(data, allow_unicode=True, sort_keys=False, default_flow_style=False),
+        encoding="utf-8",
+    )
+
+def _load_uvicorn_config(defaults: dict[str, Any]) -> dict[str, Any]:
+    """读取或创建用户级 Uvicorn 参数文件。"""
+    path = _uvicorn_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    if not path.is_file():
+        _write_uvicorn_config(path, defaults)
+        return defaults
+
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8-sig"))
+    except (OSError, yaml.YAMLError) as exc:
+        print(f"警告: Uvicorn 配置读取失败，使用启动参数: {exc}", file=sys.stderr, flush=True)
+        return defaults
+
+    if not isinstance(raw, dict):
+        print("警告: Uvicorn 配置必须是 YAML 对象，使用启动参数", file=sys.stderr, flush=True)
+        return defaults
+
+    return {**raw}
+
+
+def _resolve_run_mode(value: str | None) -> str:
+    if value:
+        if value not in RUN_MODES:
+            raise ValueError(f"未知运行模式：{value}")
+        return value
+    return "exe" if getattr(sys, "frozen", False) else "uv"
 
 class LocalApplication:
     """
      uv run app, support uvicorn args
     """
 
-    def __init__(self, uvicorn_args: list[str] | None = None) -> None:
+    def __init__(self, uvicorn_args: list[str] | None = None, run_mode: str = "uv") -> None:
         self.uvicorn_args = list(uvicorn_args) if uvicorn_args else []
+        self.run_mode = run_mode
+        os.environ["LOCAL_RUN_MODE"] = self.run_mode
         parsed_cli = self._parse_uvicorn_cli_options()
 
-        # 优先使用启动命令传入的 Uvicorn 参数；未传入时使用默认值
-        self.host: str = parsed_cli.get("host", DEFAULT_HOST)
-        self.port: int = parsed_cli.get("port", DEFAULT_PORT)
-        self.workers: int = parsed_cli.get("workers", DEFAULT_WORKERS)
-        self.log_level: str = parsed_cli.get("log_level", DEFAULT_LOG_LEVEL)
+        defaults = {
+            "host": parsed_cli.get("host", DEFAULT_HOST),
+            "port": parsed_cli.get("port", DEFAULT_PORT),
+            "workers": parsed_cli.get("workers", DEFAULT_WORKERS),
+            "log_level": parsed_cli.get("log_level", DEFAULT_LOG_LEVEL),
+        }
+        # 命令行显式传入的其他 Uvicorn 参数也写入首次生成的 YAML。
+        for key, value in parsed_cli.items():
+            defaults.setdefault(key, value)
+
+        # exe 模式优先读取用户目录 uvicorn.yaml；首次运行按启动参数生成。
+        if self.run_mode == "exe":
+            config = _load_uvicorn_config(defaults)
+        else:
+            config = defaults
+
+        self.host: str = str(config["host"])
+        self.port: int = int(config["port"])
+        self.workers: int = int(config["workers"])
+        self.log_level: str = str(config["log_level"])
+
+        # 除核心字段外的 Uvicorn 参数全部透传，例如 timeout_keep_alive、
+        # proxy_headers、limit_concurrency、ssl_* 等。
         self._extra_uvicorn_kwargs: dict[str, Any] = {
             k: v
-            for k, v in parsed_cli.items()
+            for k, v in config.items()
             if k not in {"app", "host", "port", "workers", "log_level", "reload", "factory"}
         }
 
@@ -48,12 +115,12 @@ class LocalApplication:
             "host": self.host,
             "port": self.port,
             "log_level": self.log_level,
-            "reload": False,
             **self._extra_uvicorn_kwargs,
         }
 
         formatted_kwargs = json.dumps(base_kwargs, indent=2, ensure_ascii=False, default=str)
         print(f"Starting loong-local with uvicorn kwargs:\n{formatted_kwargs}", flush=True)
+        print(f"Run mode: {self.run_mode}", flush=True)
 
         if self.workers > 1:
             uvicorn.run(
@@ -76,5 +143,10 @@ class LocalApplication:
 
 def main() -> None:
     parser = argparse.ArgumentParser(add_help=False)
-    _, unknown = parser.parse_known_args()
-    LocalApplication(uvicorn_args=unknown).run()
+    # exe 默认显式使用 exe 模式；源码/uv 启动默认 uv 模式。
+    default_run_mode = "exe" if getattr(sys, "frozen", False) else "uv"
+    parser.add_argument("--run-mode", choices=RUN_MODES, default=default_run_mode)
+    args, unknown = parser.parse_known_args()
+
+    run_mode = _resolve_run_mode(args.run_mode)
+    LocalApplication(uvicorn_args=unknown, run_mode=run_mode).run()

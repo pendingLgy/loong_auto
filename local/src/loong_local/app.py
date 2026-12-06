@@ -2,6 +2,7 @@
 import argparse
 import inspect
 import os
+import shutil
 import sys
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -41,22 +42,69 @@ def resolve_server_token(configured: str) -> tuple[str, str]:
 
 
 def _get_path() -> str:
+    """非 exe 模式通过 LOONG_LOCAL_CONFIG_PATH 读取配置。"""
     config_path = os.getenv("LOONG_LOCAL_CONFIG_PATH")
     if not config_path:
         print("错误: 未设置环境变量 LOONG_LOCAL_CONFIG_PATH", file=sys.stderr, flush=True)
         raise SystemExit(1)
 
     path = Path(config_path).expanduser()
-    if not path.exists():
+    if not path.is_file():
         print(f"错误: 配置文件路径不存在 -> {path.resolve()}", file=sys.stderr, flush=True)
         raise SystemExit(1)
 
     return str(path.resolve())
 
 
+def _get_exe_config_path() -> str:
+    """exe 模式使用用户目录配置，首次运行时从内置配置复制。"""
+    data_root = Path.home() / "loong_local"
+    data_root.mkdir(parents=True, exist_ok=True)
+    user_config = data_root / "config.yaml"
+
+    if user_config.is_file():
+        os.environ["LOONG_LOCAL_CONFIG_PATH"] = str(user_config)
+        return str(user_config)
+
+    bundle_dir = getattr(sys, "_MEIPASS", None)
+    if bundle_dir:
+        bundled = Path(bundle_dir) / "config.example.yaml"
+        if bundled.is_file():
+            shutil.copyfile(bundled, user_config)
+            os.environ["LOONG_LOCAL_CONFIG_PATH"] = str(user_config)
+            return str(user_config)
+
+    print("错误: exe 模式未找到内置配置或用户配置", file=sys.stderr, flush=True)
+    raise SystemExit(1)
+
+
+def _apply_runtime_data_dir(config: GlobalConfig) -> GlobalConfig:
+    """把数据库和日志放到用户目录下的 loong_local。"""
+    data_root = Path.home() / "loong_local"
+    data_root.mkdir(parents=True, exist_ok=True)
+
+    db_config = config.db_config
+    sqlite_config = db_config.sqlite
+    database = sqlite_config.database
+    if database and not Path(database).is_absolute():
+        sqlite_config = sqlite_config.model_copy(update={"database": str(data_root / database)})
+        db_config = db_config.model_copy(update={"sqlite": sqlite_config})
+
+    log_dir = config.log_dir or "logs"
+    if not Path(log_dir).is_absolute():
+        log_dir = str(data_root / log_dir)
+
+    return config.model_copy(update={"db_config": db_config, "log_dir": log_dir})
+
+
 def create_app() -> FastAPI:
-    config_path = _get_path()
-    global_config = GlobalConfig.load(config_path)
+    if os.getenv("LOCAL_RUN_MODE", "").strip().lower() == "exe":
+        config_path = _get_exe_config_path()
+        global_config = GlobalConfig.load(config_path)
+        global_config = _apply_runtime_data_dir(global_config)
+    else:
+        config_path = _get_path()
+        global_config = GlobalConfig.load(config_path)
 
     configure_logging(global_config.log_level, global_config.log_dir)
     logger.info("loading env:{}", config_path)

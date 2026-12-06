@@ -14,7 +14,7 @@ cache_config:
   cache_type: sqlite
   prefix: loong
   sqlite:
-    database: loong-cache.db
+    database: store/loong-cache.db
     timeout: 30
     cleanup_interval: 5
     pool:
@@ -34,7 +34,7 @@ db_config:
   table_prefix: loong_
   sqlite:
     # 相对路径以服务进程工作目录为基准；:memory: 表示内存数据库
-    database: loong-cloud.db
+    database: store/loong-cloud.db
     print_sql: false
     # SQLite 写锁等待超时时间（秒）
     timeout: 30.0
