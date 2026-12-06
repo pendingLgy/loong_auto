@@ -1,8 +1,5 @@
 """组装依赖；后台工具任务与客户端界面生命周期分离。"""
-import argparse
-import inspect
 import os
-import shutil
 import sys
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -16,7 +13,6 @@ from loguru import logger
 from loong_cloud_client import CloudClient
 from loong_contracts.utils.ant_url import CompiledUrlMatcher
 from loong_contracts.utils.ip_matcher import IpMatcher
-from loong_contracts.utils.origin_matcher import OriginMatcher
 from loong_contracts.utils.uuid_util import identifier
 
 from loong_local.api import router
@@ -57,30 +53,26 @@ def _get_path() -> str:
 
 
 def _get_exe_config_path() -> str:
-    """exe 模式使用用户目录配置，首次运行时从内置配置复制。"""
-    data_root = Path.home() / "loong_local"
-    data_root.mkdir(parents=True, exist_ok=True)
-    user_config = data_root / "config.yaml"
+    """exe 模式必须通过 --config 指定配置文件。"""
+    configured = os.getenv("LOONG_LOCAL_CONFIG_PATH")
+    if not configured:
+        print(
+            "错误: exe 模式必须通过 --config 指定配置文件",
+            file=sys.stderr,
+            flush=True,
+        )
+        raise SystemExit(1)
 
-    if user_config.is_file():
-        os.environ["LOONG_LOCAL_CONFIG_PATH"] = str(user_config)
-        return str(user_config)
-
-    bundle_dir = getattr(sys, "_MEIPASS", None)
-    if bundle_dir:
-        bundled = Path(bundle_dir) / "config.example.yaml"
-        if bundled.is_file():
-            shutil.copyfile(bundled, user_config)
-            os.environ["LOONG_LOCAL_CONFIG_PATH"] = str(user_config)
-            return str(user_config)
-
-    print("错误: exe 模式未找到内置配置或用户配置", file=sys.stderr, flush=True)
-    raise SystemExit(1)
+    path = Path(configured).expanduser()
+    if not path.is_file():
+        print(f"错误: 配置文件路径不存在 -> {path}", file=sys.stderr, flush=True)
+        raise SystemExit(1)
+    return str(path.resolve())
 
 
-def _apply_runtime_data_dir(config: GlobalConfig) -> GlobalConfig:
-    """把数据库和日志放到用户目录下的 loong_local。"""
-    data_root = Path.home() / "loong_local"
+def _apply_runtime_data_dir(config: GlobalConfig, config_path: str) -> GlobalConfig:
+    """把数据库和日志放到工作目录，即配置文件所在目录。"""
+    data_root = Path(config_path).expanduser().resolve().parent
     data_root.mkdir(parents=True, exist_ok=True)
 
     db_config = config.db_config
@@ -101,7 +93,7 @@ def create_app() -> FastAPI:
     if os.getenv("LOCAL_RUN_MODE", "").strip().lower() == "exe":
         config_path = _get_exe_config_path()
         global_config = GlobalConfig.load(config_path)
-        global_config = _apply_runtime_data_dir(global_config)
+        global_config = _apply_runtime_data_dir(global_config, config_path)
     else:
         config_path = _get_path()
         global_config = GlobalConfig.load(config_path)
@@ -130,7 +122,7 @@ def create_app() -> FastAPI:
 
             yield
         except Exception as exc:
-            log_exception(exc, "云端服务生命周期异常")
+            log_exception(exc, "本地服务生命周期异常")
             raise
         finally:
             try:

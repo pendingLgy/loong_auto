@@ -20,14 +20,12 @@ UVICORN_CONFIG_NAME = "uvicorn.yaml"
 
 
 def _uvicorn_config_path() -> Path:
-    return Path.home() / "loong_local" / UVICORN_CONFIG_NAME
+    configured = os.getenv("LOONG_LOCAL_CONFIG_PATH")
+    if not configured:
+        print("错误: exe 模式必须通过 --config 指定配置文件", file=sys.stderr, flush=True)
+        raise SystemExit(1)
+    return Path(configured).expanduser().parent / UVICORN_CONFIG_NAME
 
-
-def _write_uvicorn_config(path: Path, data: dict[str, Any]) -> None:
-    path.write_text(
-        yaml.safe_dump(data, allow_unicode=True, sort_keys=False, default_flow_style=False),
-        encoding="utf-8",
-    )
 
 def _load_uvicorn_config(defaults: dict[str, Any]) -> dict[str, Any]:
     """读取或创建用户级 Uvicorn 参数文件。"""
@@ -35,8 +33,8 @@ def _load_uvicorn_config(defaults: dict[str, Any]) -> dict[str, Any]:
     path.parent.mkdir(parents=True, exist_ok=True)
 
     if not path.is_file():
-        _write_uvicorn_config(path, defaults)
-        return defaults
+        print(f"错误: Uvicorn 配置文件不存在 -> {path}", file=sys.stderr, flush=True)
+        raise SystemExit(1)
 
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8-sig"))
@@ -48,7 +46,7 @@ def _load_uvicorn_config(defaults: dict[str, Any]) -> dict[str, Any]:
         print("警告: Uvicorn 配置必须是 YAML 对象，使用启动参数", file=sys.stderr, flush=True)
         return defaults
 
-    return {**raw}
+    return {**defaults, **raw}
 
 
 def _resolve_run_mode(value: str | None) -> str:
@@ -66,7 +64,6 @@ class LocalApplication:
     def __init__(self, uvicorn_args: list[str] | None = None, run_mode: str = "uv") -> None:
         self.uvicorn_args = list(uvicorn_args) if uvicorn_args else []
         self.run_mode = run_mode
-        os.environ["LOCAL_RUN_MODE"] = self.run_mode
         parsed_cli = self._parse_uvicorn_cli_options()
 
         defaults = {
@@ -75,11 +72,7 @@ class LocalApplication:
             "workers": parsed_cli.get("workers", DEFAULT_WORKERS),
             "log_level": parsed_cli.get("log_level", DEFAULT_LOG_LEVEL),
         }
-        # 命令行显式传入的其他 Uvicorn 参数也写入首次生成的 YAML。
-        for key, value in parsed_cli.items():
-            defaults.setdefault(key, value)
-
-        # exe 模式优先读取用户目录 uvicorn.yaml；首次运行按启动参数生成。
+        # exe 模式读取工作目录 uvicorn.yaml。
         if self.run_mode == "exe":
             config = _load_uvicorn_config(defaults)
         else:
@@ -146,7 +139,12 @@ def main() -> None:
     # exe 默认显式使用 exe 模式；源码/uv 启动默认 uv 模式。
     default_run_mode = "exe" if getattr(sys, "frozen", False) else "uv"
     parser.add_argument("--run-mode", choices=RUN_MODES, default=default_run_mode)
+    parser.add_argument("--config", default=None, help="配置文件路径")
     args, unknown = parser.parse_known_args()
-
     run_mode = _resolve_run_mode(args.run_mode)
+    os.environ["LOCAL_RUN_MODE"] = run_mode
+
+    if args.config:
+        os.environ["LOONG_LOCAL_CONFIG_PATH"] = str(Path(args.config).expanduser())
+
     LocalApplication(uvicorn_args=unknown, run_mode=run_mode).run()

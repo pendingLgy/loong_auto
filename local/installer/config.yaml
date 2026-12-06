@@ -1,0 +1,39 @@
+log_level: INFO
+log_dir: logs
+
+enable_security_token: true
+enable_summary: true
+security_token: feEVnpc9LrPfEWjswTzXz3FAaPKLWwZqrp08aLlvF10
+
+# 本机云端服务地址
+cloud_url: http://127.0.0.1:9527
+timeout: 180.0
+
+white_list_urls:
+  - /api/status/*
+  - /api/health
+  - /api/cloud/common/api/status/*
+  - /api/cloud/common/api/auth/register
+  - /api/cloud/common/api/auth/login
+  - /api/cloud/common/api/auth/refresh_token
+
+allowed_origins:
+- http://localhost:5173
+- http://127.0.0.1:5173
+allowed_hosts:
+- 127.0.0.1
+
+db_config:
+  table_prefix: local_
+  sqlite:
+    database: data/loong-local.db
+    print_sql: false
+    timeout: 10.0
+    isolation_level: ''
+    check_same_thread: false
+  pool:
+    size: 5
+    max_overflow: 10
+    timeout: 30.0
+    recycle: 1800
+    pre_ping: true
