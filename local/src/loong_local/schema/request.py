@@ -28,13 +28,6 @@ class SessionConfigSaveRequest(BaseModel):
     workspaces: list[str] = Field(default_factory=list, description="允许的工作目录列表")
 
 
-class SessionConfigUpdateRequest(BaseModel):
-    """局部编辑会话配置：只提交需要修改的字段。"""
-
-    workspace_mode: WorkspaceModelType = Field(default=WorkspaceModelType.READ_ONLY, description="放行模式")
-    workspaces: list[str] = Field(default_factory=list, description="允许的工作目录列表")
-
-
 class SupplierConfigSaveRequest(BaseModel):
     """新增或更新供应商 API Key。"""
 

@@ -18,6 +18,7 @@ import {MoreMenu} from "./MoreMenu";
 import {WorkspaceSelector} from "./WorkspaceSelector";
 import {saveSessionConfig} from "../../store/session-config";
 import {emitRefreshWorkspaceSessions} from "../../event-bus";
+import {toErrorMessage} from "../../runtime/http_client_wrap";
 
 export interface ComposePromptEditProps {
   conversationId?: string;
@@ -53,7 +54,7 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
   const [workspaces, setWorkspaces] = createSignal<WorkspaceResponse[]>([]);
   const [providers, setProviders] = createSignal<ProviderProps[]>([]);
 
-  let sessionCreated = Boolean(props.conversationId);
+  let sessionCreated = Boolean(props.conversationId == "" || props.conversationId == null);
 
   const showSendError = (message: string) => {
     setSendError(null);
@@ -81,7 +82,7 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
     }
 
     const title = content.slice(0, 10) || "New chat";
-    if (!sessionCreated) {
+    if (sessionCreated) {
       try {
 
         await serverApiClient().sessionConfig.save({
@@ -100,21 +101,29 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
           session_title: title,
           workspace_id: currentWorkspace.id,
         });
-        sessionCreated = true;
+        sessionCreated = false;
       } catch (reason) {
         showSendError(reason instanceof Error ? reason.message : String(reason));
         return false;
       }
     } else {
-      await serverApiClient().sessionConfig.update({
+
+      try {
+        await serverApiClient().sessionConfig.save({
           sessionId: sessionId(),
           request: {
+            workspace_id: currentWorkspace.id,
             workspace_mode: selectedPermission() === "full"
               ? "full"
               : selectedPermission() === "edit" ? "workspace_write" : "read_only",
             workspaces: currentWorkspace.path,
           },
         });
+      } catch (error) {
+        showSendError(toErrorMessage(error));
+        return false;
+      }
+
     }
 
     saveSessionConfig(sessionId(), {
@@ -144,18 +153,7 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
       emitRefreshWorkspaceSessions(currentWorkspace.id);
       navigate(`/chat/${sessionId()}`, {replace: !props.conversationId});
     } else {
-      // sessionOpenFunc({
-      //   id: sessionId(),
-      //   session_id: sessionId(),
-      //   tenant_id: "",
-      //   user_id: "",
-      //   session_title: title,
-      //   workspace_id: currentWorkspace.id,
-      //   model: selectedModel(),
-      //   message_id: null,
-      //   created_at: new Date().toISOString(),
-      // });
-
+      
       sessionChatExecutor.enqueue({
         session_id: sessionId(),
         workspace_id: currentWorkspace.id,

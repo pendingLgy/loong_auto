@@ -18,18 +18,3 @@ export interface SessionConfigSaveRequest {
   workspace_mode: WorkspaceMode;
   workspaces: string[];
 }
-
-/** 局部更新会话配置：只提交需要修改的字段。 */
-export interface SessionConfigUpdateRequest {
-  workspace_mode?: WorkspaceMode;
-  workspaces?: string[];
-}
-
-/** 云端/网关原始会话配置字段。 */
-export interface RawSessionConfigResponse {
-  session_id?: unknown;
-  workspace_mode?: unknown;
-  workspaces?: unknown;
-  created_at?: unknown;
-  updated_at?: unknown;
-}

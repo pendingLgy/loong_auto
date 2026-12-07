@@ -87,6 +87,7 @@ const serverCtx = createSimpleContext<ServerContextValue>({
 
       try {
         await serverApiClient().health.securityToken();
+        setServerConfigured(true);
         setServerConnected(true);
         setServerConnectionFailed(false);
         return true;
