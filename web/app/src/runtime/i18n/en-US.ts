@@ -200,6 +200,12 @@ export const enUS = {
   "http.error": "Request failed: {status} {statusText}",
   "http.timeout": "Request timed out",
   "http.cancelled": "Request cancelled",
+  "files.browser.open": "Browse directories",
+  "files.browser.title": "Browse directories",
+  "files.browser.close": "Close directory browser",
+  "files.browser.loading": "Loading…",
+  "files.browser.empty": "No directories available",
+  "files.browser.select": "Select",
 } as const;
 
 export type MessageKey = keyof typeof enUS;

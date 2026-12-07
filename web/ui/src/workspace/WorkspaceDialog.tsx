@@ -48,6 +48,8 @@ export interface WorkspaceDialogProps {
   /** 点击保存时触发。 */
   /** 返回 false 时保持弹窗打开，便于调用方自行处理失败。 */
   onSave?: (data: WorkspaceSaveData) => boolean | void | Promise<boolean | void>;
+  /** 自定义目录选择；返回 null 表示取消。 */
+  onChooseWorkspace?: () => string | null | Promise<string | null>;
   /** 工作区名称最大长度，默认 30。 */
   nameMaxLength?: number;
   /** 获取组件控制器，用于手动清理错误。 */
@@ -102,6 +104,16 @@ export function WorkspaceDialog(props: WorkspaceDialogProps) {
   };
 
   const chooseWorkspace = async () => {
+    if (props.onChooseWorkspace) {
+      try {
+        const path = await props.onChooseWorkspace();
+        if (path) addWorkspace(path);
+      } catch (reason) {
+        setFormError(errorMessage(reason));
+      }
+      return;
+    }
+
     const picker = (window as DirectoryPickerWindow).showDirectoryPicker;
     if (picker) {
       try {
@@ -267,7 +279,7 @@ export function WorkspaceDialog(props: WorkspaceDialogProps) {
               </span>
                   </div>
                   <p class="m-0 text-[12px] text-slate-500 dark:text-slate-400">
-                    {t("workspace.selectHint", "浏览器仅提供文件夹名称，不暴露完整本地路径。")}
+                    {t("workspace.selectHint", "选择要加入当前项目的本地工作区目录。")}
                   </p>
                 </div>
                 <button
@@ -318,11 +330,11 @@ export function WorkspaceDialog(props: WorkspaceDialogProps) {
                         when={editingId() === workspace.id}
                         fallback={(
                           <div class="flex w-full min-w-0 items-center justify-between gap-3">
-                      <span
-                        class="block min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-[13px] text-slate-700 dark:text-slate-200"
-                        title={workspace.path}>
-                        {workspace.path}
-                      </span>
+                            <span
+                              class="block min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-[13px] text-slate-700 dark:text-slate-200"
+                              title={workspace.path}>
+                              {workspace.path}
+                            </span>
                             <div class="flex shrink-0 items-center gap-1">
                               <button
                                 type="button"

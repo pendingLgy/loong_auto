@@ -121,4 +121,23 @@ class SupplierProviderModelsResponse(BaseModel):
     base_url: str | None = Field(default=None, description="供应商 API Base URL")
     models: list[SupplierModelItemResponse] = Field(default_factory=list, description="模型列表")
 
+class FileEntry(BaseModel):
+    """文件浏览器中的一个条目。"""
 
+    name: str = Field(description="目录名")
+    path: str = Field(description="绝对路径")
+    type: str = Field(description="dir / symlink")
+    modified_at: datetime | None = Field(default=None, description="最后修改时间")
+    children: list["FileEntry"] | None = Field(
+        default=None,
+        description="目录子项；达到展开深度时为 null",
+    )
+
+
+class DirectoryListing(BaseModel):
+    """目录浏览结果。"""
+
+    path: str = Field(description="当前浏览目录；盘符列表时为空字符串")
+    entries: list[FileEntry] = Field(default_factory=list, description="目录/盘符条目")
+    depth: int = Field(description="本次展开深度")
+    truncated: bool = Field(default=False, description="是否因数量限制被截断")

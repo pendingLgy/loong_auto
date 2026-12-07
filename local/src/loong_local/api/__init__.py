@@ -1,6 +1,7 @@
 """具体消息/SSE/工具审批/会话配置路由先于通配转发路由。"""
 from fastapi import APIRouter
 
+from loong_local.api.files_api import router as files_router
 from loong_local.api.health_api import router as health_router
 from loong_local.api.proxy_common_api import router as common_router
 from loong_local.api.proxy_message_api import router as message_router
@@ -14,6 +15,7 @@ router = APIRouter(prefix="/api")
 
 router.include_router(status_router)
 router.include_router(session_config_router)
+router.include_router(files_router)
 router.include_router(health_router)
 router.include_router(supplier_config_router)
 router.include_router(tool_router)

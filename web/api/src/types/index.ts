@@ -7,4 +7,5 @@ export * from "./workspace";
 export * from "./session";
 export * from "./message";
 export * from "./event";
+export * from "./files";
 export * from "./tools";

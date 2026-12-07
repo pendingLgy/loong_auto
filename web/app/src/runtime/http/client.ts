@@ -2,6 +2,7 @@ import {
   AUTH_ENDPOINTS,
   type Endpoint,
   EVENT_ENDPOINTS,
+  FILE_ENDPOINTS,
   HEALTH_ENDPOINTS,
   MESSAGE_ENDPOINTS,
   SESSION_CONFIG_ENDPOINTS,
@@ -183,6 +184,7 @@ const MODULE_ENDPOINTS = {
   session: SESSION_ENDPOINTS,
   message: MESSAGE_ENDPOINTS,
   events: EVENT_ENDPOINTS,
+  files: FILE_ENDPOINTS,
   tools: TOOL_ENDPOINTS,
 } as const;
 
@@ -209,6 +211,7 @@ export function request_client(override?: Partial<ApiConfig>): ApiClient {
     session: bindModule(SESSION_ENDPOINTS, config),
     message: bindModule(MESSAGE_ENDPOINTS, config),
     events: bindModule(EVENT_ENDPOINTS, config),
+    files: bindModule(FILE_ENDPOINTS, config),
     tools: bindModule(TOOL_ENDPOINTS, config),
   };
 }

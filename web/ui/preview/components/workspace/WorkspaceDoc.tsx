@@ -13,6 +13,7 @@ const props: PropRow[] = [
   {name: "onInit", type: "(data: WorkspaceSaveData) => void", description: "打开并完成数据初始化后触发。"},
   {name: "onCancel", type: "() => void", description: "点击取消或关闭按钮时触发。"},
   {name: "onSave", type: "(data: WorkspaceSaveData) => boolean | void | Promise<boolean | void>", description: "点击保存时触发；返回 false 或 Promise reject 时保持弹窗打开。"},
+  {name: "onChooseWorkspace", type: "() => string | null | Promise<string | null>", description: "自定义目录选择；返回 null 表示取消，未提供时使用浏览器目录选择器。"},
   {name: "nameMaxLength", type: "number", description: "工作区名称最大长度，默认 30。"},
   {name: "ref", type: "(controller: WorkspaceDialogController) => void", description: "获取控制器，调用 cleanError 清空错误。"},
 ];
@@ -44,7 +45,7 @@ export function WorkspaceDoc() {
           WorkspaceDialog
         </h2>
         <p class="m-0 text-sm text-slate-500 dark:text-slate-400">
-          工作区名称、目录选择、必填校验、列表编辑与事件回调。
+          工作区名称、目录选择、必填校验、列表编辑/移除与事件回调。
         </p>
       </div>
 

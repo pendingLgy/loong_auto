@@ -21,7 +21,7 @@ export function WorkspacePreview() {
           Workspace
         </h2>
         <p class="m-0 text-sm text-slate-500 dark:text-slate-400">
-          工作区弹窗：名称、文件夹选择、列表编辑与保存。
+          工作区弹窗：名称、文件夹选择、列表编辑/移除与保存。
         </p>
       </div>
 
