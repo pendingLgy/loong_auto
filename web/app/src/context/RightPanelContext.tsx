@@ -4,7 +4,7 @@ import type {FileBrowserEntry, WorkspaceResponse} from "@loong/web-api";
 import {EVENT_NAMES, appEvents} from "../event-bus";
 import {createSimpleContext} from "./ContextHelper";
 import {
-  CLEAR_RIGHT_PANEL_EVENT,
+  clearRightPanelState,
   readRightPanelState,
   saveRightPanelState,
 } from "../store/right-panel";
@@ -126,11 +126,15 @@ const rightPanelCtx = createSimpleContext<RightPanelContextValue>({
       setActivePath(null);
       setOpenWorkspaces([]);
       setActiveWorkspaceId(null);
-      setPluginsOpen(false);
+      setActiveWorkspaceId(null);
+      clearRightPanelState();
     };
 
-    window.addEventListener(CLEAR_RIGHT_PANEL_EVENT, clearAll);
-    onCleanup(() => window.removeEventListener(CLEAR_RIGHT_PANEL_EVENT, clearAll));
+    const offLogout = appEvents.on(EVENT_NAMES.auth.logout, clearAll);
+    onCleanup(offLogout);
+
+    const offExitClient = appEvents.on(EVENT_NAMES.auth.exitClient, clearAll);
+    onCleanup(offExitClient);
 
     createEffect(
       () => ({

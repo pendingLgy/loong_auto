@@ -1,4 +1,4 @@
-import {type Accessor, createMemo, createSignal, onSettled, Setter} from "solid-js";
+import {type Accessor, createMemo, createSignal, onCleanup, onSettled, Setter} from "solid-js";
 import {type ApiConfig, DEFAULT_API_CONFIG} from "../runtime/http";
 
 import {createWrappedApiClient} from "../runtime/http_client_wrap";
@@ -12,6 +12,7 @@ import {
   saveServerConfig,
 } from "../store/server";
 import {createSimpleContext} from "./ContextHelper";
+import {EVENT_NAMES, appEvents} from "../event-bus";
 
 
 export interface ServerContextValue {
@@ -128,6 +129,12 @@ const serverCtx = createSimpleContext<ServerContextValue>({
       setServerConnectionFailed(false);
       setBaseConfig({locale: locale(), translate: t});
     };
+
+    const offExitClient = appEvents.on(
+      EVENT_NAMES.auth.exitClient,
+      disconnectServerFunc,
+    );
+    onCleanup(offExitClient);
 
     onSettled(() => {
       void checkConnectionFunc().finally(() => {

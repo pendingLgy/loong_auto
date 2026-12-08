@@ -8,6 +8,8 @@ export interface AppEventMap {
   [EVENT_NAMES.workspace.refreshSessions]: {
     workspaceId: string;
   };
+  [EVENT_NAMES.auth.logout]: Record<string, never>;
+  [EVENT_NAMES.auth.exitClient]: Record<string, never>;
   [EVENT_NAMES.plugins.openDirectoryBrowser]: {
     workspace: WorkspaceResponse;
   };
@@ -26,6 +28,16 @@ export function emitRefreshWorkspaceSessions(workspaceId: string): void {
 }
 
 /** 打开工作区目录浏览插件。 */
+/** 通知所有上下文清理用户退出后的状态。 */
+export function emitLogout(): void {
+  appEvents.emit(EVENT_NAMES.auth.logout, {});
+}
+
+/** 通知所有上下文清理退出客户端后的状态。 */
+export function emitExitClient(): void {
+  appEvents.emit(EVENT_NAMES.auth.exitClient, {});
+}
+
 export function emitOpenDirectoryBrowser(workspace: WorkspaceResponse): void {
   appEvents.emit(EVENT_NAMES.plugins.openDirectoryBrowser, {workspace});
 }

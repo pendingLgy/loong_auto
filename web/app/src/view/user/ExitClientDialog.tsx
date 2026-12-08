@@ -1,9 +1,8 @@
 import { Dialog } from "@kobalte/core/dialog";
 
 import { useLocaleContext } from "../../context/LocaleContext";
-import {useLoginContext} from "../../context/LoginContext";
-import {useServerContext} from "../../context/ServerContext";
 import {Accessor} from "solid-js";
+import {emitExitClient} from "../../event-bus";
 import {useNavigate} from "@solidjs/router";
 
 export interface ExitClientDialogProps {
@@ -16,15 +15,12 @@ export function ExitClientDialog(props: ExitClientDialogProps) {
   const navigate = useNavigate();
 
   const {t} = useLocaleContext();
-  const {clearSessionFunc} = useLoginContext();
-  const {disconnectServerFunc} = useServerContext();
 
-  const logout_client = () =>{
-    clearSessionFunc()
-    disconnectServerFunc()
+  const logout_client = () => {
+    emitExitClient();
     props.onOpenChange(false);
-    navigate(`/`,);
-  }
+    navigate(`/`);
+  };
 
   return (
     <Dialog open={props.open()} onOpenChange={props.onOpenChange} modal>

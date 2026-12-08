@@ -1,11 +1,11 @@
-import {type Accessor, createSignal, onSettled} from "solid-js";
+import {type Accessor, createSignal, onCleanup, onSettled} from "solid-js";
 
 import {type AuthSession, clearAuthSession, readAuthSession, saveAuthSession} from "../store/auth";
 import {createSimpleContext} from "./ContextHelper";
 import {clearChatStorage} from "../runtime/session/storage";
 import {clearSessionTabs} from "../store/session-tabs";
 import {clearSessionConfig} from "../store/session-config";
-import {clearRightPanelState} from "../store/right-panel";
+import {EVENT_NAMES, appEvents} from "../event-bus";
 
 async function hashUserToken(user: AuthSession["user"]): Promise<string> {
   const data = new TextEncoder().encode(`${user.id}:${user.username}`);
@@ -42,10 +42,21 @@ const loginCtx = createSimpleContext<LoginContextValue>({
       clearChatStorage(window.localStorage);
       clearSessionTabs();
       clearSessionConfig();
-      clearRightPanelState();
       clearAuthSession();
       setLoginSession(null);
     };
+
+    const offLogout = appEvents.on(
+      EVENT_NAMES.auth.logout,
+      () => clearSessionFunc(),
+    );
+    onCleanup(offLogout);
+
+    const offExitClient = appEvents.on(
+      EVENT_NAMES.auth.exitClient,
+      () => clearSessionFunc(),
+    );
+    onCleanup(offExitClient);
 
     const loginAuthenticated = () => loginSession() !== null;
 

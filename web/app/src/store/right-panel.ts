@@ -75,7 +75,6 @@ export function saveRightPanelState(state: RightPanelState): void {
 }
 
 
-export const CLEAR_RIGHT_PANEL_EVENT = "loong:right-panel-clear";
 
 /** 清除右侧栏标签并通知已挂载的 Context。 */
 export function clearRightPanelState(): void {
@@ -84,5 +83,4 @@ export function clearRightPanelState(): void {
   } catch {
     // 存储不可用时仍通知内存状态清理。
   }
-  window.dispatchEvent(new Event(CLEAR_RIGHT_PANEL_EVENT));
 }

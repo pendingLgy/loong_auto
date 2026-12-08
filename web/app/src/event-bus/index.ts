@@ -1,5 +1,7 @@
 export {
   appEvents,
+  emitExitClient,
+  emitLogout,
   emitOpenDirectoryBrowser,
   emitOpenFile,
   emitRefreshWorkspaceSessions,
