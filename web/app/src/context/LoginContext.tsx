@@ -5,6 +5,7 @@ import {createSimpleContext} from "./ContextHelper";
 import {clearChatStorage} from "../runtime/session/storage";
 import {clearSessionTabs} from "../store/session-tabs";
 import {clearSessionConfig} from "../store/session-config";
+import {clearRightPanelState} from "../store/right-panel";
 
 async function hashUserToken(user: AuthSession["user"]): Promise<string> {
   const data = new TextEncoder().encode(`${user.id}:${user.username}`);
@@ -41,6 +42,7 @@ const loginCtx = createSimpleContext<LoginContextValue>({
       clearChatStorage(window.localStorage);
       clearSessionTabs();
       clearSessionConfig();
+      clearRightPanelState();
       clearAuthSession();
       setLoginSession(null);
     };

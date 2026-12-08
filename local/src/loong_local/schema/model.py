@@ -141,3 +141,35 @@ class DirectoryListing(BaseModel):
     entries: list[FileEntry] = Field(default_factory=list, description="目录/盘符条目")
     depth: int = Field(description="本次展开深度")
     truncated: bool = Field(default=False, description="是否因数量限制被截断")
+
+class FileBrowserEntry(BaseModel):
+    """目录文件浏览条目，包含普通文件。"""
+
+    name: str = Field(description="文件或目录名")
+    path: str = Field(description="绝对路径")
+    type: str = Field(description="file / dir / symlink / other")
+    size: int | None = Field(default=None, description="文件大小（字节）")
+    modified_at: datetime | None = Field(default=None, description="最后修改时间")
+    children: list["FileBrowserEntry"] | None = Field(
+        default=None,
+        description="目录子项；达到展开深度时为 null",
+    )
+
+
+class FileBrowserListing(BaseModel):
+    """目录文件浏览结果。"""
+
+    path: str = Field(description="当前浏览目录；盘符列表时为空字符串")
+    entries: list[FileBrowserEntry] = Field(default_factory=list, description="目录与文件条目")
+    depth: int = Field(description="本次展开深度")
+    truncated: bool = Field(default=False, description="是否因数量限制被截断")
+
+class FileContent(BaseModel):
+    """目录文件浏览中打开的文件内容。"""
+
+    path: str = Field(description="文件绝对路径")
+    suffix: str = Field(description="文件后缀，例如 .csv")
+    content: str = Field(description="文件文本内容")
+    language: str = Field(default="text", description="前端高亮语言")
+    size: int = Field(description="文件实际大小（字节）")
+    truncated: bool = Field(default=False, description="是否因读取上限被截断")

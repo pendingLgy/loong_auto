@@ -1,5 +1,7 @@
 export {
   appEvents,
+  emitOpenDirectoryBrowser,
+  emitOpenFile,
   emitRefreshWorkspaceSessions,
   type AppEventMap,
 } from "./app-events";

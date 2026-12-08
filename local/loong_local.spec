@@ -21,6 +21,8 @@ hiddenimports = sorted(set(
     + collect_submodules("dependency_injector")
     + collect_submodules("loong_cloud_client")
     + collect_submodules("loong_contracts")
+    + collect_submodules("docx")
+    + collect_submodules("openpyxl")
     + [
         # SQLite 异步驱动，SQLAlchemy 通过字符串动态选择方言。
         "aiosqlite",

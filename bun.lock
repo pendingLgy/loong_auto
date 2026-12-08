@@ -22,6 +22,8 @@
         "@kobalte/core": "catalog:",
         "@loong/ui": "workspace:*",
         "@loong/web-api": "workspace:*",
+        "@pierre/highlights": "catalog:",
+        "@pierre/trees": "catalog:",
         "@sentry/solid": "catalog:",
         "@solid-primitives/event-bus": "catalog:",
         "@solid-primitives/event-listener": "catalog:",

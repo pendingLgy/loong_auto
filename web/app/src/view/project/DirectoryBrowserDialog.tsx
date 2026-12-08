@@ -1,112 +1,11 @@
-import {For, Show, createEffect, createSignal} from "solid-js";
+import {Show, createEffect, createMemo, createSignal} from "solid-js";
 import {Dialog} from "@kobalte/core/dialog";
-import type {FileEntry} from "@loong/web-api";
+import type {FileBrowserEntry} from "@loong/web-api";
 
-import {FolderIcon} from "../../assets/icons/FolderIcon";
-import {FolderOpenIcon} from "../../assets/icons/FolderOpenIcon";
 import {useLocaleContext} from "../../context/LocaleContext";
 import {useServerContext} from "../../context/ServerContext";
 import {toErrorMessage} from "../../runtime/http_client_wrap";
-import type {ApiClient} from "../../runtime/http";
-
-/** 单个目录节点；展开时按需查询子目录。 */
-function DirectoryNode(props: {
-  entry: FileEntry;
-  depth: number;
-  apiClient: () => ApiClient;
-  onError: (message: string) => void;
-  onSelect?: (path: string) => void;
-}) {
-  const {t} = useLocaleContext();
-  const [node, setNode] = createSignal<FileEntry>(props.entry);
-  const [expanded, setExpanded] = createSignal(false);
-  const [loading, setLoading] = createSignal(false);
-
-  const canExpand = () => node().type === "dir" || node().type === "symlink";
-  const indentClass = () => {
-    const classes = ["pl-2", "pl-5", "pl-8", "pl-11", "pl-14", "pl-20"];
-    return classes[Math.min(props.depth, classes.length - 1)];
-  };
-
-  const toggle = async () => {
-    if (!canExpand() || loading()) return;
-    if (expanded()) {
-      setExpanded(false);
-      return;
-    }
-
-    if (node().children === null) {
-      setLoading(true);
-      try {
-        const listing = await props.apiClient().files.listDirectory({
-          path: node().path,
-          depth: 3,
-        });
-        setNode((current) => ({...current, children: listing.entries}));
-      } catch (reason) {
-        props.onError(toErrorMessage(reason));
-        return;
-      } finally {
-        setLoading(false);
-      }
-    }
-    setExpanded(true);
-  };
-
-  return (
-    <li class="min-w-0">
-      <div class={`flex h-8 min-w-0 items-center rounded-md pr-1.5 ${indentClass()}`}>
-        <button
-          type="button"
-          onClick={() => void toggle()}
-          onDblClick={() => props.onSelect?.(node().path)}
-          disabled={loading()}
-          class="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md text-left text-[12px] text-slate-600 outline-none transition hover:bg-slate-100 focus-visible:bg-slate-100 disabled:opacity-60 dark:text-slate-300 dark:hover:bg-slate-800 dark:focus-visible:bg-slate-800"
-          aria-expanded={canExpand() ? (expanded() ? "true" : "false") : undefined}
-        >
-          <span class="grid h-3 w-3 shrink-0 place-items-center text-[9px] text-slate-400">
-            <Show when={canExpand()} fallback={<span aria-hidden="true"/>}>
-              {loading() ? "…" : expanded() ? "▼" : "▶"}
-            </Show>
-          </span>
-          <Show
-            when={expanded()}
-            fallback={<FolderIcon class="h-3.5 w-3.5 shrink-0 text-amber-500"/>}
-          >
-            <FolderOpenIcon class="h-3.5 w-3.5 shrink-0 text-amber-500"/>
-          </Show>
-          <span class="min-w-0 flex-1 truncate">{node().name}</span>
-        </button>
-        <Show when={props.onSelect}>
-          <button
-            type="button"
-            onClick={() => props.onSelect?.(node().path)}
-            class="ml-1 shrink-0 rounded px-1.5 py-1 text-[11px] text-indigo-600 outline-none hover:bg-indigo-50 focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-indigo-300 dark:hover:bg-indigo-500/10"
-          >
-            {t("files.browser.select", "选择")}
-          </button>
-        </Show>
-      </div>
-
-      <Show when={expanded() && (node().children?.length ?? 0) > 0}>
-        <ul class="m-0 list-none p-0">
-          <For each={node().children ?? []}>
-            {(child) => (
-              <DirectoryNode
-                entry={child}
-                depth={props.depth + 1}
-                apiClient={props.apiClient}
-                onError={props.onError}
-                onSelect={props.onSelect}
-              />
-            )}
-          </For>
-        </ul>
-      </Show>
-    </li>
-  );
-}
-
+import {buildFileTreeData, FileTreeView} from "../plugins/file/FileTreeView";
 export interface DirectoryBrowserDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -117,7 +16,8 @@ export interface DirectoryBrowserDialogProps {
 export function DirectoryBrowserDialog(props: DirectoryBrowserDialogProps) {
   const {t} = useLocaleContext();
   const {serverApiClient} = useServerContext();
-  const [entries, setEntries] = createSignal<FileEntry[]>([]);
+  const [entries, setEntries] = createSignal<FileBrowserEntry[]>([]);
+  const treeData = createMemo(() => buildFileTreeData(entries(), ""));
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal("");
 
@@ -125,7 +25,7 @@ export function DirectoryBrowserDialog(props: DirectoryBrowserDialogProps) {
     setLoading(true);
     setError("");
     try {
-      const listing = await serverApiClient().files.listDirectory({depth: 3});
+      const listing = await serverApiClient().files.browseFiles({});
       setEntries(listing.entries);
     } catch (reason) {
       setEntries([]);
@@ -183,19 +83,10 @@ export function DirectoryBrowserDialog(props: DirectoryBrowserDialogProps) {
                   {t("files.browser.empty", "没有可浏览的目录")}
                 </p>}
               >
-                <ul class="m-0 list-none p-0">
-                  <For each={entries()}>
-                    {(entry) => (
-                      <DirectoryNode
-                        entry={entry}
-                        depth={0}
-                        apiClient={serverApiClient}
-                        onError={setError}
-                        onSelect={props.onSelect}
-                      />
-                    )}
-                  </For>
-                </ul>
+                <FileTreeView
+                  data={treeData()}
+                  onSelect={props.onSelect}
+                />
               </Show>
             </Show>
           </div>

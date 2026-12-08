@@ -15,6 +15,8 @@
   "dependencies": {
     "@kobalte/core": "catalog:",
     "@loong/ui": "workspace:*",
+    "@pierre/highlights": "catalog:",
+    "@pierre/trees": "catalog:",
     "@sentry/solid": "catalog:",
     "@solidjs/router": "catalog:",
     "@solidjs/web": "catalog:",

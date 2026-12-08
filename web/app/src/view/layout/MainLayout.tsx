@@ -12,6 +12,8 @@ import {CloseIcon} from "../../assets/icons/CloseIcon";
 import {useLayoutContext} from "../../context/LayoutContext";
 import {SideNav} from "./side_nav/SideNav";
 import {SideNavProvider} from "../../context/SideNavContext";
+import {RightPanel} from "./right_panel/RightPanel.view";
+import {RightPanelProvider} from "../../context/RightPanelContext";
 import {useLocaleContext} from "../../context/LocaleContext";
 import {useSessionContext} from "../../context/SessionContext";
 import {useServerContext} from "../../context/ServerContext";
@@ -377,13 +379,9 @@ export function MainLayout(props: ParentProps) {
             }}
             class={`${right_open() ? "max-lg:hidden lg:flex opacity-100" : "flex opacity-0 pointer-events-none"} shrink-0 flex-col overflow-hidden rounded-xl bg-white/70 shadow-sm transition-[width,min-width,opacity] duration-200 ease-out dark:bg-slate-900/60`}
           >
-            <header
-              class="flex h-14 min-w-[240px] shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-4 shadow-sm dark:border-slate-800">
-              <div class="min-w-0 truncate text-sm font-semibold">
-                {"详情"}
-              </div>
-            </header>
-            <div class="flex min-h-0 min-w-[240px] flex-1 flex-col gap-3 overflow-auto p-4"/>
+            <RightPanelProvider>
+              <RightPanel open={right_open()}/>
+            </RightPanelProvider>
           </aside>
 
       </div>

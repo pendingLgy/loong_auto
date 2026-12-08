@@ -1,4 +1,5 @@
 import {createEmitter} from "@solid-primitives/event-bus";
+import type {FileBrowserEntry, WorkspaceResponse} from "@loong/web-api";
 
 import {EVENT_NAMES} from "./names";
 
@@ -6,6 +7,12 @@ import {EVENT_NAMES} from "./names";
 export interface AppEventMap {
   [EVENT_NAMES.workspace.refreshSessions]: {
     workspaceId: string;
+  };
+  [EVENT_NAMES.plugins.openDirectoryBrowser]: {
+    workspace: WorkspaceResponse;
+  };
+  [EVENT_NAMES.plugins.openFile]: {
+    file: FileBrowserEntry;
   };
 }
 
@@ -16,6 +23,16 @@ export const appEvents = createEmitter<AppEventMap>();
 export function emitRefreshWorkspaceSessions(workspaceId: string): void {
   if (!workspaceId) return;
   appEvents.emit(EVENT_NAMES.workspace.refreshSessions, {workspaceId});
+}
+
+/** 打开工作区目录浏览插件。 */
+export function emitOpenDirectoryBrowser(workspace: WorkspaceResponse): void {
+  appEvents.emit(EVENT_NAMES.plugins.openDirectoryBrowser, {workspace});
+}
+
+/** 在文件插件中打开文件标签。 */
+export function emitOpenFile(file: FileBrowserEntry): void {
+  appEvents.emit(EVENT_NAMES.plugins.openFile, {file});
 }
 
 export {EVENT_NAMES};
