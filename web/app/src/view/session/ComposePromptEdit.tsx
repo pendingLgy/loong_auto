@@ -27,6 +27,8 @@ export interface ComposePromptEditProps {
   selectedProvider?: string;
   selectedModel?: string;
   selectedThinkingLevel?: string;
+  /** 会话配置保存后通知宿主同步最新的 provider/model。 */
+  onConfigSaved?: () => void;
 }
 
 /** 会话输入区：加载已启用模型并挂载模型 / thinking 选择。 */
@@ -133,6 +135,7 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
       model: selectedModel(),
       thinking_level: selectedThinkingLevel(),
     })
+    props.onConfigSaved?.();
 
     if (props.conversationId !== sessionId()) {
 

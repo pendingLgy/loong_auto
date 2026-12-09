@@ -108,14 +108,19 @@ export function ChatPanel(props: ChatPanelProps) {
   const permissionFromMode = (mode: string): ChatPermission =>
     mode === "full" ? "full" : mode === "workspace_write" ? "edit" : "read";
 
+  const normalizeWorkspacePath = (path: string): string =>
+    path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+
   const resolveChatFilePath = (path: string): string => {
     const raw = path.trim();
     if (!raw) return "";
-    const normalized = raw.replace(/\\/g, "/");
-    if (/^(?:[a-zA-Z]:\/|\/|\/\/)/.test(normalized)) return raw;
-    const base = workspace().path?.[0]?.replace(/[\\/]+$/, "");
-    if (!base) return raw;
-    return `${base}/${normalized.replace(/^\.\//, "").replace(/^\/+/, "")}`;
+    const candidate = normalizeWorkspacePath(raw);
+    const belongsToWorkspace = (workspace().path ?? []).some((root) => {
+      const base = normalizeWorkspacePath(root);
+      return base.length > 0
+        && (candidate === base || candidate.startsWith(`${base}/`));
+    });
+    return belongsToWorkspace ? raw : "";
   };
 
   const openChatFile = (path: string) => {
@@ -145,8 +150,6 @@ export function ChatPanel(props: ChatPanelProps) {
     sessionTitle: () =>
       messages().find((message) => message.role === "user")
         ?.content.slice(0, 10) || "New chat",
-    provider: () => provider(),
-    model: () => model(),
     onToolExecuted: (message, _toolId, result) => {
       sessionChatExecutor.saveToolResult(
         props.conversationId,
@@ -162,7 +165,7 @@ export function ChatPanel(props: ChatPanelProps) {
     approved: boolean,
   ) => {
 
-    await toolExecutionLoop.resolve(message, tool.id, approved);
+    await toolExecutionLoop.resolve(message, tool.id, approved, provider(), model());
   };
 
   const loadSelectedOption = async (targetSessionId: string) => {
@@ -175,7 +178,6 @@ export function ChatPanel(props: ChatPanelProps) {
 
       setPermission(permissionFromMode(sessionConfigResponse.workspace_mode));
       setWorkspace(workspaceResponse);
-      setPermissionReady(true);
 
       if (storeSessionConfig) {
         setProvider(storeSessionConfig.provider);
@@ -183,8 +185,12 @@ export function ChatPanel(props: ChatPanelProps) {
         setThinkingLevel(storeSessionConfig.thinking_level);
       } else {
         setProvider("");
+        setModel("");
         setThinkingLevel("");
       }
+
+      // 先准备好 LLM 配置，再允许自动工具执行提交续跑请求。
+      setPermissionReady(true);
     } catch (reason) {
       setConfigError(reason instanceof Error ? reason.message : String(reason));
     }
@@ -355,7 +361,7 @@ export function ChatPanel(props: ChatPanelProps) {
           && message.streaming === false
           && message.tool_calls?.length
         ) {
-          void toolExecutionLoop.autoExecute(message, permission());
+          void toolExecutionLoop.autoExecute(message, permission(), provider(), model());
         }
       }
     }
@@ -562,6 +568,13 @@ export function ChatPanel(props: ChatPanelProps) {
                     selectedProvider={provider()}
                     selectedModel={model()}
                     selectedThinkingLevel={thinkingLevel()}
+                    onConfigSaved={() => {
+                      const saved = readSessionConfig(sessionId());
+                      if (!saved) return;
+                      setProvider(saved.provider);
+                      setModel(saved.model);
+                      setThinkingLevel(saved.thinking_level);
+                    }}
                   />
                 </Show>
               </div>

@@ -12,8 +12,6 @@ export interface ToolExecutionLoopOptions {
   identity: () => {tenant_id: string; user_id: string};
   workspaceId: () => string;
   sessionTitle: () => string;
-  provider: () => string;
-  model: () => string;
   onToolExecuted?: (
     message: LocalChatMessage,
     toolId: string,
@@ -27,11 +25,15 @@ export interface ToolExecutionLoop {
     message: LocalChatMessage,
     toolId: string,
     approved: boolean,
+    provider: string,
+    model: string,
   ) => Promise<void>;
   /** 按工作区权限自动执行不需要人工确认的工具。 */
   autoExecute: (
     message: LocalChatMessage,
     permission: "read" | "edit" | "full",
+    provider: string,
+    model: string,
   ) => Promise<void>;
 }
 
@@ -62,6 +64,8 @@ export function createToolExecutionLoop(
     message: LocalChatMessage,
     toolId: string,
     approved: boolean,
+    provider: string,
+    model: string,
   ) => {
     const sessionId = options.sessionId();
     if (!sessionId) return;
@@ -97,8 +101,8 @@ export function createToolExecutionLoop(
         parent_message_id: message.id ?? message.message_id ?? "",
         session_title: options.sessionTitle(),
         llm: {
-          provider: options.provider(),
-          model: options.model(),
+          provider,
+          model,
         },
         tools: [],
         messages: toolInfoList
@@ -121,11 +125,15 @@ export function createToolExecutionLoop(
     message: LocalChatMessage,
     toolId: string,
     approved: boolean,
-  ) => runTool(message, toolId, approved);
+    provider: string,
+    model: string,
+  ) => runTool(message, toolId, approved, provider, model);
 
   const autoExecute = async (
     message: LocalChatMessage,
     permission: "read" | "edit" | "full",
+    provider: string,
+    model: string,
   ) => {
     const key = messageKey(message);
     const resolvedIds = new Set(
@@ -145,7 +153,7 @@ export function createToolExecutionLoop(
       if (permission === "edit" && dangerous) continue;
 
       attempted.add(`${key}:${toolId}`);
-      await runTool(message, toolId, true);
+      await runTool(message, toolId, true, provider, model);
     }
   };
 
