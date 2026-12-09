@@ -17,6 +17,7 @@ interface StreamingAssistantMessageProps {
   onApproveTool?: (tool: ChatTool) => void | Promise<void>;
   onRejectTool?: (tool: ChatTool) => void | Promise<void>;
   autoExpandDangerous?: boolean;
+  onFileOpen?: (path: string) => void;
   onTick?: () => void;
 }
 
@@ -126,6 +127,7 @@ export function StreamingAssistantMessage(props: StreamingAssistantMessageProps)
       onApproveTool={props.onApproveTool}
       onRejectTool={props.onRejectTool}
       autoExpandDangerous={props.autoExpandDangerous}
+      onFileOpen={props.onFileOpen}
     />
   );
 }

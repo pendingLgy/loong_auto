@@ -11,6 +11,8 @@ from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from loguru import logger
+
+from core.sys_prompt import file_markdown_prompt
 from loong_contracts.agent.models import LoopEvent, Message, ToolDefinition, ToolDetail
 from loong_contracts.common.llm_message_constant import GlobalMessageRole, GlobalMessageStatus
 from loong_contracts.request.message import AddMessageRequest, LLMParamRequest
@@ -393,6 +395,16 @@ async def submit_message(
                 model=body.llm.model,
             )
         )
+
+        messages.insert(
+            0,
+            Message(
+                id=uuid_str(),
+                role=GlobalMessageRole.SYSTEM,
+                content=file_markdown_prompt(),
+            ),
+        )
+
         channel.task = asyncio.create_task(
             _run_dialogue(channel=channel,
                           supplier=supplier,

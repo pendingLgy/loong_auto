@@ -53,6 +53,7 @@ export interface ChatAssistantMessageProps {
   onRejectTool?: (tool: ChatTool) => void | Promise<void>;
   /** 是否自动展开危险工具；全托管模式传 false。 */
   autoExpandDangerous?: boolean;
+  onFileOpen?: (path: string) => void;
   onCopy?: () => void;
 }
 
@@ -276,7 +277,7 @@ export function ChatAssistantMessage(props: ChatAssistantMessageProps) {
         )}
 
         <div class="w-full min-w-0">
-          <ChatMarkdown content={props.content} />
+          <ChatMarkdown content={props.content} onFileOpen={props.onFileOpen} />
         </div>
 
         <div class="flex items-center gap-2 text-[11px] text-slate-400 dark:text-slate-500">

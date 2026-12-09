@@ -14,6 +14,7 @@ import {MessageResponse, MessageRoles, MessageStatus, WorkspaceResponse} from "@
 import {ChatAssistantMessage, type ChatPermission, type ChatTool, ChatUserMessage} from "@loong/ui";
 
 import {useLocaleContext} from "../../context/LocaleContext";
+import {useLayoutContext} from "../../context/LayoutContext";
 import {useLoginContext} from "../../context/LoginContext";
 import {useServerContext} from "../../context/ServerContext";
 import {useSessionContext} from "../../context/SessionContext";
@@ -32,6 +33,7 @@ import {
 import {createVirtualList} from "@solid-primitives/virtual";
 import {ThreeDotsLoadingIcon} from "../../assets/icons/ThreeDotsLoadingIcon";
 import {StreamingAssistantMessage} from "./StreamingMessage";
+import {emitOpenFile} from "../../event-bus";
 
 const measuredHeightCache = new Map<string, number>();
 
@@ -77,6 +79,7 @@ export function ChatPanel(props: ChatPanelProps) {
   const {serverApiClient} = useServerContext();
   const {loginUser} = useLoginContext();
   const {sessionChatExecutor} = useSessionContext();
+  const {setRightOpenFunc} = useLayoutContext();
 
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
@@ -104,6 +107,31 @@ export function ChatPanel(props: ChatPanelProps) {
 
   const permissionFromMode = (mode: string): ChatPermission =>
     mode === "full" ? "full" : mode === "workspace_write" ? "edit" : "read";
+
+  const resolveChatFilePath = (path: string): string => {
+    const raw = path.trim();
+    if (!raw) return "";
+    const normalized = raw.replace(/\\/g, "/");
+    if (/^(?:[a-zA-Z]:\/|\/|\/\/)/.test(normalized)) return raw;
+    const base = workspace().path?.[0]?.replace(/[\\/]+$/, "");
+    if (!base) return raw;
+    return `${base}/${normalized.replace(/^\.\//, "").replace(/^\/+/, "")}`;
+  };
+
+  const openChatFile = (path: string) => {
+    const resolved = resolveChatFilePath(path);
+    if (!resolved) return;
+    const name = resolved.split(/[\\/]/).filter(Boolean).pop() ?? resolved;
+    setRightOpenFunc(true);
+    emitOpenFile({
+      name,
+      path: resolved,
+      type: "file",
+      size: null,
+      modified_at: null,
+      children: null,
+    });
+  };
 
   const toolExecutionLoop = createToolExecutionLoop({
     client: () => serverApiClient(),
@@ -496,6 +524,7 @@ export function ChatPanel(props: ChatPanelProps) {
                             onApproveTool={(tool) => approveTool(current(), tool, true)}
                             onRejectTool={(tool) => approveTool(current(), tool, false)}
                             autoExpandDangerous={permission() !== "full"}
+                            onFileOpen={openChatFile}
                           />
                         </Match>
                       </Switch>
