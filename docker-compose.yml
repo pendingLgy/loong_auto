@@ -18,7 +18,7 @@ services:
     ports:
       - "9527:8000"
     volumes:
-      - loong_cloud-data:/data
+      - loong_cloud-data:/data/store
     healthcheck:
       test:
         - CMD

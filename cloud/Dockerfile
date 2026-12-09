@@ -23,8 +23,8 @@ WORKDIR /app
 # 依赖和应用已在 builder 的 .venv 中，不再需要 uv、pyproject 或 workspace 源码。
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /app/cloud/src /app/cloud/src
-COPY --from=builder /app/cloud/config.example.yaml /data/config/config.example.yaml
-COPY --from=builder /app/cloud/default_models.yaml /data/config/default_models.yaml
+COPY --from=builder /app/cloud/config.example.yaml /app/config/config.example.yaml
+COPY --from=builder /app/cloud/default_models.yaml /app/config/default_models.yaml
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -34,9 +34,8 @@ ENV PYTHONUNBUFFERED=1 \
     UVICORN_PORT=8000 \
     UVICORN_WORKERS=1 \
     UVICORN_LOG_LEVEL=info \
-    UVICORN_LOG_DIR=/data/logs \
-    LOONG_CLOUD_CONFIG_PATH=/data/config/config.example.yaml \
-    LOONG_CLOUD_SUPPLIER_PATH=/data/config/default_models.yaml
+    LOONG_CLOUD_CONFIG_PATH=/app/config/config.example.yaml \
+    LOONG_CLOUD_SUPPLIER_PATH=/app/config/default_models.yaml
 
 RUN groupadd --system --gid 10001 loong \
     && useradd --system --uid 10001 --gid loong --no-create-home loong \
@@ -50,10 +49,9 @@ WORKDIR /data
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "mkdir -p \"${UVICORN_LOG_DIR}\" && \
+CMD ["sh", "-c", "\
 exec /app/.venv/bin/python -m loong_cloud \
   --host \"${UVICORN_HOST}\" \
   --port \"${UVICORN_PORT}\" \
   --workers \"${UVICORN_WORKERS}\" \
-  --log-level \"${UVICORN_LOG_LEVEL}\" \
-  >> \"${UVICORN_LOG_DIR}/uvicorn.log\" 2>&1"]
+  --log-level \"${UVICORN_LOG_LEVEL}\""]
