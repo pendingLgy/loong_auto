@@ -135,11 +135,12 @@ class FileEntry(BaseModel):
 
 
 class DirectoryListing(BaseModel):
-    """目录浏览结果。"""
+    """目录浏览结果；仅返回当前层目录，供目录导航使用。"""
 
     path: str = Field(description="当前浏览目录；盘符列表时为空字符串")
-    entries: list[FileEntry] = Field(default_factory=list, description="目录/盘符条目")
-    depth: int = Field(description="本次展开深度")
+    parent: str | None = Field(default=None, description="上级目录；根目录或盘符列表时为 null")
+    entries: list[FileEntry] = Field(default_factory=list, description="当前层目录/盘符")
+    depth: int = Field(default=1, description="固定为 1，保持字段兼容")
     truncated: bool = Field(default=False, description="是否因数量限制被截断")
 
 class FileBrowserEntry(BaseModel):

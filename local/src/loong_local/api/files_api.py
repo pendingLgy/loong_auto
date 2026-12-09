@@ -211,35 +211,28 @@ def _normalize_target_dir(raw_path: str) -> Path:
 def _build_listing(
     raw_path: str | None,
     *,
-    depth: int,
     max_entries: int,
 ) -> DirectoryListing:
-    """在线程池中构建目录树（仅包含目录），避免阻塞 FastAPI 事件循环。"""
-    state = _ScanState(remaining_nodes=MAX_TREE_NODES)
+    """只列出当前层目录，供工作区目录选择器逐级导航。"""
+    state = _ScanState(remaining_nodes=max_entries)
 
     if raw_path is not None and raw_path.strip() != "":
         target = _normalize_target_dir(raw_path)
-        child_dirs = _sorted_subdirs(target, max_entries=max_entries, state=state)
-        entries: list[FileEntry] = []
-        for idx, (child_path, child_type, child_mtime) in enumerate(child_dirs):
-            if state.remaining_nodes <= 0 and depth > 1:
-                if idx < len(child_dirs):
-                    state.truncated = True
-                break
-            entries.append(
-                _build_dir_entry(
-                    child_path,
-                    entry_type=child_type,
-                    modified_at=child_mtime,
-                    depth=depth - 1,
-                    max_entries=max_entries,
-                    state=state,
-                )
+        subdirs = _sorted_subdirs(target, max_entries=max_entries, state=state)
+        entries = [
+            FileEntry(
+                name=child_path.name or str(child_path),
+                path=str(child_path),
+                type=child_type,
+                modified_at=child_mtime,
             )
+            for child_path, child_type, child_mtime in subdirs
+        ]
+        parent = target.parent
         return DirectoryListing(
             path=str(target),
+            parent=str(parent) if parent != target else None,
             entries=entries,
-            depth=depth,
             truncated=state.truncated,
         )
 
@@ -247,31 +240,23 @@ def _build_listing(
     if len(roots) > max_entries:
         state.truncated = True
         roots = roots[:max_entries]
-
     entries = []
     for root in roots:
         entry_type, can_expand, modified_at = _read_dir_info(root, is_link=os.path.islink(root))
         if not can_expand:
             continue
-        entries.append(
-            _build_dir_entry(
-                root,
-                entry_type=entry_type,
-                modified_at=modified_at,
-                depth=depth,
-                max_entries=max_entries,
-                state=state,
-            )
-        )
-
+        entries.append(FileEntry(
+            name=root.name or str(root),
+            path=str(root),
+            type=entry_type,
+            modified_at=modified_at,
+        ))
     return DirectoryListing(
         path="",
+        parent=None,
         entries=entries,
-        depth=depth,
         truncated=state.truncated,
     )
-
-
 
 
 def _browse_entry(
@@ -510,7 +495,7 @@ async def browse_files(
     request: Request,
     path: str | None = Query(default=None, description="目录绝对路径；为空时返回盘符/根目录"),
     depth: int | None = Query(
-        default=None,
+        default=DEFAULT_DEPTH,
         ge=1,
         le=MAX_DEPTH,
         description="展开层级；为空时递归全部目录",
@@ -538,19 +523,17 @@ async def browse_files(
 async def list_directory(
     request: Request,
     path: str | None = Query(default=None, description="目录绝对路径；为空时返回盘符/根目录"),
-    depth: int = Query(default=DEFAULT_DEPTH, ge=1, le=MAX_DEPTH, description="展开层级"),
     max_entries: int = Query(
         default=DEFAULT_MAX_ENTRIES,
         ge=1,
         le=MAX_ENTRIES,
-        description="每级最多返回目录数",
+        description="最多返回目录数",
     ),
 ) -> BaseResponse[DirectoryListing]:
     try:
         listing = await run_in_threadpool(
             _build_listing,
             path,
-            depth=depth,
             max_entries=max_entries,
         )
     except (FileNotFoundError, NotADirectoryError, PermissionError, OSError, ValueError) as exc:
