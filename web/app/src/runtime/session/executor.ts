@@ -78,6 +78,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
   };
 
   const appendUserMessage = (pending: PendingChatMessage) => {
+    if (pending.messages?.length) return;
     const list = getMessages(pending.session_id);
     list.push({
       id: pending.message_id,
@@ -97,6 +98,109 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     saveMessages(pending.session_id);
   };
 
+  const appendThinking = (
+    sessionId: string,
+    message: LoopChatMessage,
+  ) => {
+    const id = message.id;
+    if (!id) return;
+
+    const content = message.content ?? "";
+    const status = message.status ?? MessageStatus.THINKING;
+    const list = getMessages(sessionId);
+    const existing = list.find((item) => item.id === id);
+
+    // thinking 子消息先到达时，为 parent assistant 建占位，保证增量思考立即可见。
+    if (message.parent_message_id
+      && message.parent_message_id !== id
+      && !list.some((item) => item.id === message.parent_message_id)) {
+      list.push({
+        id: message.parent_message_id,
+        message_id: message.parent_message_id,
+        parent_message_id: null,
+        session_id: sessionId,
+        model: message.model ?? null,
+        created: message.created ?? Math.floor(Date.now() / 1000),
+        role: MessageRoles.ASSISTANT,
+        finish_reason: null,
+        status: MessageStatus.THINKING,
+        content: "",
+        tool_calls: null,
+        tool_call_messages: null,
+        remote_tool_calls: null,
+        tool_call_id: null,
+        history: false,
+        streaming: true,
+      });
+    }
+
+    if (existing) {
+      // thinking 增量追加；thinking_end 使用结束消息中的完整内容收束。
+      existing.content = status === MessageStatus.THINKING
+        ? existing.content + content
+        : content || existing.content;
+      existing.status = status;
+      existing.parent_message_id = message.parent_message_id
+        ?? existing.parent_message_id;
+      existing.streaming = status !== MessageStatus.THINKING_END;
+      existing.history = status === MessageStatus.THINKING_END;
+      existing.finish_reason = message.finish_reason ?? existing.finish_reason;
+    } else if (content) {
+      list.push({
+        id,
+        message_id: id,
+        parent_message_id: message.parent_message_id ?? null,
+        session_id: sessionId,
+        model: message.model ?? null,
+        created: message.created ?? Math.floor(Date.now() / 1000),
+        role: MessageRoles.ASSISTANT,
+        finish_reason: message.finish_reason ?? null,
+        status,
+        content,
+        tool_calls: null,
+        tool_call_messages: null,
+        remote_tool_calls: null,
+        tool_call_id: null,
+        history: status === MessageStatus.THINKING_END,
+        streaming: status !== MessageStatus.THINKING_END,
+      });
+    }
+
+    // find parent message and hook parent message node
+    const parent = message.parent_message_id
+      && message.parent_message_id !== id
+      ? list.find((item) => item.id === message.parent_message_id)
+      : null;
+    const target = existing ?? list.find((item) => item.id === id);
+    if (!parent && target && status === MessageStatus.THINKING_END && target.content) {
+      // thinking_end 到达后把 reasoning 作为 thinking_messages 保留，
+      // 同一 message.id 转为最终 assistant，后续 content 继续追加。
+      const thinking = {
+        ...target,
+        id: `${target.id}:thinking`,
+        message_id: `${target.id}:thinking`,
+        parent_message_id: target.id,
+        status: MessageStatus.THINKING_END,
+        history: true,
+        streaming: false,
+      };
+      const thinkingById = new Map<string, LocalChatMessage>();
+      for (const item of [...(target.thinking_messages ?? []), thinking]) {
+        thinkingById.set(
+          String(item.message_id ?? item.id ?? ""),
+          item,
+        );
+      }
+      target.thinking_messages = [...thinkingById.values()];
+      target.content = "";
+      target.status = MessageStatus.RUNNING;
+      target.streaming = true;
+      target.history = false;
+    }
+
+    saveMessages(sessionId);
+  };
+
   const appendAssistant = (
     sessionId: string,
     message: LoopChatMessage,
@@ -109,6 +213,11 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     const list = getMessages(sessionId);
     const existing = list.find((item) => item.id === id);
 
+    if (status === MessageStatus.THINKING || status === MessageStatus.THINKING_END) {
+      appendThinking(sessionId, message);
+      return;
+    }
+
     if (status === MessageStatus.START || status === MessageStatus.RUNNING) {
 
       // skip empty chunking data
@@ -120,6 +229,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
         model: message.model ?? null,
         created: message.created ?? Math.floor(Date.now() / 1000),
         finish_reason: message.finish_reason ?? null,
+        status: MessageStatus.RUNNING,
         tool_calls: message.tool_calls ?? null,
         tool_call_id: message.tool_call_id ?? null,
       };
@@ -149,8 +259,11 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
         streaming: false,
         status: MessageStatus.STOP,
       }
-      const last_msg = list[list.length-1]
-      Object.assign(last_msg, fields);
+      const target = existing ?? list.find((item) =>
+        item.role === MessageRoles.ASSISTANT
+        && item.status !== MessageStatus.THINKING
+        && item.status !== MessageStatus.THINKING_END);
+      if (target) Object.assign(target, fields);
     }
     saveMessages(sessionId);
   };
@@ -246,11 +359,11 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
         user_id,
         workspace_id: pending.workspace_id,
         session_id: pending.session_id,
-        parent_message_id: null,
+        parent_message_id: pending.parent_message_id ?? null,
         session_title: pending.session_title,
-        llm: {provider: pending.provider, model: pending.model},
+        llm: {provider: pending.provider, model: pending.model, thinking_level: pending.thinking_level},
         tools: [],
-        messages: [{
+        messages: pending.messages?.length ? pending.messages : [{
           id: pending.message_id,
           model: pending.model,
           created: Math.floor(Date.now() / 1000),
@@ -430,7 +543,10 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       session_title: message.session_title,
       provider: message.provider,
       model: message.model,
+      thinking_level: message.thinking_level,
       content: message.content,
+      parent_message_id: message.parent_message_id,
+      messages: message.messages,
     };
     appendUserMessage(pending);
     publish_listener(pending.session_id)

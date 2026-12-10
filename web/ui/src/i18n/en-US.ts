@@ -8,6 +8,7 @@ export const enUS = {
   "chat.send": "Send",
   "chat.pause": "Pause",
   "chat.thinking": "Thinking",
+  "chat.pendingApproval": "Pending approval",
   "chat.removeAttachment": "Remove {name}",
   "chat.copyMessage": "Copy message",
   "chat.copyCode": "Copy code",

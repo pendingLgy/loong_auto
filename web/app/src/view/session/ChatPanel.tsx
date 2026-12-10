@@ -75,14 +75,11 @@ export interface ChatPanelProps {
 
 /** 对话主面板；按动态路由中的对话 ID 加载消息。 */
 export function ChatPanel(props: ChatPanelProps) {
-  const {t} = useLocaleContext();
   const {serverApiClient} = useServerContext();
-  const {loginUser} = useLoginContext();
   const {sessionChatExecutor} = useSessionContext();
   const {setRightOpenFunc} = useLayoutContext();
 
   const [loading, setLoading] = createSignal(false);
-  const [error, setError] = createSignal<string | null>(null);
   const [workspace, setWorkspace] = createSignal<WorkspaceResponse>({} as WorkspaceResponse);
   const [permission, setPermission] = createSignal<ChatPermission>("read");
   const [permissionReady, setPermissionReady] = createSignal(false);
@@ -142,10 +139,6 @@ export function ChatPanel(props: ChatPanelProps) {
     client: () => serverApiClient(),
     chatExecutor: sessionChatExecutor,
     sessionId: () => props.conversationId,
-    identity: () => ({
-      tenant_id: loginUser()?.tenant_id ?? "",
-      user_id: loginUser()?.id ?? "",
-    }),
     workspaceId: () => workspace().id,
     sessionTitle: () =>
       messages().find((message) => message.role === "user")
@@ -165,7 +158,7 @@ export function ChatPanel(props: ChatPanelProps) {
     approved: boolean,
   ) => {
 
-    await toolExecutionLoop.resolve(message, tool.id, approved, provider(), model());
+    await toolExecutionLoop.resolve(message, tool.id, approved, provider(), model(), thinkingLevel());
   };
 
   const loadSelectedOption = async (targetSessionId: string) => {
@@ -230,7 +223,15 @@ export function ChatPanel(props: ChatPanelProps) {
         page_size: pageSize(),
       });
 
-      const serverMessagesRaw = [...(messageResponse.rows ?? [])].map(fromServerMessage);
+      const rawServerMessages = new Map<string, MessageResponse>();
+      for (const message of [
+        ...(messageResponse.rows ?? []),
+        ...(messageResponse.child ?? []),
+      ]) {
+        const key = String(message.message_id ?? message.id ?? "");
+        if (key) rawServerMessages.set(key, message);
+      }
+      const serverMessagesRaw = [...rawServerMessages.values()].map(fromServerMessage);
       const localMessagesRaw = [...(sessionChatExecutor.messages(targetSessionId) ?? [])];
 
       const tmpMessages = messages()
@@ -302,14 +303,19 @@ export function ChatPanel(props: ChatPanelProps) {
         status !== MessageStatus.START &&
         status !== MessageStatus.RUNNING &&
         status !== MessageStatus.STOP &&
-        status !== MessageStatus.TOOL_CALLING
+        status !== MessageStatus.TOOL_CALLING &&
+        status !== MessageStatus.THINKING &&
+        status !== MessageStatus.THINKING_END
       ) {
         continue;
       }
 
       // maybe return null content
+      const thinking = status === MessageStatus.THINKING
+        || status === MessageStatus.THINKING_END;
       if (
         (inc.content == null || inc.content == "") &&
+        !thinking &&
         status != MessageStatus.STOP &&
         status !== MessageStatus.TOOL_CALLING
       ) {
@@ -361,7 +367,7 @@ export function ChatPanel(props: ChatPanelProps) {
           && message.streaming === false
           && message.tool_calls?.length
         ) {
-          void toolExecutionLoop.autoExecute(message, permission(), provider(), model());
+          void toolExecutionLoop.autoExecute(message, permission(), provider(), model(), thinkingLevel());
         }
       }
     }
@@ -527,9 +533,9 @@ export function ChatPanel(props: ChatPanelProps) {
                             status={current().status}
                             toolCalls={current().tool_calls}
                             toolCallMessages={current().tool_call_messages}
+                            thinkingMessages={current().thinking_messages}
                             onApproveTool={(tool) => approveTool(current(), tool, true)}
                             onRejectTool={(tool) => approveTool(current(), tool, false)}
-                            autoExpandDangerous={permission() !== "full"}
                             onFileOpen={openChatFile}
                           />
                         </Match>

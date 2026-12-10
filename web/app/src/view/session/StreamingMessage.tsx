@@ -1,4 +1,4 @@
-import {ChatAssistantMessage, type ChatTool} from "@loong/ui";
+import {ChatAssistantMessage, ChatToolApproval, ChatToolList, type ChatTool} from "@loong/ui";
 import type {ToolCall} from "@loong/web-api";
 
 import type {LocalChatMessage} from "../../runtime/session";
@@ -14,9 +14,9 @@ interface StreamingAssistantMessageProps {
   status?: string;
   toolCalls?: ToolCall[] | null;
   toolCallMessages?: LocalChatMessage[] | null;
+  thinkingMessages?: LocalChatMessage[] | null;
   onApproveTool?: (tool: ChatTool) => void | Promise<void>;
   onRejectTool?: (tool: ChatTool) => void | Promise<void>;
-  autoExpandDangerous?: boolean;
   onFileOpen?: (path: string) => void;
   onTick?: () => void;
 }
@@ -119,15 +119,26 @@ export function StreamingAssistantMessage(props: StreamingAssistantMessageProps)
     : undefined;
 
   return (
-    <ChatAssistantMessage
-      content={shown()}
-      createdAt={props.createdAt}
-      currentTool={currentTool()}
-      tools={tools()}
-      onApproveTool={props.onApproveTool}
-      onRejectTool={props.onRejectTool}
-      autoExpandDangerous={props.autoExpandDangerous}
-      onFileOpen={props.onFileOpen}
-    />
+    <div class="flex w-full min-w-0 flex-col">
+      <ChatToolList
+        currentTool={currentTool()}
+        tools={tools()}
+        thinkingMessages={props.thinkingMessages?.map((message) => ({
+          id: String(message.id ?? message.message_id ?? ""),
+          content: message.content,
+          created: message.created,
+        }))}
+      />
+      <ChatToolApproval
+        tools={tools()}
+        onApprove={props.onApproveTool}
+        onReject={props.onRejectTool}
+      />
+      <ChatAssistantMessage
+        content={shown()}
+        createdAt={props.createdAt}
+        onFileOpen={props.onFileOpen}
+      />
+    </div>
   );
 }

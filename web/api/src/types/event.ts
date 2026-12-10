@@ -5,6 +5,7 @@ export interface EventLLMParamRequest {
   model: string;
   temperature?: number | null;
   api_key?: string | null;
+  thinking_level?: string | null;
 }
 
 /** 提交一轮对话事件。 */

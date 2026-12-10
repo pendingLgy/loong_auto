@@ -1,6 +1,6 @@
 import {createSignal} from "solid-js";
 
-import {ChatAssistantMessage, type ChatApprovalFile, type ChatTool} from "../../../src";
+import {ChatAssistantMessage, ChatToolList, type ChatApprovalFile, type ChatTool} from "../../../src";
 
 const markdown = `## 会议纪要
 
@@ -93,19 +93,20 @@ export function ChatAssistantMessagePreview() {
       </div>
 
       <div class="grid gap-6 rounded-xl border border-slate-200 p-5 dark:border-slate-700">
-        <ChatAssistantMessage
-          currentTool="meeting.summarize"
-          tools={tools}
-          approvalFiles={approvals()}
-          processedApprovalFiles={processedFiles}
-          onApproveFile={(file) => setApprovals((current) =>
-            current.filter((item) => item.id !== file.id))}
-          onRejectFile={(file) => setApprovals((current) =>
-            current.filter((item) => item.id !== file.id))}
-          content={markdown}
-          createdAt={new Date()}
-          onCopy={() => setCopied(true)}
-        />
+        <div class="flex w-full min-w-0 flex-col">
+          <ChatToolList currentTool="meeting.summarize" tools={tools} />
+          <ChatAssistantMessage
+            approvalFiles={approvals()}
+            processedApprovalFiles={processedFiles}
+            onApproveFile={(file) => setApprovals((current) =>
+              current.filter((item) => item.id !== file.id))}
+            onRejectFile={(file) => setApprovals((current) =>
+              current.filter((item) => item.id !== file.id))}
+            content={markdown}
+            createdAt={new Date()}
+            onCopy={() => setCopied(true)}
+          />
+        </div>
         <ChatAssistantMessage
           content="已收到，我会继续处理。"
           createdAt={new Date(Date.now() - 24 * 60 * 60 * 1000)}

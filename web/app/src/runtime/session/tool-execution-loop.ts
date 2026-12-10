@@ -1,4 +1,4 @@
-import {AddMessageRequest, ToolInfoResponse} from "@loong/web-api";
+import {ToolInfoResponse} from "@loong/web-api";
 import type {ApiClient} from "../http";
 
 import type {ChatExecutor, LocalChatMessage} from "./types";
@@ -9,7 +9,6 @@ export interface ToolExecutionLoopOptions {
   client: () => ApiClient;
   chatExecutor: ChatExecutor;
   sessionId: () => string;
-  identity: () => {tenant_id: string; user_id: string};
   workspaceId: () => string;
   sessionTitle: () => string;
   onToolExecuted?: (
@@ -27,6 +26,7 @@ export interface ToolExecutionLoop {
     approved: boolean,
     provider: string,
     model: string,
+    thinking_level?: string | null
   ) => Promise<void>;
   /** 按工作区权限自动执行不需要人工确认的工具。 */
   autoExecute: (
@@ -34,6 +34,7 @@ export interface ToolExecutionLoop {
     permission: "read" | "edit" | "full",
     provider: string,
     model: string,
+    thinking_level?: string | null
   ) => Promise<void>;
 }
 
@@ -66,6 +67,7 @@ export function createToolExecutionLoop(
     approved: boolean,
     provider: string,
     model: string,
+    thinking_level?: string | null,
   ) => {
     const sessionId = options.sessionId();
     if (!sessionId) return;
@@ -92,33 +94,28 @@ export function createToolExecutionLoop(
       return
     }
 
-    const identity = options.identity();
-    const request: AddMessageRequest = {
-        tenant_id: identity.tenant_id,
-        user_id: identity.user_id,
-        workspace_id: options.workspaceId(),
-        session_id: sessionId,
-        parent_message_id: message.id ?? message.message_id ?? "",
-        session_title: options.sessionTitle(),
-        llm: {
-          provider,
-          model,
-        },
-        tools: [],
-        messages: toolInfoList
-          .filter((toolInfo) => toolInfo.status !== "pending")
-          .map((toolInfo) => ({
-            id: toolInfo.tool_call_id,
-            parent_message_id: toolInfo.parent_message_id,
-            role: MessageRoles.TOOL,
-            status: MessageStatus.TOOL_CALLED,
-            content: toolInfo.content,
-            tool_call_id: toolInfo.tool_call_id,
-          })),
-    };
+    const toolMessages = toolInfoList
+      .filter((toolInfo) => toolInfo.status !== "pending")
+      .map((toolInfo) => ({
+        id: toolInfo.tool_call_id,
+        parent_message_id: toolInfo.parent_message_id,
+        role: MessageRoles.TOOL,
+        status: MessageStatus.TOOL_CALLED,
+        content: toolInfo.content,
+        tool_call_id: toolInfo.tool_call_id,
+      }));
 
-    options.chatExecutor.start()
-    await options.client().events.submit({sessionId, request});
+    options.chatExecutor.enqueue({
+      session_id: sessionId,
+      workspace_id: options.workspaceId(),
+      session_title: options.sessionTitle(),
+      provider,
+      model,
+      thinking_level,
+      content: "",
+      parent_message_id: message.id ?? message.message_id ?? "",
+      messages: toolMessages,
+    });
   };
 
   const resolve = (
@@ -127,13 +124,15 @@ export function createToolExecutionLoop(
     approved: boolean,
     provider: string,
     model: string,
-  ) => runTool(message, toolId, approved, provider, model);
+    thinking_level?: string | null
+  ) => runTool(message, toolId, approved, provider, model, thinking_level);
 
   const autoExecute = async (
     message: LocalChatMessage,
     permission: "read" | "edit" | "full",
     provider: string,
     model: string,
+    thinking_level?: string | null,
   ) => {
     const key = messageKey(message);
     const resolvedIds = new Set(
@@ -153,7 +152,7 @@ export function createToolExecutionLoop(
       if (permission === "edit" && dangerous) continue;
 
       attempted.add(`${key}:${toolId}`);
-      await runTool(message, toolId, true, provider, model);
+      await runTool(message, toolId, true, provider, model, thinking_level);
     }
   };
 

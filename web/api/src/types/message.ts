@@ -53,6 +53,8 @@ export interface MessagePageResponse {
   page: number | null;
   page_size: number | null;
   rows: MessageResponse[];
+  /** 当前页消息的子消息（工具结果、thinking_end 等）。 */
+  child?: MessageResponse[] | null;
 }
 
 /** 云端原始消息字段。 */
@@ -91,6 +93,8 @@ export enum MessageStatus {
     TOOL_CALLING = "tool_calling",
     TOOL_CALLED = "tool_called",
     STOP = "stop",
+    THINKING = "thinking",
+    THINKING_END = "thinking_end",
     ALL_MESSAGES = "all_messages",
 }
 

@@ -1,5 +1,5 @@
 import {LocalChatMessage} from "./types";
-import {MessageResponse, type ToolCall, MessageRoles} from "@loong/web-api";
+import {MessageResponse, type ToolCall, MessageRoles, MessageStatus} from "@loong/web-api";
 import type {ChatTool} from "@loong/ui";
 
 
@@ -156,35 +156,62 @@ export function assembleMessagesByParent(
     if (children) childrenMaps.set(parentId, children);
   }
 
-  const consumed = new Set<LocalChatMessage>();
-  parentSet.forEach((parent =>{
-    const messageId = parent.message_id
-    if (!messageId) return
+  const mergeChildren = (parent: LocalChatMessage) => {
+    const messageId = parent.message_id ?? parent.id;
+    if (!messageId) return;
 
-    const childs = childrenMaps.get(messageId)
-    if (!childs || childs.length < 1){
-      consumed.add(parent)
-      return;
-    }
+    const childs = childrenMaps.get(messageId);
+    if (!childs?.length) return;
 
     for (const child of childs) {
+      // 先合并更深层的子消息，保证最终 assistant 已带上工具结果/thinking。
+      mergeChildren(child);
+
+      if (child.status === MessageStatus.THINKING
+        || child.status === MessageStatus.THINKING_END) {
+        parent.reasoning = [parent.reasoning, child.content]
+          .filter((value): value is string => Boolean(value && value.trim()))
+          .join("\n");
+        const thinkingById = new Map<string, LocalChatMessage>();
+        for (const item of [...(parent.thinking_messages ?? []), child]) {
+          thinkingById.set(
+            String(item.message_id ?? item.id ?? ""),
+            item,
+          );
+        }
+        parent.thinking_messages = [...thinkingById.values()];
+        continue;
+      }
+
       if (child.role === "tool") {
         appendToolResult(parent, child);
       } else if (child.role === "assistant") {
         if (!child.tool_calls?.length) {
-          parent.content = child.content;
+          if (child.content) parent.content = child.content;
+          if (child.reasoning) parent.reasoning = child.reasoning;
+          if (child.thinking_messages?.length) {
+            parent.thinking_messages = [...(parent.thinking_messages ?? []), ...child.thinking_messages];
+          }
         } else {
           parent.tool_calls = mergeArrayByKey(parent.tool_calls, child.tool_calls);
           parent.remote_tool_calls = mergeArrayByKey(parent.remote_tool_calls,child.remote_tool_calls);
           parent.tool_call_messages = mergeToolMessageArray(parent.tool_call_messages,child.tool_call_messages);
+          if (child.reasoning) parent.reasoning = child.reasoning;
+          if (child.thinking_messages?.length) {
+            parent.thinking_messages = [...(parent.thinking_messages ?? []), ...child.thinking_messages];
+          }
         }
       }
     }
+  };
 
+  const consumed = new Set<LocalChatMessage>();
+  parentSet.forEach((parent) => {
+    mergeChildren(parent);
     // 父消息的子消息全部合并完成后，再统一标记工具执行状态。
     markExecutedToolCalls(parent);
-    consumed.add(parent)
-  }))
+    consumed.add(parent);
+  });
 
   return [...consumed].map((message) => {
     return message;
@@ -232,6 +259,11 @@ export const mergeIncrementalMessage = (
     base.tool_call_messages,
     incoming.tool_call_messages,
     (message) => String(message.id ?? message.tool_call_id ?? ""),
+  ),
+  thinking_messages: mergeListByKey(
+    base.thinking_messages,
+    incoming.thinking_messages,
+    (message) => String(message.id ?? ""),
   ),
 });
 
@@ -282,10 +314,10 @@ export const toChatTools = (
   toolCalls: ToolCall[] | null | undefined,
   toolCallMessages: LocalChatMessage[] | null | undefined = null,
 ): ChatTool[] => {
-  const results = new Map(
+  const resultMessages = new Map(
     (toolCallMessages ?? [])
       .filter((message) => message.tool_call_id)
-      .map((message) => [message.tool_call_id as string, message.content]),
+      .map((message) => [message.tool_call_id as string, message]),
   );
 
   return (toolCalls ?? []).map((call, index) => {
@@ -304,7 +336,8 @@ export const toChatTools = (
         ? args.description
         : undefined,
       content: formatToolArguments(args),
-      result: results.get(String(call.id ?? "")),
+      result: resultMessages.get(String(call.id ?? ""))?.content,
+      created: resultMessages.get(String(call.id ?? ""))?.created ?? null,
       dangerous: args?.dangerous === true,
       status: raw.executed ? "approved" : undefined,
     };
@@ -322,6 +355,8 @@ export const fromServerMessage = (message: MessageResponse): LocalChatMessage =>
   finish_reason: message.finish_reason ?? null,
   status: message.status ?? "stop",
   content: message.content ?? "",
+  reasoning: null,
+  thinking_messages: null,
   tool_calls: message.tool_calls,
   tool_call_messages: message.tool_call_messages as unknown as LocalChatMessage[] | null,
   remote_tool_calls: message.remote_tool_calls,

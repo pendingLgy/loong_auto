@@ -1,5 +1,5 @@
 import type {ApiClient} from "../http";
-import {ToolCall, ToolInfoResponse} from "@loong/web-api";
+import {AddMessageRequest, ToolCall, ToolInfoResponse} from "@loong/web-api";
 
 
 /** 本地聊天消息。 */
@@ -15,6 +15,10 @@ export interface LocalChatMessage {
   finish_reason: string | null;
   status: string;
   content: string;
+  /** thinking_end 合并出的推理内容。 */
+  reasoning?: string | null;
+  /** thinking 子消息，按 created 与工具一起展示。 */
+  thinking_messages?: LocalChatMessage[] | null;
   tool_calls: ToolCall[] | null;
   tool_call_messages?: LocalChatMessage[] | null;
   remote_tool_calls?: ToolCall[] | null;
@@ -31,7 +35,11 @@ export interface PendingChatMessage {
   session_title: string;
   provider: string;
   model: string;
+  thinking_level?: string | null;
   content: string;
+  parent_message_id?: string | null;
+  /** 工具续跑等场景直接提交的完整消息，不再追加用户消息。 */
+  messages?: AddMessageRequest["messages"];
 }
 
 /** 入队参数。 */
@@ -41,7 +49,11 @@ export interface EnqueueChatMessage {
   session_title: string;
   provider: string;
   model: string;
+  thinking_level?: string | null;
   content: string;
+  parent_message_id?: string | null;
+  /** 工具续跑等场景直接提交的完整消息，不再追加用户消息。 */
+  messages?: AddMessageRequest["messages"];
 }
 
 /** SSE 事件中的消息。 */

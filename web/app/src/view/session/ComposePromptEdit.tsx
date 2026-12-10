@@ -35,7 +35,7 @@ export interface ComposePromptEditProps {
 export function ComposePromptEdit(props: ComposePromptEditProps) {
   const {serverApiClient} = useServerContext();
   const {loginUser} = useLoginContext();
-  const {sessionChatExecutor, sessionOpenFunc, refreshWorkSpaceFunc} = useSessionContext();
+  const {sessionChatExecutor, refreshWorkSpaceFunc} = useSessionContext();
   const {t} = useLocaleContext();
   const navigate = useNavigate();
 
@@ -145,6 +145,7 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
         session_title: title,
         provider: selectedProvider(),
         model: selectedModel(),
+        thinking_level: selectedThinkingLevel(),
         content,
       });
 
@@ -163,6 +164,7 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
         session_title: title,
         provider: selectedProvider(),
         model: selectedModel(),
+        thinking_level: selectedThinkingLevel(),
         content,
       });
     }
