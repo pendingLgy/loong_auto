@@ -67,6 +67,8 @@ class DeepSeekAdapter(ModelAdapter):
         model, finish, usage = config.model, None, {}
         text, pending, chunks, reasonings = [], {}, [], []
         emitted = False
+        thinking_msg_id = uuid_str()
+
         try:
             async with aclosing(self._stream_post("chat/completions", body, headers)) as events:
                 async for data in events:
@@ -85,11 +87,11 @@ class DeepSeekAdapter(ModelAdapter):
                         finish = choice.get("finish_reason") or finish
                         delta = choice.get("delta") or {}
                         content = delta.get("content") or ""
-                        reasoning_content = delta.get("reasoning_content") or ""
+                        reasoning_content = delta.get("reasoning_content") or None
 
                         text.append(content)
-                        reasonings.append(reasoning_content)
 
+                        # normal message must before reason message, because reason message belong normal message
                         if content:
                             yield Message(id=response_id,
                                           parent_message_id=parent_message_id,
@@ -98,15 +100,28 @@ class DeepSeekAdapter(ModelAdapter):
                                           role=GlobalMessageRole.ASSISTANT,
                                           status=GlobalMessageStatus.RUNNING, finish_reason=finish,
                                           content=content, raw=data)
+
                         if reasoning_content:
-                            yield Message(id=response_id,
-                                          parent_message_id=parent_message_id,
+                            reasonings.append(reasoning_content)
+                            yield Message(id=thinking_msg_id,
+                                          parent_message_id=parent_message_id if parent_message_id else response_id,
                                           created=created,
                                           model=model,
                                           role=GlobalMessageRole.ASSISTANT,
                                           status=GlobalMessageStatus.THINKING,
                                           finish_reason=finish,
                                           content=reasoning_content, raw=data)
+                        else:
+                            if len(reasonings) > 0 and reasoning_content is None:
+                                yield Message(id=thinking_msg_id,
+                                              parent_message_id=parent_message_id if parent_message_id else response_id,
+                                              created=created,
+                                              model=model,
+                                              role=GlobalMessageRole.ASSISTANT,
+                                              status=GlobalMessageStatus.THINKING_END,
+                                              finish_reason=finish, content="".join(reasonings),)
+                                reasonings.clear()
+
 
                         for part in delta.get("tool_calls", []):
                             index = part.get("index", 0)
@@ -137,7 +152,7 @@ class DeepSeekAdapter(ModelAdapter):
                             tool_msg = "运行工具调用" if len(merge_text) < 1 else merge_text
                             yield Message(id=response_id,
                                           parent_message_id=parent_message_id,
-                                          created=int(time.time()),
+                                          created=created,
                                           model=model,
                                           role=GlobalMessageRole.ASSISTANT,
                                           status=GlobalMessageStatus.TOOL_CALLING,
@@ -147,18 +162,9 @@ class DeepSeekAdapter(ModelAdapter):
                                           **token_usage)
                         else:
 
-                            if len(reasonings) > 0:
-                                yield Message(id=uuid_str(),
-                                              parent_message_id=response_id,
-                                              created=int(time.time()),
-                                              model=model,
-                                              role=GlobalMessageRole.ASSISTANT,
-                                              status=GlobalMessageStatus.THINKING_END,
-                                              finish_reason=finish, content="".join(reasonings),)
-
                             yield Message(id=response_id,
                                           parent_message_id=parent_message_id,
-                                          created=int(time.time()),
+                                          created=created,
                                           model=model,
                                           role=GlobalMessageRole.ASSISTANT,
                                           status=GlobalMessageStatus.STOP,
@@ -170,9 +176,9 @@ class DeepSeekAdapter(ModelAdapter):
 
             if finish is None or not emitted:
                 raise ModelError("模型流在完成前中断")
-        except (KeyError, IndexError, TypeError, ValueError) as e:
-            logger.error("sse error:{}", str(e))
-            raise ModelError("OpenAI 兼容接口返回了无效流式响应") from None
+        except Exception as e:
+            logger.exception("sse error: {}", e)
+            raise ModelError("deepseek 口返回了无效流式响应") from None
 
     async def complete(self, request: ModelRequest, config: ModelConfig | None = None) -> Message:
         config = config or self.config

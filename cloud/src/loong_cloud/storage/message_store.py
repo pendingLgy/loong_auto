@@ -156,7 +156,7 @@ class MessageStore:
                                                       add_session_message, workspace_id)
 
     async def list_messages(self, tenant_id: int, user_id: int, session_id: str, page: int = 1,
-                            page_size: int = 20) -> BasePageResponse:
+                            page_size: int = 20) -> BasePageResponse[RawMessageResponse]:
         page = max(page, 1)
         page_size = max(min(page_size, 100), 1)
         base_where = (self.message_table.c.tenant_id == tenant_id,
@@ -168,7 +168,15 @@ class MessageStore:
                      self.message_table.c.parent_message_id.is_(None),
                      self.message_table.c.parent_message_id == "",
                  ),
-                 self.message_table.c.role.in_((GlobalMessageRole.USER.value, GlobalMessageRole.ASSISTANT.value)))
+                 self.message_table.c.role.in_([
+                     GlobalMessageRole.USER.value,
+                     GlobalMessageRole.ASSISTANT.value,
+                 ]),
+                 self.message_table.c.status.notin_([
+                     GlobalMessageStatus.THINKING.value,
+                     GlobalMessageStatus.THINKING_END.value,
+                 ]),
+                 )
 
         async with self.db.session() as session:
             total = await session.scalar(
@@ -189,12 +197,10 @@ class MessageStore:
                         self.message_table.c.parent_message_id.in_(parent_message_ids),
                     ))).mappings().all()
 
-        # 当前页用户/助手消息 + 对应工具子消息，最终按数据库 id 倒序返回。
-        all_rows = {row["id"]: row for row in (*rows, *child_rows)}
-        ordered = [all_rows[key] for key in sorted(all_rows, reverse=True)]
+        new_rows = [RawMessageResponse.model_validate(row) for row in rows]
+        new_child = [RawMessageResponse.model_validate(row) for row in child_rows]
 
-        items = [RawMessageResponse.model_validate(row) for row in ordered]
-        return BasePageResponse(rows=items, msg=f"row:{len(rows)} child:{len(child_rows)}", total=total, page=page, page_size=page_size)
+        return BasePageResponse(rows=new_rows,child=new_child, msg=f"row:{len(rows)} child:{len(child_rows)}", total=total, page=page, page_size=page_size)
 
     async def list_session_messages(self, tenant_id: int, user_id: int,
                                     working_directory_id: int | None = None, page: int = 1,

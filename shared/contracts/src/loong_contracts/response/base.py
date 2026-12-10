@@ -40,6 +40,7 @@ class BasePageResponse(BaseModel, Generic[T]):
     page: int | None = None
     page_size: int | None = None
     rows: T | None = None
+    child: T | None = None
 
     code: int | None = 0
     msg: str | None = "success"

@@ -1,13 +1,4 @@
 """聊天与消息查询接口。"""
-
-import warnings
-
-warnings.warn(
-    "use events_api.py replace",
-    category=DeprecationWarning,
-    stacklevel=2,
-)
-
 import time
 
 from dependency_injector.wiring import Provide, inject
