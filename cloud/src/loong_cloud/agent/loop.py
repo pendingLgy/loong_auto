@@ -19,21 +19,17 @@ class AgentLoop:
         self,
         executor: ModelExecutor,
         config: ModelConfig,
-        tools: list[ToolDefinition] | None,
         local_executor: dict[str, Callable[[ToolCall], Awaitable[str]]],
-        client_id: str,
-        session_id: str,
-        parent_message_id: str | None = None,
-        enable_summary: bool = True,
+        request: ModelRequest,
     ):
         self.executor = executor
-        self.client_id = client_id
-        self.session_id = session_id
-        self.parent_message_id = parent_message_id
         self.config = config
-        self.tools = tools
         self.local_executors = local_executor
-        self.enable_summary = enable_summary
+        self.request = request
+
+        self.client_id = request.client_id
+        self.session_id = request.session_id
+        self.enable_summary = request.enable_summary
 
     async def _execute_local(self, call: ToolCall) -> str:
         """从本地执行器集合中选择支持该工具的执行器。"""
@@ -52,9 +48,7 @@ class AgentLoop:
             loop += 1
 
             response = None
-            async with aclosing(self.executor.stream(
-                self.config, ModelRequest(messages=messages, tools=self.tools, parent_message_id=self.parent_message_id),
-            )) as events:
+            async with aclosing(self.executor.stream(self.config, self.request)) as events:
                 async for event in events:
                     if isinstance(event, Message) and event.status in [GlobalMessageStatus.STOP.value]:
                         response = event
@@ -124,19 +118,24 @@ class AgentLoop:
             if not self.enable_summary:
                 return
 
-            message = response
-            messages.append(message)
+            summary_messages = [
+                msg
+                for msg in messages
+                if msg.id.startswith("cloud_sys") is False
+            ]
+
+            summary_messages.append(response)
 
             yield LoopEvent(client_id=self.client_id, session_id=self.session_id, summary=True,
-                            messages=messages, tool_calls=None,
+                            messages=summary_messages, tool_calls=None,
                             last_message_event=GlobalMessageStatus.ALL_MESSAGES)
             return
 
 
 
-    async def run_sse(self, messages: list[Message]):
+    async def run_sse(self):
         """供 StreamingResponse 使用；调用结束或取消时关闭上游生成器。"""
-        async with aclosing(self.run_stream(messages)) as events:
+        async with aclosing(self.run_stream(self.request.messages)) as events:
             async for event in events:
                 yield event.to_sse()
 

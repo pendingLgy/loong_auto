@@ -14,8 +14,10 @@ class GlobalMessageStatus(str, Enum):
 
     START = "start"
     RUNNING = "running"
+    THINKING = "thinking"
     TOOL_CALLING = "tool_calling"
     TOOL_APPROVAL_REQUIRED = "tool_approval_required"
     TOOL_CALLED = "tool_called"
     STOP = "stop"
+    THINKING_END = "thinking_end"
     ALL_MESSAGES = "all_messages"

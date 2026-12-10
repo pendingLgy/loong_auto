@@ -57,11 +57,15 @@ class ToolDefinition(BaseModel):
 class ModelRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    client_id: str | None
+    session_id: str | None
     parent_message_id: str | None = Field(default=None)
     messages: list[Message] = Field(min_length=1)
     tools: list[ToolDefinition] | None = Field(default_factory=list)
     max_tokens: int = Field(default=4096, gt=0)
     temperature: float | None = Field(default=None, ge=0, le=2)
+    enable_summary: bool = True
+    thinking_level: str | None = Field(default=None, description="推理强度")
 
     @model_validator(mode="after")
     def unique_tool_names(self):

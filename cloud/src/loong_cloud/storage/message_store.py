@@ -3,7 +3,7 @@ import time
 from typing import List
 
 from loong_contracts.agent.models import Message, ToolDetail
-from loong_contracts.common.llm_message_constant import GlobalMessageRole
+from loong_contracts.common.llm_message_constant import GlobalMessageRole, GlobalMessageStatus
 from loong_contracts.request.message import AddMessageRequest
 from loong_contracts.response.base import BasePageResponse
 from loong_contracts.response.message import RawMessageResponse
@@ -115,7 +115,9 @@ class MessageStore:
                 message_request.created = int(time.time())
                 message = message_request
                 serialized_message = message.model_dump(mode="json")
-                add_session_message.append(message)
+
+                if message.status != GlobalMessageStatus.THINKING_END:
+                    add_session_message.append(message)
 
                 tool_detail_json = tool_detail.model_dump(mode="json",) if tool_detail else {}
 
