@@ -14,7 +14,7 @@ export const enUS = {
   "chat.copyCode": "Copy code",
   "chat.fileApproval": "File operation approval required",
   "chat.currentTool": "Current tool",
-  "chat.executingTool": "Executing tool",
+  "chat.executingTool": "Executing",
   "chat.toolResult": "Execution result",
   "chat.running": "Running",
   "chat.copyToolContent": "Copy tool content",

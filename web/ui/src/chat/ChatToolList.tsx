@@ -63,6 +63,7 @@ function ToolItem(props: {
   return (
     <details class="group/tool-item">
       <summary class="flex cursor-pointer list-none select-none items-center gap-2 px-2 py-1.5 text-[12px] text-slate-600 outline-none transition focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-300 [&::-webkit-details-marker]:hidden">
+        <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-500" aria-hidden="true" />
         <span class="min-w-0 truncate">{props.tool.description || props.tool.name}</span>
         <SummaryArrow class="h-4 w-4 group-open/tool-item:rotate-90" />
       </summary>
@@ -117,7 +118,7 @@ function ThinkingItem(props: {message: ChatThinkingMessage}) {
         <span class="min-w-0 truncate">{t("chat.thinking", "思考过程")}</span>
         <SummaryArrow class="h-4 w-4 group-open/thinking-item:rotate-90" />
       </summary>
-      <div class="mx-2 mb-2 max-h-[30vh] overflow-auto rounded-md bg-amber-50/70 p-2 text-[11px] leading-5 text-slate-700 dark:bg-amber-500/10 dark:text-slate-200">
+      <div class="mb-2 max-h-[30vh] overflow-auto rounded-md bg-amber-50/70 p-2 text-[11px] leading-5 text-slate-700 dark:bg-amber-500/10 dark:text-slate-200">
         <pre class="m-0 whitespace-pre-wrap break-words font-mono">{props.message.content}</pre>
       </div>
     </details>
@@ -151,9 +152,8 @@ export function ChatToolList(props: ChatToolListProps) {
       || (props.thinkingMessages?.length ?? 0) > 0
     }>
       <details class="group/tool-block w-full min-w-0 open:border-b open:border-slate-200 dark:open:border-slate-700">
-        <summary class="flex cursor-pointer list-none select-none items-center gap-2 px-1 py-1.5 text-[12px] text-slate-500 outline-none transition focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-400 [&::-webkit-details-marker]:hidden">
-          <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-500" aria-hidden="true" />
-          <span>{t("chat.executingTool", "执行工具")}</span>
+        <summary class="flex cursor-pointer list-none select-none items-center gap-2 px-0 py-1.5 text-[12px] text-slate-500 outline-none transition focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-400 [&::-webkit-details-marker]:hidden">
+          <span>{t("chat.executingTool", "执行流程")}</span>
           <Show when={props.currentTool}>
             <span class="min-w-0 truncate font-medium text-slate-600 dark:text-slate-300">
               {props.currentTool}
