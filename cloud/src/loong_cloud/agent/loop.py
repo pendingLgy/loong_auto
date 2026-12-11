@@ -3,6 +3,7 @@ import time
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing
 
+from loong_cloud.agent.adapters import ModelError
 from loong_contracts.agent.models import LoopEvent, Message, ModelRequest, ToolCall, ToolDefinition
 from loong_contracts.common.llm_message_constant import GlobalMessageRole, GlobalMessageStatus
 from loong_contracts.utils import uuid_util
@@ -40,7 +41,7 @@ class AgentLoop:
 
     async def run_stream(self, messages: list[Message]):
         """返回模型增量事件，最后返回 tool_calls 或 completed 的 LoopEvent。"""
-        messages = list(messages)
+        all_messages = list(messages)
 
         max_loop = 5
         loop = 0
@@ -95,7 +96,7 @@ class AgentLoop:
                                             last_message_event=last_message_event)
 
                         else:
-                            messages = build_tool_call_message(messages, tool_call_messages,
+                            all_messages = build_tool_call_message(messages, tool_call_messages,
                                                                tool_calls)
 
                             loop_event = LoopEvent(client_id=self.client_id, session_id=self.session_id,
@@ -113,14 +114,14 @@ class AgentLoop:
                         yield loop_event
 
             if response is None:
-                raise RuntimeError("模型流未返回完整响应")
+                raise ModelError("模型流未返回完整响应")
 
             if not self.enable_summary:
                 return
 
             summary_messages = [
                 msg
-                for msg in messages
+                for msg in all_messages
                 if msg.id.startswith("cloud_sys") is False
             ]
 

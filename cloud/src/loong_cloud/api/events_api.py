@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from loguru import logger
 
+from agent.adapters import ModelError
 from core.sse_connection_manager import (
     HEARTBEAT_INTERVAL_SECONDS,
     EventSession,
@@ -187,11 +188,13 @@ async def submit_message(
         body.tenant_id = request.state.identity.tenant_id
         body.user_id = request.state.identity.id
 
+        llm:LLMParamRequest = body.llm
         config = ModelConfig(
-            provider=body.llm.provider,
-            model=body.llm.model,
-            temperature=body.llm.temperature,
-            api_key=body.llm.api_key,
+            provider=llm.provider,
+            model=llm.model,
+            temperature=llm.temperature,
+            url=llm.url,
+            api_key=llm.api_key,
         )
         tools = body.tools
         messages = await message_store.add_message(body)
@@ -229,8 +232,9 @@ async def submit_message(
         )
         channel.session_tasks[session_id] = task
     except BaseException:
-        channel.session_busy[session_id] = False
         raise
+    finally:
+        channel.session_busy[session_id] = False
 
     return Response.ok(request, msg="消息已提交")
 
@@ -266,13 +270,15 @@ async def _run_dialogue(
     except Exception as e:
         log_exception(e, f"对话 SSE 执行失败，session_id={session_id}")
 
+        error_content = str(e) if isinstance(e,ModelError) else "system error"
+
         if channel.connected:
             error_msg = Message(
                 id=uuid_str(),
                 parent_message_id=parent_message_id,
                 status=GlobalMessageStatus.RUNNING,
                 role=GlobalMessageRole.ASSISTANT,
-                content=str(e),
+                content=error_content,
             )
             await channel.put_frame(
                 session_id,
@@ -290,7 +296,7 @@ async def _run_dialogue(
                 parent_message_id=parent_message_id,
                 status=GlobalMessageStatus.STOP,
                 role=GlobalMessageRole.ASSISTANT,
-                content=str(e),
+                content=error_content,
             )
             await channel.put_frame(
                 session_id,

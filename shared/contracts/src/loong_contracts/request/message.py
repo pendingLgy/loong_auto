@@ -9,6 +9,7 @@ class LLMParamRequest(BaseModel):
     provider: str = Field(default="openai", description="模型供应商")
     model: str = Field(min_length=1, description="模型名称")
     temperature: float | None = Field(default=1, description="默认温度")
+    url: str | None = Field(default=None, description="url")
     api_key: SecretStr | None = Field(default=None, repr=False, description="本次模型调用使用的 API 密钥")
     thinking_level: str | None = Field(default=None, description="推理强度")
 

@@ -54,7 +54,7 @@ class ModelExecutor:
             raise ValueError("模型未在该供应商目录中")
         if not model.enable:
             raise ValueError("模型未启用")
-        connection = self._supplier.connection(config.provider)
+        connection = self._supplier.connection(config.provider, config.url)
         if connection is None:
             raise ValueError("供应商未在模型目录中配置连接信息")
         key = config.provider

@@ -75,7 +75,6 @@ class ModelAdapter(ABC):
 
     async def _stream_post(self, path, body, headers):
         """解析 SSE data 多行、注释及结束标记，退出时关闭连接。"""
-        body = {**body, "stream": True}
         headers = {**headers, "Accept": "text/event-stream"}
         try:
             async with self._client.stream(
@@ -98,7 +97,11 @@ class ModelAdapter(ABC):
                         yield data
                 if lines:
                     raise ValueError("SSE 帧未完整结束")
-        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
-            error = ModelError(f"模型流式请求失败（{self.config.provider}，{type(exc).__name__}）{str(exc)}")
+        except httpx.HTTPError as exc:
+            error = ModelError(f"http request error（{self.config.provider}，{type(exc).__name__}）{str(exc)}")
+            logger.opt(exception=(ModelError, error, exc.__traceback__)).error("模型流式调用失败")
+            raise error from None
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            error = ModelError(f"model error（{self.config.provider}，{type(exc).__name__}）{str(exc)}")
             logger.opt(exception=(ModelError, error, exc.__traceback__)).error("模型流式调用失败")
             raise error from None

@@ -45,12 +45,12 @@ class ModelSupplier(BaseModel):
             return {}
         return {model_name: model for model_name, model in provider.models.items() if model.view}
 
-    def connection(self, name: str) -> ProviderConnection | None:
+    def connection(self, name: str, url: str | None) -> ProviderConnection | None:
         """按厂商名称生成仅供适配器使用的连接实例。"""
         provider = self.provider(name)
         if provider is None:
             return None
-        return ProviderConnection(base_url=provider.base_url, timeout=provider.timeout)
+        return ProviderConnection(base_url=provider.base_url if url is None else url, timeout=provider.timeout)
 
 
 def _read_supplier(path: str | Path) -> str:

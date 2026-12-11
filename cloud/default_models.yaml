@@ -3,13 +3,49 @@
 providers:
   openai:
     popular: true
-    base_url: https://api.openai.com/v1
+    base_url: https://api.openai.com
     timeout: 60
     description: 'GPT 系列模型'
     models:
-      gpt-4o-mini: {
+      "gpt-6.2-astra": {
         view: true,
-        enable: true
+        enable: true,
+        reasoning_effort: [ 'low','medium','high','xhigh','max' ]
+      }
+      "gpt-6.2-sol": {
+        view: true,
+        enable: true,
+        reasoning_effort: [ 'low','medium','high','xhigh','max' ]
+      }
+      "gpt-6.1-terra": {
+        view: true,
+        enable: true,
+        reasoning_effort: [ 'none','low','medium','high','xhigh','max' ]
+      }
+      "gpt-6.1-sol": {
+        view: true,
+        enable: true,
+        reasoning_effort: [ 'low','medium','high','xhigh','max' ]
+      }
+      "gpt-6-luna": {
+        view: true,
+        enable: true,
+        reasoning_effort: [ 'none','low','medium','high','xhigh','max' ]
+      }
+      "gpt-6-astra": {
+        view: true,
+        enable: true,
+        reasoning_effort: [ 'low','medium','high','xhigh','max' ]
+      }
+      "gpt-5.6-terra": {
+        view: true,
+        enable: true,
+        reasoning_effort: [ 'none','low','medium','high','xhigh','max' ]
+      }
+      "gpt-5.6-luna": {
+        view: true,
+        enable: true,
+        reasoning_effort: [ 'none','low','medium','high','xhigh','max' ]
       }
     adapter: openai
   anthropic:
@@ -25,7 +61,7 @@ providers:
     adapter: anthropic
   deepseek:
     popular: false
-    base_url: https://api.deepseek.com/v1
+    base_url: https://api.deepseek.com
     timeout: 60
     description: "Deepseek 系列模型"
     models:
@@ -34,6 +70,11 @@ providers:
         enable: true
       }
       deepseek-flash: {
+        view: true,
+        enable: true,
+        reasoning_effort: [ 'default','none','low','high','max' ]
+      }
+      deepseek-v4-pro: {
         view: true,
         enable: true,
         reasoning_effort: [ 'default','none','low','high','max' ]

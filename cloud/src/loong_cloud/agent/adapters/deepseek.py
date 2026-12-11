@@ -1,6 +1,5 @@
 """DeepSeek 的 OpenAI 兼容 Chat Completions 接口。"""
 import json
-import time
 from contextlib import aclosing
 
 from loguru import logger
@@ -41,8 +40,6 @@ class DeepSeekAdapter(ModelAdapter):
                 ]
 
             if message.role == "tool":
-                if not message.tool_call_id:
-                    raise ValueError("工具结果必须指定 tool_call_id")
                 item["tool_call_id"] = message.tool_call_id
 
             messages.append(item)
@@ -63,8 +60,9 @@ class DeepSeekAdapter(ModelAdapter):
         config = config or self.config
         parent_message_id = request.parent_message_id
         body, headers = self._prepare(request, config)
+        body["stream"] = True
         body["stream_options"] = {"include_usage": True}
-        model, finish, usage = config.model, None, {}
+        config_model, finish, usage = config.model, None, {}
         text, pending, chunks, reasonings = [], {}, [], []
         emitted = False
         thinking_msg_id = uuid_str()
@@ -78,7 +76,7 @@ class DeepSeekAdapter(ModelAdapter):
                     chunks.append(data)
                     response_id = data.get("id")
                     created = data.get("created")
-                    model = data.get("model", model)
+                    model = data.get("model", config_model)
                     usage = data.get("usage") or usage
                     for choice in data.get("choices", []):
                         if choice.get("index", 0) != 0:
@@ -149,7 +147,7 @@ class DeepSeekAdapter(ModelAdapter):
                         if calls and len(calls) > 0:
 
                             merge_text = "".join(text)
-                            tool_msg = "运行工具调用" if len(merge_text) < 1 else merge_text
+                            tool_msg = "Run Tools" if len(merge_text) < 1 else merge_text
                             yield Message(id=response_id,
                                           parent_message_id=parent_message_id,
                                           created=created,
@@ -176,9 +174,9 @@ class DeepSeekAdapter(ModelAdapter):
 
             if finish is None or not emitted:
                 raise ModelError("模型流在完成前中断")
-        except Exception as e:
+        except ModelError as e:
             logger.exception("sse error: {}", e)
-            raise ModelError("deepseek 口返回了无效流式响应") from None
+            raise e
 
     async def complete(self, request: ModelRequest, config: ModelConfig | None = None) -> Message:
         config = config or self.config
