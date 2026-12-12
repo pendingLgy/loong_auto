@@ -60,6 +60,7 @@ async def _read_event(lines):
     raise AssertionError("SSE 连接在完整事件到达前关闭")
 
 
+
 async def test_openai_normal_message(client, settings, tmp_path):
     key = settings("OPENAI_API_KEY")
     if not key:
@@ -110,7 +111,7 @@ async def test_openai_normal_message(client, settings, tmp_path):
             async with asyncio.timeout(180):
                 while True:
                     event, payload = await _read_event(lines)
-                    print(f"\nevent:{event} data:{json.dumps(payload, ensure_ascii=False)}")
+                    print(f"\nevent:{event} \ndata:{json.dumps(payload, ensure_ascii=False)}")
                     events.append((event, payload))
                     if event == GlobalMessageStatus.ALL_MESSAGES.value:
                         break
@@ -130,6 +131,76 @@ async def test_openai_normal_message(client, settings, tmp_path):
             for message in messages
         ), "没有收到最终 assistant 文本"
 
+async def test_openai_thinking_normal_message(client, settings, tmp_path):
+    key = settings("OPENAI_API_KEY")
+    if not key:
+        pytest.skip("请在 cloud/.env.api_key 中配置 OPENAI_API_KEY")
+
+    cloud = _cloud(client)
+    name = "openai-api-test-" + uuid4().hex
+    workspace = await _create_workspace(cloud, name, str(tmp_path))
+    session_id = "session-" + uuid4().hex
+    await _create_session(cloud, workspace.id, session_id, name)
+
+    body = AddMessageRequest(
+        tenant_id=0,
+        user_id=0,
+        workspace_id=workspace.id,
+        session_id=session_id,
+        session_title=name,
+        llm=LLMParamRequest(
+            provider="openai",
+            model="gpt-6.2-astra",
+            temperature=1,
+            api_key=key,
+            url="https://api.gptsapi.net",
+            thinking_level="high"
+        ),
+        tools=[],
+        messages=[Message(
+            id=str(time.time_ns() // 1000),
+            role=GlobalMessageRole.USER,
+            content="请解决以下约束规划问题，并在给出最终答案前逐条核验所有条件：\n甲、乙、丙、丁、戊五人分别来自北京、上海、广州、深圳、杭州（顺序打乱），且各自从事工程师、医生、教师、律师、设计师五种不同职业。\n已知：\n1. 甲既不是北京人，也不是工程师，且不与设计师同城；\n2. 乙的职业既不是医生也不是律师，来自上海或广州，且不是杭州人；\n3. 丙来自深圳，既不是教师也不是设计师；\n4. 丁是律师，但不是北京人，也不是广州人；\n5. 来自杭州的人不是教师；\n6. 工程师来自北京或上海；\n7. 如果乙来自上海，那么戊必须是医生。\n请推出每个人对应的城市与职业。",
+        )],
+    )
+
+    client_id = "client-" + uuid4().hex
+
+    async with asyncio.timeout(45):
+        response = await cloud.events.subscribe(client_id)
+        assert response.status_code == 200
+        try:
+            lines = response.aiter_lines()
+            event, connected = await _read_event(lines)
+            assert event == "connected"
+            assert connected["client_id"] == client_id
+
+            submitted = await cloud.events.submit(client_id, session_id, body)
+            assert submitted.code == 200
+
+            events: list[tuple[str, dict]] = []
+            async with asyncio.timeout(180):
+                while True:
+                    event, payload = await _read_event(lines)
+                    print(f"\nevent:{event} \ndata:{json.dumps(payload, ensure_ascii=False)}")
+                    events.append((event, payload))
+                    if event == GlobalMessageStatus.ALL_MESSAGES.value:
+                        break
+        finally:
+            await response.aclose()
+
+        assert all(not payload.get("error") for _, payload in events), "对话执行失败"
+        messages = [
+            message
+            for _, payload in events
+            for message in payload.get("messages") or []
+            if isinstance(message, dict)
+        ]
+        assert any(
+            message.get("role") == "assistant"
+            and (message.get("content") or "").strip()
+            for message in messages
+        ), "没有收到最终 assistant 文本"
 
 async def test_openai_tool_call_message(client, settings, tmp_path):
     key = settings("OPENAI_API_KEY")
@@ -215,8 +286,6 @@ async def test_openai_tool_call_message(client, settings, tmp_path):
         calls = [call for message in tool_messages for call in (message.get("tool_calls") or [])]
         assert any(call.get("name") == "read_file" for call in calls)
 
-
-
 async def test_openai_tool_execution(client, settings, tmp_path):
     """工具调用后提交执行结果，验证第二轮 SSE 返回最终回答。"""
     key = settings("OPENAI_API_KEY")
@@ -282,7 +351,7 @@ async def test_openai_tool_execution(client, settings, tmp_path):
                 event, payload = await _read_event(lines)
                 if event == "heartbeat":
                     continue
-                print(f"\nevent:{event} data:{json.dumps(payload, ensure_ascii=False)}")
+                print(f"\nevent:{event}\ndata:{json.dumps(payload, ensure_ascii=False)}")
 
                 current = LoopEvent.model_validate(payload)
                 assert not current.error, "工具调用执行失败"
@@ -315,7 +384,7 @@ async def test_openai_tool_execution(client, settings, tmp_path):
                 event, payload = await _read_event(lines)
                 if event == "heartbeat":
                     continue
-                print(f"\n2 event:{event} data:{json.dumps(payload, ensure_ascii=False)}")
+                print(f"\n2 event:{event}\ndata:{json.dumps(payload, ensure_ascii=False)}")
                 loop_event = LoopEvent.model_validate(payload)
                 assert not loop_event.error, "工具结果提交失败"
                 for message in loop_event.messages or []:
@@ -327,8 +396,6 @@ async def test_openai_tool_execution(client, settings, tmp_path):
             assert "OPENAI_TOOL_EXECUTED_OK" in final_content
         finally:
             await response.aclose()
-
-
 
 async def test_openai_two_tools_execution(client, settings, tmp_path):
     """同一轮工具调用中并行调用两个工具，提交两条结果后返回最终回答。"""
@@ -413,7 +480,7 @@ async def test_openai_two_tools_execution(client, settings, tmp_path):
             tool_event: LoopEvent | None = None
             while True:
                 event, payload = await _read_event(lines)
-                print(f"\nevent:{event} data:{json.dumps(payload, ensure_ascii=False)}")
+                print(f"\nevent:{event}\ndata:{json.dumps(payload, ensure_ascii=False)}")
                 if event == "heartbeat":
                     continue
                 current = LoopEvent.model_validate(payload)
@@ -445,7 +512,7 @@ async def test_openai_two_tools_execution(client, settings, tmp_path):
             final_content = ""
             while True:
                 event, payload = await _read_event(lines)
-                print(f"\n2 event:{event} data:{json.dumps(payload, ensure_ascii=False)}")
+                print(f"\n2 event:{event}\ndata:{json.dumps(payload, ensure_ascii=False)}")
                 if event == "heartbeat":
                     continue
                 loop_event = LoopEvent.model_validate(payload)

@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator
-from contextlib import aclosing, suppress
+from contextlib import aclosing
 
 from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -273,31 +273,23 @@ async def _run_dialogue(
         error_content = str(e) if isinstance(e,ModelError) else "system error"
 
         if channel.connected:
-            error_msg = Message(
-                id=uuid_str(),
-                parent_message_id=parent_message_id,
-                status=GlobalMessageStatus.RUNNING,
-                role=GlobalMessageRole.ASSISTANT,
-                content=error_content,
-            )
             await channel.put_frame(
                 session_id,
                 LoopEvent(
-                    last_message_event=GlobalMessageStatus.RUNNING,
+                    last_message_event=GlobalMessageStatus.ERROR,
                     client_id=client_id,
                     session_id=session_id,
                     error=False,
-                    messages=[error_msg],
+                    messages=[Message(
+                        id=uuid_str(),
+                        parent_message_id=parent_message_id,
+                        status=GlobalMessageStatus.ERROR,
+                        role=GlobalMessageRole.ASSISTANT,
+                        content=error_content,
+                    )],
                 ).to_sse(),
             )
 
-            stop_error_msg = Message(
-                id=uuid_str(),
-                parent_message_id=parent_message_id,
-                status=GlobalMessageStatus.STOP,
-                role=GlobalMessageRole.ASSISTANT,
-                content=error_content,
-            )
             await channel.put_frame(
                 session_id,
                 LoopEvent(
@@ -305,7 +297,13 @@ async def _run_dialogue(
                     client_id=client_id,
                     session_id=session_id,
                     error=True,
-                    messages=[stop_error_msg],
+                    messages=[Message(
+                        id=uuid_str(),
+                        parent_message_id=parent_message_id,
+                        status=GlobalMessageStatus.STOP,
+                        role=GlobalMessageRole.ASSISTANT,
+                        content=error_content,
+                    )],
                 ).to_sse(),
             )
     finally:

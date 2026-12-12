@@ -114,7 +114,7 @@ class AgentLoop:
                         yield loop_event
 
             if response is None:
-                raise ModelError("模型流未返回完整响应")
+                raise ModelError("Model Response Error")
 
             if not self.enable_summary:
                 return

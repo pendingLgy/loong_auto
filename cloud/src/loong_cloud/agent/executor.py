@@ -5,7 +5,7 @@ from contextlib import aclosing
 import httpx
 from loong_contracts.agent.models import Message, ModelRequest
 
-from loong_cloud.agent.adapters import DeepSeekAdapter, ModelAdapter, OpenAIAdapter
+from loong_cloud.agent.adapters import ClaudeCodeAdapter, DeepSeekAdapter, ModelAdapter, OpenAIAdapter
 from loong_cloud.agent.adapters.connection import ProviderConnection
 from loong_cloud.agent.supply.supplier import ModelSupplier
 from loong_cloud.config.config_model import ModelConfig
@@ -14,7 +14,11 @@ from loong_cloud.config.config_model import ModelConfig
 def create_adapter(config: ModelConfig, client: httpx.AsyncClient | None = None,
                    provider_config: ProviderConnection | None = None, *,
                    adapter: str | None = None) -> ModelAdapter:
-    adapters = {"openai": OpenAIAdapter, "deepseek": DeepSeekAdapter}
+    adapters = {
+        "openai": OpenAIAdapter,
+        "deepseek": DeepSeekAdapter,
+        "anthropic": ClaudeCodeAdapter,
+    }
     name = adapter or config.provider
     if name not in adapters:
         raise ValueError("模型配置指定了不支持的适配器")
