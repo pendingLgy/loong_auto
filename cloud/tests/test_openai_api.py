@@ -503,9 +503,13 @@ async def test_openai_two_tools_execution(client, settings, tmp_path):
                     status=GlobalMessageStatus.TOOL_CALLED,
                     tool_call_id=call.id,
                     content=tool_results[call.name],
+                    parent_message_id=tool_event.messages[-1].id
                 )
                 for index, call in enumerate(calls)
             ]
+
+            body.parent_message_id = tool_event.messages[-1].id
+
             submitted = await cloud.events.submit(client_id, session_id, body)
             assert submitted.code == 200
 
