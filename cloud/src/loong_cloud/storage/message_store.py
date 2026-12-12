@@ -31,7 +31,7 @@ class MessageStore:
         session_id: str,
         tenant_id: int,
         user_id: int,
-        message: list[Message],
+        messages: list[Message],
         workspace_id: int,
     ) -> list[Message]:
         """追加会话消息并返回按历史顺序合并后的完整消息数组。"""
@@ -48,7 +48,7 @@ class MessageStore:
         )).mappings().first()
 
         history_messages = [Message.model_validate(item) for item in (history["messages"] or [])] if history else []
-        latest_messages = [*history_messages, *message]
+        latest_messages = [*history_messages, *messages]
 
         serialized = [message.model_dump(mode="json") for message in latest_messages]
         values = {
@@ -112,12 +112,11 @@ class MessageStore:
                 if total and total > 0:
                     continue
 
-                message_request.created = int(time.time())
+                message_request.created = message_request.created if message_request.created else int(time.time())
                 message = message_request
                 serialized_message = message.model_dump(mode="json")
 
-                if message.status != GlobalMessageStatus.THINKING_END:
-                    add_session_message.append(message)
+                add_session_message.append(message)
 
                 tool_detail_json = tool_detail.model_dump(mode="json",) if tool_detail else {}
 
