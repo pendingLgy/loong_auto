@@ -54,9 +54,30 @@ providers:
     timeout: 60
     description: 'Claude 系列模型'
     models:
-      claude-sonnet-4-5: {
+      "claude-fable-5-2": {
         view: true,
-        enable: true
+        enable: true,
+        reasoning_effort: ["default", "none", "low", "medium", "high", "xhigh", "max"]
+      }
+      "claude-opus-5-5": {
+        view: true,
+        enable: true,
+        reasoning_effort: ["default", "none", "low", "medium", "high", "xhigh", "max"]
+      }
+      "claude-sonnet-5-5": {
+        view: true,
+        enable: true,
+        reasoning_effort: ["default", "none", "low", "medium", "high", "xhigh", "max"]
+      }
+      "claude-haiku-5-5": {
+        view: true,
+        enable: true,
+        reasoning_effort: ["default", "none", "low", "medium", "high", "xhigh", "max"]
+      }
+      "claude-fable-5-1": {
+        view: true,
+        enable: true,
+        reasoning_effort: ["default", "none", "low", "medium", "high", "xhigh", "max"]
       }
     adapter: anthropic
   deepseek:

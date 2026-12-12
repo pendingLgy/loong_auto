@@ -89,16 +89,6 @@ class DeepSeekAdapter(ModelAdapter):
 
                         text.append(content)
 
-                        # normal message must before reason message, because reason message belong normal message
-                        if content:
-                            yield Message(id=response_id,
-                                          parent_message_id=parent_message_id,
-                                          created=created,
-                                          model=model,
-                                          role=GlobalMessageRole.ASSISTANT,
-                                          status=GlobalMessageStatus.RUNNING, finish_reason=finish,
-                                          content=content, raw=data)
-
                         if reasoning_content:
                             reasonings.append(reasoning_content)
                             yield Message(id=thinking_msg_id,
@@ -106,9 +96,10 @@ class DeepSeekAdapter(ModelAdapter):
                                           created=created,
                                           model=model,
                                           role=GlobalMessageRole.ASSISTANT,
-                                          status=GlobalMessageStatus.THINKING,
+                                          status=GlobalMessageStatus.THINKING_ITEM_DELTA,
                                           finish_reason=finish,
-                                          content=reasoning_content, raw=data)
+                                          content=str(reasoning_content),
+                                          raw=data)
                         else:
                             if len(reasonings) > 0 and reasoning_content is None:
                                 yield Message(id=thinking_msg_id,
@@ -117,9 +108,21 @@ class DeepSeekAdapter(ModelAdapter):
                                               model=model,
                                               role=GlobalMessageRole.ASSISTANT,
                                               status=GlobalMessageStatus.THINKING_END,
-                                              finish_reason=finish, content="".join(reasonings),)
+                                              finish_reason=finish,
+                                              content="".join(reasonings), )
                                 reasonings.clear()
 
+
+                        if content:
+                            yield Message(id=response_id,
+                                          parent_message_id=parent_message_id,
+                                          created=created,
+                                          model=model,
+                                          role=GlobalMessageRole.ASSISTANT,
+                                          status=GlobalMessageStatus.MESSAGE_DELTA,
+                                          finish_reason=finish,
+                                          content=content,
+                                          raw=data)
 
                         for part in delta.get("tool_calls", []):
                             index = part.get("index", 0)

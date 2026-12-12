@@ -314,7 +314,7 @@ class OpenAIAdapter(ModelAdapter):
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.THINKING_END,
                     finish_reason=event,
-                    content="",
+                    content=json.dumps(done_reasoning_items, ensure_ascii=False),
                     raw=data,
                 )
             elif item.get("type") == "message":

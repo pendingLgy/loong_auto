@@ -2,9 +2,10 @@
 
 
 from loong_cloud.agent.adapters.base import ModelAdapter, ModelError
+from loong_cloud.agent.adapters.claude import ClaudeCodeAdapter
 from loong_cloud.agent.adapters.deepseek import DeepSeekAdapter
 from loong_cloud.agent.adapters.openai import OpenAIAdapter
 
 __all__ = [
- "ModelAdapter", "ModelError", "OpenAIAdapter", "DeepSeekAdapter",
+ "ModelAdapter", "ModelError", "OpenAIAdapter", "DeepSeekAdapter", "ClaudeCodeAdapter",
 ]
