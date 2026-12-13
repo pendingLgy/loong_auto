@@ -208,6 +208,7 @@ data: {"type":"message_stop"            }
                                         last_created=last_created,
                                         thinking_end_flag=thinking_end_flag)
 
+        last_created += 1
         if messages:
             for message in messages:
                 print(f"\nevent:{message.status}\n{message.model_dump_json(ensure_ascii=False)}")
@@ -361,7 +362,7 @@ data: {"type":"message_stop"         }
                                         response_id=response_id,
                                         last_created=last_created,
                                         thinking_end_flag=thinking_end_flag)
-
+        last_created += 1
         if messages:
             for message in messages:
                 print(f"\nevent:{message.status}\n{message.model_dump_json(ensure_ascii=False)}")
@@ -462,7 +463,7 @@ data: {"type":"message_stop"         }
                                         response_id=response_id,
                                         last_created=last_created,
                                         thinking_end_flag=thinking_end_flag)
-
+        last_created += 1
         if messages:
             for message in messages:
                 print(f"\nevent:{message.status}\n{message.model_dump_json(ensure_ascii=False)}")

@@ -399,7 +399,7 @@ class GeminiAdapter(ModelAdapter):
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.THINKING_END,
-                    finish_reason="",
+                    finish_reason=event_type,
                     content=full_thinking,
                     raw={"thinking_blocks": completed_thinking_blocks},
                 )

@@ -148,8 +148,9 @@ class ClaudeCodeAdapter(ModelAdapter):
         }
         return body, headers
 
-    @staticmethod
-    def _handler_event(data: Any,
+    @classmethod
+    def _handler_event(cls,
+                       data: Any,
                        text: list[str],
                        active_blocks: dict[int, dict[str, Any]],
                        completed_tool_uses: list[dict[str, Any]],
@@ -192,7 +193,7 @@ class ClaudeCodeAdapter(ModelAdapter):
                 initial_thinking = block.get("thinking") or ""
                 thinking_id = uuid_str()
                 active_blocks[idx] = {
-                    "type": "thinking",
+                    "category": "thinking",
                     "id": thinking_id,
                     "parts": [initial_thinking] if initial_thinking else [],
                     "signature": block.get("signature") or "",
@@ -216,61 +217,34 @@ class ClaudeCodeAdapter(ModelAdapter):
 
                 return [thinking_start,thinking_item_start]
 
-            elif b_type == "tool_use" or b_type == "text":
 
-                # send thinking end event
-                msgs = []
+            elif b_type == "tool_use":
+                tool_id = block.get("id", uuid_str())
+                active_blocks[idx] = {
+                    "category": "tool_use",
+                    "id": tool_id,
+                    "name": block.get("name", ""),
+                    "input_json": "",
+                    "initial_input": block.get("input"),
+                }
 
-                if not thinking_end_flag.get("send",False) :
-                    thinking_text = ""
-                    for cache_block in completed_thinking_blocks:
-                        thinking_text += cache_block.get("thinking", "") + "\n"
+            elif b_type == "text":
 
-                    thinking_end = Message(
-                            id=uuid_str(),
-                            parent_message_id=parent_message_id,
-                            created=created,
-                            model=model,
-                            role=GlobalMessageRole.ASSISTANT,
-                            status=GlobalMessageStatus.THINKING_END,
-                            finish_reason="",
-                            content=thinking_text,
-                            raw={"thinking_blocks":completed_thinking_blocks},
-                        )
-                    thinking_end_flag.setdefault("send",True)
+                active_blocks[idx] = {"category": "text", "id": response_id}
 
-                    msgs.append(thinking_end)
+                delta_msg = Message(
+                    id=response_id,
+                    parent_message_id=parent_message_id,
+                    created=created,
+                    model=model,
+                    role=GlobalMessageRole.ASSISTANT,
+                    status=GlobalMessageStatus.MESSAGE_START,
+                    finish_reason=event,
+                    content="",
+                    raw=data,
+                )
 
-                if b_type == "tool_use":
-                    tool_id = block.get("id", uuid_str())
-                    active_blocks[idx] = {
-                        "type": "tool_use",
-                        "id": tool_id,
-                        "name": block.get("name", ""),
-                        "input_json": "",
-                        "initial_input": block.get("input"),
-                    }
-
-                elif b_type == "text":
-
-                    active_blocks[idx] = {"type": "text", "id": response_id}
-
-                    delta_msg = Message(
-                        id=response_id,
-                        parent_message_id=parent_message_id,
-                        created=created,
-                        model=model,
-                        role=GlobalMessageRole.ASSISTANT,
-                        status=GlobalMessageStatus.MESSAGE_START,
-                        finish_reason=event,
-                        content="",
-                        raw=data,
-                    )
-
-                    msgs.append(delta_msg)
-
-                if len(msgs) > 0:
-                    return msgs
+                return [delta_msg]
 
 
         # delta event, include thinking text tool
@@ -279,11 +253,12 @@ class ClaudeCodeAdapter(ModelAdapter):
             d_type = delta.get("type")
 
             block_state = active_blocks.get(idx)
+            category = block_state.get("category")
 
-            if d_type == "thinking_delta":
-                thinking_text = delta.get("thinking") or ""
+            if category == "thinking":
 
-                if thinking_text and block_state and block_state["type"] == "thinking":
+                if d_type == "thinking_delta":
+                    thinking_text = delta.get("thinking") or ""
                     block_state["parts"].append(thinking_text)
                     return [Message(
                         id=block_state["id"],
@@ -297,18 +272,30 @@ class ClaudeCodeAdapter(ModelAdapter):
                         raw=data,
                     )]
 
-            elif d_type == "signature_delta":
-                sig = delta.get("signature") or ""
-                if sig and block_state and block_state["type"] == "thinking":
+                elif d_type == "signature_delta":
+                    sig = delta.get("signature") or ""
                     block_state["signature"] += sig
 
+                    return [Message(
+                        id=block_state["id"],
+                        parent_message_id=parent_message_id or response_id,
+                        created=created,
+                        model=model,
+                        role=GlobalMessageRole.ASSISTANT,
+                        status=GlobalMessageStatus.THINKING_ITEM_END,
+                        finish_reason=event,
+                        content="\n",
+                        raw=data,
+                    )]
+
             # tool params
-            elif d_type == "input_json_delta":
-                partial = delta.get("partial_json") or ""
-                if block_state and block_state["type"] == "tool_use":
+            elif category == "tool_use":
+                if d_type == "input_json_delta":
+                    partial = delta.get("partial_json") or ""
                     block_state["input_json"] += partial
 
-            elif d_type == "text_delta":
+            elif category == "text":
+
                 content = delta.get("text") or ""
 
                 text.append(content)
@@ -330,10 +317,10 @@ class ClaudeCodeAdapter(ModelAdapter):
             if not block_state:
                 return None
 
-            block_type = block_state["type"]
+            category = block_state.get("category")
 
-            if block_type == "thinking":
-                full_thinking = "".join(block_state["parts"])
+            if category == "thinking":
+                full_thinking = "\n".join(block_state["parts"])
                 completed_thinking_blocks.append(
                     {
                         "thinking": full_thinking,
@@ -347,15 +334,15 @@ class ClaudeCodeAdapter(ModelAdapter):
                     created=created,
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
-                    status=GlobalMessageStatus.THINKING_ITEM_END,
+                    status=GlobalMessageStatus.THINKING_END,
                     finish_reason=event,
-                    content="\n",
-                    raw=data,
+                    content=full_thinking,
+                    raw={"thinking_blocks": completed_thinking_blocks},
                 )
 
                 return [thinking_item_end]
 
-            elif block_type == "tool_use":
+            elif category == "tool_use":
 
                 raw_json = block_state["input_json"].strip()
                 parsed_args = (
@@ -371,7 +358,7 @@ class ClaudeCodeAdapter(ModelAdapter):
                     }
                 )
 
-            elif block_type == "text":
+            elif category == "text":
 
                 merge_text = "".join(text)
                 return [Message(
@@ -404,10 +391,9 @@ class ClaudeCodeAdapter(ModelAdapter):
                 ),
             }
 
-            merge_text = "".join(text)
-
             if stop_reason == 'end_turn':
                 merge_text = "".join(text)
+
                 return [Message(
                     id=response_id,
                     parent_message_id=parent_message_id,
@@ -429,7 +415,7 @@ class ClaudeCodeAdapter(ModelAdapter):
                     for item in completed_tool_uses
                 ]
 
-                tool_msg = "Run Tools" if not merge_text else merge_text
+                tool_msg = "Run Tools" if len(text) < 1 else "".join(text)
 
                 return [Message(
                     id=uuid_str(),
