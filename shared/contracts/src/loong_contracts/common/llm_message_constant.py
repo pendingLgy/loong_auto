@@ -21,8 +21,8 @@ class GlobalMessageStatus(str, Enum):
     THINKING_START = "thinking.start"
     THINKING_ITEM_START = "thinking.item.start"
     THINKING_ITEM_DELTA = "thinking.item.delta"
-    THINKING_ITEM_END = "thinking.item.end" # return completed delta
-    THINKING_END = "thinking.end"  # return content is ""
+    THINKING_ITEM_END = "thinking.item.end" # return content is \n
+    THINKING_END = "thinking.end"  # return completed thinking content
 
     TOOL_CALLING = "tool_calling" # return completed tool data
     TOOL_CALLED = "tool_called"

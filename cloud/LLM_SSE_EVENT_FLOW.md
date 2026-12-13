@@ -7,7 +7,9 @@
 - `src/loong_cloud/api/events_api.py`
 - `src/loong_cloud/agent/loop.py`
 - `src/loong_cloud/agent/adapters/openai.py`
-- `shared/contracts/src/loong_contracts/request/message.py`
+- `src/loong_cloud/agent/adapters/deepseek.py`
+- `src/loong_cloud/agent/adapters/claude.py`
+- `shared/contracts/src/loong_contracts/common/llm_message_constant.py`
 
 ## 1. 连接与提交
 
@@ -21,7 +23,7 @@ Client
   │
   └─ POST /api/events/chat/{client_id}/messages/{session_id}
        ├─ 检查 SSE 连接
-       ├─ 检查 channel.busy
+       ├─ 检查 session 忙碌状态
        ├─ 保存用户消息
        ├─ 记录 save_contexts
        └─ 创建 _run_dialogue 任务
@@ -31,23 +33,52 @@ Client
 
 ```text
 enable_summary: bool | None = True
+parent_message_id: str | None
+thinking_level: str | None
 ```
 
-该字段决定 AgentLoop 是否追加最终 summary 事件。
+`enable_summary` 决定 AgentLoop 是否追加最终 `all_messages` 汇总事件。
 
-## 2. 正常文本回复
+## 2. GlobalMessageStatus
+
+| 状态 | 值 | 说明 |
+|---|---|---|
+| `CONNECTED` | `connected` | SSE 建连成功 |
+| `HEARTBEAT` | `heartbeat` | 空闲心跳 |
+| `START` | `start` | 模型流开始，内容为空 |
+| `MESSAGE_START` | `message.start` | 文本消息块开始，内容为空 |
+| `MESSAGE_DELTA` | `message.delta` | 文本消息增量 |
+| `MESSAGE_END` | `message.end` | 文本消息块结束，可携带完整文本 |
+| `THINKING_START` | `thinking.start` | thinking 整体开始，内容为空 |
+| `THINKING_ITEM_START` | `thinking.item.start` | thinking 子项开始 |
+| `THINKING_ITEM_DELTA` | `thinking.item.delta` | thinking 子项增量 |
+| `THINKING_ITEM_END` | `thinking.item.end` | thinking 子项结束，content 为换行符 `\n` |
+| `THINKING_END` | `thinking.end` | thinking 整体结束，返回完整 thinking 内容 |
+| `TOOL_CALLING` | `tool_calling` | 返回完整工具调用数据 |
+| `TOOL_CALLED` | `tool_called` | 工具结果消息状态，不作为顶层 LoopEvent 发送 |
+| `STOP` | `stop` | 模型流结束，返回 usage |
+| `ALL_MESSAGES` | `all_messages` | 完整消息汇总，不包含 usage |
+| `ERROR` | `error` | 错误事件或错误消息状态 |
+
+## 3. 普通文本回复
 
 ```text
 connected
    │
    ▼
-running  ──▶ running ──▶ ...
+start
    │
    ▼
-stop
+message.start
    │
    ▼
-all_messages                    (适配器聚合事件)
+message.delta ──▶ message.delta ──▶ ...
+   │
+   ▼
+message.end
+   │
+   ▼
+stop (usage)
    │
    ▼
 all_messages (summary=true)     (仅 enable_summary=true)
@@ -55,28 +86,84 @@ all_messages (summary=true)     (仅 enable_summary=true)
 
 说明：
 
-- 适配器在模型流结束后发送 `STOP`；
-- 随后发送一条 `ALL_MESSAGES` 聚合消息；
-- `AgentLoop` 将 `STOP` 作为 response 并转发；
-- `ALL_MESSAGES` 作为普通事件转发；
-- 当 `enable_summary=true` 时，流结束后再追加一条 `summary=true` 的最终汇总。
+- `start` 由适配器在模型流开始时发送，内容为空；
+- `message.start` 表示文本块开始；
+- `message.delta` 携带文本增量；
+- `message.end` 表示文本块结束；
+- `stop` 携带完整文本和 token usage，AgentLoop 将其作为 response；
+- `all_messages` 由 AgentLoop 在 `enable_summary=true` 时追加。
 
-## 3. 工具调用
+不同适配器可能省略部分内容为空的边界事件，但 `message.delta` / `stop` 是客户端更新文本的关键事件。
+
+## 4. thinking 回复
 
 ```text
 connected
    │
    ▼
-running
+start
+   │
+   ▼
+thinking.start
+   │
+   ▼
+thinking.item.start
+   │
+   ▼
+thinking.item.delta ──▶ thinking.item.delta ──▶ ...
+   │
+   ▼
+thinking.item.end
+   │
+   ▼
+thinking.end
+   │
+   ▼
+message.start
+   │
+   ▼
+message.delta ──▶ message.delta ──▶ ...
+   │
+   ▼
+message.end
+   │
+   ▼
+stop / tool_calling
+   │
+   ▼
+all_messages (summary=true)
+```
+
+说明：
+
+- `thinking.item.delta` 与 `thinking.item.end` 用于多段 thinking；
+- `THINKING_ITEM_END` 的 content 为换行符 `\n`，用于分隔 thinking 子项；
+- `THINKING_END` 表示 thinking 整体结束，返回完整 thinking 内容；
+- thinking 事件和最终文本事件通过 `id` / `parent_message_id` 关联；
+- `TOOL_CALLING` 也可能出现在 thinking 之后。
+
+## 5. 工具调用
+
+```text
+connected
+   │
+   ▼
+start
+   │
+   ▼
+message.start
+   │
+   ▼
+message.delta ──▶ ...
+   │
+   ▼
+message.end
    │
    ▼
 tool_calling
    │
    ├─ 本地工具：立即执行并附带 tool_call_messages
    └─ 远程工具：remote_tool_calls 返回客户端
-   │
-   ▼
-all_messages
    │
    ▼
 all_messages (summary=true)     (仅 enable_summary=true)
@@ -92,45 +179,47 @@ remote_tool_calls    = 客户端待执行工具
 last_message_event   = "tool_calling"
 ```
 
-当前同轮只执行本地工具并结束本轮；远程工具结果由客户端下一次提交继续。
+- 本地工具在当前轮执行，结果通过 `tool_call_messages` 返回；
+- 远程工具在 `remote_tool_calls` 中返回，由客户端执行后再次提交；
+- 工具结果消息的 `status` 使用 `tool_called`，但不会作为顶层 LoopEvent 发送。
 
-## 4. enable_summary 行为
+## 6. enable_summary 行为
 
 ```text
 enable_summary = true   (默认)
   -> 模型流事件
-  -> 适配器 all_messages 聚合事件
-  -> summary=true 的完整 messages
+  -> AgentLoop 追加 summary=true 的 all_messages
+  -> all_messages 包含完整 messages
 
 enable_summary = false
   -> 模型流事件
-  -> 适配器 all_messages 聚合事件
-  -> 直接结束，不再追加 summary
+  -> 直接结束
+  -> 不追加 all_messages 汇总
 ```
 
 注意：
 
-- `enable_summary` 只控制 AgentLoop 的最终 summary；
-- 适配器自身的 `ALL_MESSAGES` 聚合消息仍会发出；
-- 客户端不应依赖 `summary` 一定存在。
+- `all_messages` 由 AgentLoop 生成，不是适配器事件；
+- 客户端不应把 `all_messages` 当作必达事件；
+- `all_messages` 不包含 usage 数据。
 
-## 5. 异常流程
+## 7. 异常流程
 
 ```text
-running / tool_calling 过程中异常
+running / thinking / tool_calling 过程中异常
    │
-   ├─ event: running
+   ├─ event: error
    │    data: {error:false, messages:[错误 assistant 消息]}
    │
-   ├─ 保存错误 assistant 消息
+   ├─ event: stop
+   │    data: {error:true, messages:[错误 assistant 消息]}
    │
-   └─ event: stop
-        data: {error:true, messages:null}
+   └─ 关闭本轮加载状态
 ```
 
-异常路径以 `stop(error=true)` 结束。
+异常路径会先发送 `error`，再发送 `error=true` 的 `stop`。
 
-## 6. 心跳与断开
+## 8. 心跳与断开
 
 ```text
 GET /api/events/chat/{client_id}/sse
@@ -147,7 +236,7 @@ GET /api/events/chat/{client_id}/sse
         └─ 移除 EventSession
 ```
 
-## 7. 状态机总图
+## 9. 状态机总图
 
 ```text
                     ┌──────────────┐
@@ -156,31 +245,38 @@ GET /api/events/chat/{client_id}/sse
                            │
                            ▼
                     ┌──────────────┐
-              ┌────▶│   running    │◀────┐
-              │     └──────┬───────┘     │
-              │            │             │
-              │            ├─────────────┘
-              │            │
-              │            ├──────────────┐
-              │            │              │
-              │            ▼              ▼
-              │     ┌──────────────┐ ┌──────────────┐
-              │     │ tool_calling │ │     stop     │
-              │     └──────┬───────┘ └──────┬───────┘
-              │            │                │
-              │            └───────┬────────┘
-              │                    ▼
-              │             ┌──────────────┐
-              │             │ all_messages │
-              │             └──────┬───────┘
-              │                    │
-              │                    ▼
-              │             ┌──────────────────┐
-              │             │ all_messages     │
-              │             │ summary=true     │
-              │             └──────────────────┘
-              │
-              └────▶ 异常：running -> stop(error=true)
+                    │    start     │
+                    └──────┬───────┘
+                           │
+             ┌─────────────┴─────────────┐
+             │                           │
+             ▼                           ▼
+   ┌──────────────────┐        ┌──────────────────┐
+   │ thinking.start   │        │  message.start   │
+   └────────┬─────────┘        └────────┬─────────┘
+            │                           │
+            ▼                           ▼
+   ┌──────────────────┐        ┌──────────────────┐
+   │ thinking.item.*  │        │  message.delta   │
+   └────────┬─────────┘        └────────┬─────────┘
+            │                           │
+            ▼                           ▼
+   ┌──────────────────┐        ┌──────────────────┐
+   │  thinking.end    │        │   message.end    │
+   └────────┬─────────┘        └────────┬─────────┘
+            │                           │
+            └─────────────┬─────────────┘
+                          ▼
+                 ┌──────────────────┐
+                 │ stop /           │
+                 │ tool_calling     │
+                 └────────┬─────────┘
+                          │
+                          ▼
+                 ┌──────────────────┐
+                 │  all_messages    │
+                 │  summary=true    │
+                 └──────────────────┘
 ```
 
 空闲时：
@@ -189,7 +285,13 @@ GET /api/events/chat/{client_id}/sse
 任意等待状态 -> heartbeat
 ```
 
-## 8. 事件字段
+异常时：
+
+```text
+任意处理状态 -> error -> stop(error=true)
+```
+
+## 10. 事件字段
 
 ```text
 LoopEvent
@@ -204,58 +306,53 @@ LoopEvent
   └─ remote_tool_calls
 ```
 
-## 9. 最终消息保存
+## 11. 最终消息保存
 
-`HeartbeatStreamingResponse` 在发送 `all_messages` 时检测：
+`HeartbeatStreamingResponse` 在发送以下事件时触发保存：
 
 ```text
-event: all_messages
-error=false
+stop
+tool_calling
+thinking.end
 ```
 
-随后启动后台保存任务：
+随后通过后台队列执行：
 
 ```text
 save_stop_message(event)
   -> session_store.get_by_session_id(...)
-  -> message_store.add_message(final assistant)
+  -> message_store.add_message(...)
 ```
 
 - 保存任务不随 SSE 断连取消；
 - 连接关闭前等待已提交保存任务完成；
-- `save_contexts` 使用后移除，重复 `all_messages` 不会重复保存。
+- `save_contexts` 使用后移除，重复事件不会重复保存。
 
-## 10. 状态说明
-
-| 状态 | 来源 | 说明 |
-|---|---|---|
-| `connected` | chat_sse | SSE 建连成功 |
-| `heartbeat` | events() | 空闲 15 秒心跳 |
-| `running` | 模型适配器 | 助手增量内容 |
-| `start` | 枚举已定义 | 当前适配器未实际发送 |
-| `tool_calling` | 模型适配器 | 工具调用 |
-| `tool_called` | tool_call_messages | 工具结果消息状态，非顶层事件 |
-| `stop` | 模型适配器 | 模型流结束，AgentLoop 作为 response |
-| `all_messages` | 适配器 / AgentLoop | 模型聚合或最终 summary |
-| `tool_approval_required` | 枚举已定义 | 当前链路未发送 |
-
-## 11. 前端处理建议
+## 12. 前端处理建议
 
 ```text
-connected      -> 保持连接
-heartbeat      -> 忽略
-running        -> 更新助手增量
-tool_calling   -> 展示工具调用；按 remote_tool_calls 执行
-stop           -> 当前 assistant 回复结束
-all_messages   -> 可选；不要假设一定包含 summary
-summary=true   -> 完整历史汇总，仅在 enable_summary=true 时出现
-error=true     -> 显示错误并停止加载
+connected                -> 保持连接
+heartbeat                -> 忽略
+start                    -> 初始化助手消息
+message.start            -> 开始文本块
+message.delta            -> 追加助手文本
+message.end              -> 结束文本块
+thinking.start           -> 开始 thinking 展示
+thinking.item.start      -> 开始 thinking 子项
+thinking.item.delta      -> 追加 thinking 内容
+thinking.item.end        -> 结束 thinking 子项
+thinking.end             -> 结束 thinking 整体
+tool_calling             -> 展示工具调用；处理 remote_tool_calls
+stop                     -> 当前模型回复结束
+all_messages             -> 完整汇总；客户端不应假设必达
+error=true               -> 显示错误并停止加载
 ```
 
-## 12. 当前限制
+## 13. 当前限制
 
-- `summary` 不是稳定必须字段；
-- `all_messages` 可能来自适配器，也可能来自 AgentLoop summary；
-- `enable_summary=false` 时仍会收到适配器聚合的 `all_messages`；
-- 当前工具调用不会在同一轮继续调用模型；
+- `all_messages` 不是稳定必达事件；
+- `enable_summary=false` 时不会产生 `all_messages` 汇总；
+- thinking 的边界事件可能因适配器不同而缺失；
+- `THINKING_ITEM_END` 只返回换行符，客户端应保留已累积的 thinking 内容；
+- 当前工具调用不会在同一轮自动继续调用模型；
 - 仅支持单 worker，不支持跨进程 SSE 分发。
