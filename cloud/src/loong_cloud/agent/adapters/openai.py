@@ -304,6 +304,13 @@ class OpenAIAdapter(ModelAdapter):
             if item.get("type") == "reasoning":
                 done_reasoning_items.append(item)
                 item_id = item.get("id")
+
+                content = ''
+                for reasoning in done_reasoning_items:
+                    summary = reasoning.get("summary", [])
+                    for summary_item in summary:
+                        content += "\n"+summary_item.get("text","")
+
                 # thinking 存在多轮。这里出来单个thinking多轮的结束状态
                 final_parent_id = parent_message_id if parent_message_id else response_id
                 return Message(
@@ -314,7 +321,7 @@ class OpenAIAdapter(ModelAdapter):
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.THINKING_END,
                     finish_reason=event,
-                    content=json.dumps(done_reasoning_items, ensure_ascii=False),
+                    content=content,
                     raw=data,
                 )
             elif item.get("type") == "message":

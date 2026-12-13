@@ -64,6 +64,14 @@ class AgentLoop:
                                         remote_tool_calls=None,
                                         last_message_event=last_message_event)
 
+                    elif isinstance(event, Message) and event.status in [GlobalMessageStatus.THINKING_END.value]:
+                        all_messages.append(event)
+                        last_message_event = event.status
+                        yield LoopEvent(client_id=self.client_id, session_id=self.session_id,
+                                               messages=[event], tool_calls=None,
+                                               remote_tool_calls=None,
+                                               last_message_event=last_message_event)
+
                     elif isinstance(event, Message) and event.status in [GlobalMessageStatus.TOOL_CALLING.value]:
                         response = event
 

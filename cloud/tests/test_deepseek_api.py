@@ -192,6 +192,8 @@ async def test_deepseek_normal_message(client, settings, tmp_path):
                 event, payload = await _read_event(lines)
                 if event == "heartbeat":
                     continue
+
+                print(f"\nevent:{event} \ndata:{json.dumps(payload, ensure_ascii=False)}")
                 assert not payload.get("error"), "对话执行失败"
                 messages.extend(
                     message for message in payload.get("messages") or []
@@ -240,8 +242,8 @@ async def test_deepseek_single_tool_call(client, settings, tmp_path):
         session_title=name,
         llm=LLMParamRequest(
             provider="deepseek",
-            model="deepseek-chat",
-            temperature=0,
+            model="deepseek-flash",
+            temperature=1,
             api_key=key,
         ),
         tools=tools,
@@ -270,6 +272,8 @@ async def test_deepseek_single_tool_call(client, settings, tmp_path):
                 event, payload = await _read_event(lines)
                 if event == "heartbeat":
                     continue
+
+                print(f"\nevent:{event} \ndata:{json.dumps(payload, ensure_ascii=False)}")
                 current = LoopEvent.model_validate(payload)
                 assert not current.error, "工具调用执行失败"
                 if event == GlobalMessageStatus.TOOL_CALLING.value:
@@ -327,8 +331,8 @@ async def test_deepseek_multiple_tool_calls(client, settings, tmp_path):
         session_title=name,
         llm=LLMParamRequest(
             provider="deepseek",
-            model="deepseek-chat",
-            temperature=0,
+            model="deepseek-flash",
+            temperature=1,
             api_key=key,
         ),
         tools=tools,
@@ -361,6 +365,7 @@ async def test_deepseek_multiple_tool_calls(client, settings, tmp_path):
                 event, payload = await _read_event(lines)
                 if event == "heartbeat":
                     continue
+                print(f"\nevent:{event} \ndata:{json.dumps(payload, ensure_ascii=False)}")
                 current = LoopEvent.model_validate(payload)
                 assert not current.error, "工具调用执行失败"
                 if event == GlobalMessageStatus.TOOL_CALLING.value:
@@ -374,3 +379,249 @@ async def test_deepseek_multiple_tool_calls(client, settings, tmp_path):
     calls = tool_event.remote_tool_calls or []
     assert len(calls) == 2, f"期望同一轮调用两个工具，实际 {len(calls)} 个"
     assert {call.name for call in calls} == {"read_file", "get_client_info"}
+
+
+
+async def test_deepseek_tool_execution(client, settings, tmp_path):
+    """工具调用后提交执行结果，验证第二轮 SSE 返回最终回答。"""
+    key = settings("DEEPSEEK_API_KEY")
+    if not key:
+        pytest.skip("请在 cloud/.env.api_key 中配置 DEEPSEEK_API_KEY")
+
+    cloud = _cloud(client)
+    name = "deepseek-tool-exec-test-" + uuid4().hex
+    workspace = await _create_workspace(cloud, name, str(tmp_path))
+    session_id = "session-" + uuid4().hex
+    await _create_session(cloud, workspace.id, session_id, name)
+
+    tools = [
+        ToolDefinition(
+            name="read_file",
+            location="remote",
+            description="读取工作区文件",
+            parameters={
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+            },
+        ),
+    ]
+    body = AddMessageRequest(
+        tenant_id=0,
+        user_id=0,
+        workspace_id=workspace.id,
+        session_id=session_id,
+        session_title=name,
+        llm=LLMParamRequest(
+            provider="deepseek",
+            model="deepseek-flash",
+            temperature=1,
+            api_key=key,
+        ),
+        tools=tools,
+        messages=[Message(
+            id=str(time.time_ns() // 1000),
+            role=GlobalMessageRole.USER,
+            content="必须调用 read_file 读取 hello.txt，path 参数使用 hello.txt；收到结果后原样返回文件内容中的标记。",
+        )],
+    )
+
+    client_id = "client-" + uuid4().hex
+    tool_result = json.dumps({"content": "DEEPSEEK_TOOL_EXECUTED_OK"}, ensure_ascii=False)
+
+    async with asyncio.timeout(300):
+        response = await cloud.events.subscribe(client_id)
+        assert response.status_code == 200
+        try:
+            lines = response.aiter_lines()
+            event, connected = await _read_event(lines)
+            assert event == "connected"
+            assert connected["client_id"] == client_id
+
+            submitted: BaseResponse = await cloud.events.submit(client_id, session_id, body)
+            assert submitted.code == 200
+
+            tool_event: LoopEvent | None = None
+            while True:
+                event, payload = await _read_event(lines)
+                if event == "heartbeat":
+                    continue
+                print(f"\nevent:{event}\ndata:{json.dumps(payload, ensure_ascii=False)}")
+
+                current = LoopEvent.model_validate(payload)
+                assert not current.error, "工具调用执行失败"
+
+                if event == GlobalMessageStatus.TOOL_CALLING.value:
+                    tool_event = current
+
+                if event == GlobalMessageStatus.ALL_MESSAGES.value:
+                    break
+
+            assert tool_event is not None
+            calls = tool_event.remote_tool_calls or []
+            assert calls, "没有返回 remote_tool_calls"
+            call = calls[0]
+            assert call.name == "read_file"
+            assert call.arguments.get("path") == "hello.txt"
+
+            body.messages = [Message(
+                id=str(time.time_ns() // 1000 + 1),
+                role=GlobalMessageRole.TOOL,
+                status=GlobalMessageStatus.TOOL_CALLED,
+                tool_call_id=call.id,
+                content=tool_result,
+            )]
+            submitted = await cloud.events.submit(client_id, session_id, body)
+            assert submitted.code == 200
+
+            final_content = ""
+            while True:
+                event, payload = await _read_event(lines)
+                if event == "heartbeat":
+                    continue
+                print(f"\n2 event:{event}\ndata:{json.dumps(payload, ensure_ascii=False)}")
+                loop_event = LoopEvent.model_validate(payload)
+                assert not loop_event.error, "工具结果提交失败"
+                for message in loop_event.messages or []:
+                    if message.role == GlobalMessageRole.ASSISTANT and message.content:
+                        final_content = message.content
+                if event == GlobalMessageStatus.ALL_MESSAGES.value:
+                    break
+
+            assert "DEEPSEEK_TOOL_EXECUTED_OK" in final_content
+        finally:
+            await response.aclose()
+
+async def test_openai_two_tools_execution(client, settings, tmp_path):
+    """同一轮工具调用中并行调用两个工具，提交两条结果后返回最终回答。"""
+    key = settings("DEEPSEEK_API_KEY")
+    if not key:
+        pytest.skip("请在 cloud/.env.api_key 中配置 DEEPSEEK_API_KEY")
+
+    cloud = _cloud(client)
+    name = "openai-two-tools-test-" + uuid4().hex
+    workspace = await _create_workspace(cloud, name, str(tmp_path))
+    session_id = "session-" + uuid4().hex
+    await _create_session(cloud, workspace.id, session_id, name)
+
+    tools = [
+        ToolDefinition(
+            name="read_file",
+            location="remote",
+            description="读取工作区文件",
+            parameters={
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+            },
+        ),
+        ToolDefinition(
+            name="get_client_info",
+            location="remote",
+            description="获取客户端信息",
+            parameters={
+                "type": "object",
+                "properties": {},
+                "required": [],
+            },
+        ),
+    ]
+    body = AddMessageRequest(
+        tenant_id=0,
+        user_id=0,
+        workspace_id=workspace.id,
+        session_id=session_id,
+        session_title=name,
+        llm=LLMParamRequest(
+            provider="deepseek",
+            model="deepseek-flash",
+            temperature=1,
+            api_key=key,
+        ),
+        tools=tools,
+        messages=[Message(
+            id=str(time.time_ns() // 1000),
+            role=GlobalMessageRole.USER,
+            content=(
+                "必须同时调用 read_file 和 get_client_info 两个工具："
+                "read_file 的 path 使用 hello.txt；get_client_info 无参数。"
+                "两个工具必须在同一轮调用，不要分轮，不要只调用其中一个。"
+                "收到两个结果后原样返回两个标记，不要省略。"
+            ),
+        )],
+    )
+
+    client_id = "client-" + uuid4().hex
+    marker_a = "DEEPSEEK_TOOL_A_OK"
+    marker_b = "DEEPSEEK_TOOL_B_OK"
+    tool_results = {
+        "read_file": json.dumps({"content": marker_a}, ensure_ascii=False),
+        "get_client_info": json.dumps({"marker": marker_b}, ensure_ascii=False),
+    }
+
+    async with asyncio.timeout(300):
+        response = await cloud.events.subscribe(client_id)
+        assert response.status_code == 200
+        try:
+            lines = response.aiter_lines()
+            event, connected = await _read_event(lines)
+            assert event == "connected"
+            assert connected["client_id"] == client_id
+
+            submitted: BaseResponse = await cloud.events.submit(client_id, session_id, body)
+            assert submitted.code == 200
+
+            tool_event: LoopEvent | None = None
+            while True:
+                event, payload = await _read_event(lines)
+                print(f"\nevent:{event}\ndata:{json.dumps(payload, ensure_ascii=False)}")
+                if event == "heartbeat":
+                    continue
+                current = LoopEvent.model_validate(payload)
+                assert not current.error, "工具调用执行失败"
+                if event == GlobalMessageStatus.TOOL_CALLING.value:
+                    tool_event = current
+                if event == GlobalMessageStatus.ALL_MESSAGES.value:
+                    break
+
+            assert tool_event is not None
+            calls = tool_event.remote_tool_calls or []
+            assert len(calls) == 2, f"期望同一轮调用两个工具，实际 {len(calls)} 个"
+            names = {call.name for call in calls}
+            assert names == {"read_file", "get_client_info"}
+
+            body.messages = [
+                Message(
+                    id=str(time.time_ns() // 1000 + index),
+                    role=GlobalMessageRole.TOOL,
+                    status=GlobalMessageStatus.TOOL_CALLED,
+                    tool_call_id=call.id,
+                    content=tool_results[call.name],
+                    parent_message_id=tool_event.messages[-1].id
+                )
+                for index, call in enumerate(calls)
+            ]
+
+            body.parent_message_id = tool_event.messages[-1].id
+
+            submitted = await cloud.events.submit(client_id, session_id, body)
+            assert submitted.code == 200
+
+            final_content = ""
+            while True:
+                event, payload = await _read_event(lines)
+                print(f"\n2 event:{event}\ndata:{json.dumps(payload, ensure_ascii=False)}")
+                if event == "heartbeat":
+                    continue
+                loop_event = LoopEvent.model_validate(payload)
+                assert not loop_event.error, "工具结果提交失败"
+                for message in loop_event.messages or []:
+                    if message.role == GlobalMessageRole.ASSISTANT and message.content:
+                        final_content = message.content
+                if event == GlobalMessageStatus.ALL_MESSAGES.value:
+                    break
+
+            assert marker_a in final_content
+            assert marker_b in final_content
+        finally:
+            await response.aclose()

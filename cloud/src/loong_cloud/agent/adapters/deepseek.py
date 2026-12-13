@@ -63,22 +63,51 @@ class DeepSeekAdapter(ModelAdapter):
         body["stream"] = True
         body["stream_options"] = {"include_usage": True}
         config_model, finish, usage = config.model, None, {}
-        text, pending, chunks, reasonings = [], {}, [], []
-        emitted = False
+        text, pending, reasonings = [], {}, []
+
         thinking_msg_id = uuid_str()
 
+        start_flag = True
+        message_start_flag = True
         try:
             async with aclosing(self._stream_post("chat/completions", body, headers)) as events:
                 async for data in events:
 
                     # print(f"deepseek: {json.dumps(data, ensure_ascii=False)}")
 
-                    chunks.append(data)
                     response_id = data.get("id")
                     created = data.get("created")
                     model = data.get("model", config_model)
                     usage = data.get("usage") or usage
+
+                    if start_flag:
+                        yield Message(id=thinking_msg_id,
+                                      parent_message_id=parent_message_id if parent_message_id else response_id,
+                                      created=created,
+                                      model=model,
+                                      role=GlobalMessageRole.ASSISTANT,
+                                      status=GlobalMessageStatus.START,
+                                      finish_reason=None,
+                                      content="",
+                                      raw=None)
+                        start_flag = False
+
                     for choice in data.get("choices", []):
+
+                        if message_start_flag:
+                            yield Message(id=thinking_msg_id,
+                                          parent_message_id=parent_message_id if parent_message_id else response_id,
+                                          created=created,
+                                          model=model,
+                                          role=GlobalMessageRole.ASSISTANT,
+                                          status=GlobalMessageStatus.MESSAGE_START,
+                                          finish_reason=None,
+                                          content="",
+                                          raw=None)
+
+                            message_start_flag = False
+
+
                         if choice.get("index", 0) != 0:
                             continue
 
@@ -102,6 +131,15 @@ class DeepSeekAdapter(ModelAdapter):
                                           raw=data)
                         else:
                             if len(reasonings) > 0 and reasoning_content is None:
+                                yield Message(id=thinking_msg_id,
+                                              parent_message_id=parent_message_id if parent_message_id else response_id,
+                                              created=created,
+                                              model=model,
+                                              role=GlobalMessageRole.ASSISTANT,
+                                              status=GlobalMessageStatus.THINKING_ITEM_END,
+                                              finish_reason=finish,
+                                              content="\n")
+
                                 yield Message(id=thinking_msg_id,
                                               parent_message_id=parent_message_id if parent_message_id else response_id,
                                               created=created,
@@ -133,7 +171,18 @@ class DeepSeekAdapter(ModelAdapter):
                             call["name"] += function.get("name") or ""
                             call["arguments"] += function.get("arguments") or ""
 
-                    if finish and not emitted:
+                    if finish:
+
+                        yield Message(id=thinking_msg_id,
+                                      parent_message_id=parent_message_id if parent_message_id else response_id,
+                                      created=created,
+                                      model=model,
+                                      role=GlobalMessageRole.ASSISTANT,
+                                      status=GlobalMessageStatus.MESSAGE_END,
+                                      finish_reason=None,
+                                      content="",
+                                      raw=None)
+
                         calls = [self._tool_call(request, item["id"], item["name"],
                                                  json.loads(item["arguments"] or "{}"))
                                  for _, item in sorted(pending.items())]
@@ -160,6 +209,7 @@ class DeepSeekAdapter(ModelAdapter):
                                           finish_reason=finish,
                                           content=tool_msg,
                                           tool_calls=calls,
+                                          raw=data,
                                           **token_usage)
                         else:
 
@@ -171,12 +221,10 @@ class DeepSeekAdapter(ModelAdapter):
                                           status=GlobalMessageStatus.STOP,
                                           finish_reason=finish, content="".join(text),
                                           tool_calls=None,
+                                          raw=data,
                                           **token_usage)
 
-                        emitted = True
 
-            if finish is None or not emitted:
-                raise ModelError("模型流在完成前中断")
         except ModelError as e:
             logger.exception("sse error: {}", e)
             raise e
