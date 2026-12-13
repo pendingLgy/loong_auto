@@ -65,10 +65,15 @@ class ModelExecutor:
         if self._client is None:
             self._client = httpx.AsyncClient()
         if key not in self._adapters:
-            self._adapters[key] = create_adapter(
-                config.model_copy(deep=True, update={"api_key": None}), self._client, connection,
-                adapter=provider.adapter,
-            )
+
+            new_config = config.model_copy(deep=True, update={"api_key": None})
+            # anthropic version set
+            if key == 'anthropic':
+                new_config.anthropic_version = provider.version
+
+            self._adapters[key] = create_adapter(new_config, self._client, connection,
+                                                 adapter=provider.adapter)
+
         return self._adapters[key]
 
     async def complete(self, config: ModelConfig, request: ModelRequest) -> Message:

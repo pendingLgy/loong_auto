@@ -9,3 +9,5 @@ class ModelConfig(BaseModel):
     temperature: float | None = Field(default=None, ge=0, le=2, description="默认温度")
     url: str | None = Field(default=None, description="url")
     api_key: SecretStr | None = Field(default=None, repr=False, description="本次模型调用使用的 API 密钥")
+
+    anthropic_version: str | None = Field(default=None, description="anthropic version")

@@ -53,6 +53,7 @@ providers:
     base_url: https://api.anthropic.com/v1
     timeout: 60
     description: 'Claude 系列模型'
+    version: '2026-10-21'
     models:
       "claude-fable-5-2": {
         view: true,
