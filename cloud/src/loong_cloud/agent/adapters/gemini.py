@@ -225,7 +225,7 @@ class GeminiAdapter(ModelAdapter):
         model: str,
         request: ModelRequest,
         response_id: str,
-        last_created: int,
+        first_created: int,
     ) -> list[Message] | None:
         """处理单帧 Gemini SSE 数据块，返回按顺序产生的事件消息列表。"""
 
@@ -234,19 +234,19 @@ class GeminiAdapter(ModelAdapter):
         parent_message_id = request.parent_message_id
 
         # some event have not index
-        created = last_created + data.get("index", 0)
+        created = first_created + data.get("index", 0)
 
         if event_type == GeminiResponseEvent.INTERACTION_CREATED.value:
             # have not index, so created minus one for different other event
             return [Message(
                 id=response_id,
                 parent_message_id=parent_message_id,
-                created=last_created - 1,
+                created=first_created - 1,
                 provider=provider,
                 model=model,
                 role=GlobalMessageRole.ASSISTANT,
                 status=GlobalMessageStatus.START,
-                finish_reason=event_type,
+                finish_reason=None,
                 content="",
                 raw=data,
             )]
@@ -275,7 +275,7 @@ class GeminiAdapter(ModelAdapter):
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.THINKING_START,
-                    finish_reason=event_type,
+                    finish_reason=None,
                     content="",
                 )
 
@@ -309,7 +309,7 @@ class GeminiAdapter(ModelAdapter):
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.MESSAGE_START,
-                    finish_reason=event_type,
+                    finish_reason=None,
                     content="",
                     raw=data,
                 )
@@ -338,7 +338,7 @@ class GeminiAdapter(ModelAdapter):
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.MESSAGE_DELTA,
-                    finish_reason=event_type,
+                    finish_reason=None,
                     content=content,
                     raw=data,
                 )]
@@ -362,7 +362,7 @@ class GeminiAdapter(ModelAdapter):
                         model=model,
                         role=GlobalMessageRole.ASSISTANT,
                         status=GlobalMessageStatus.THINKING_ITEM_DELTA,
-                        finish_reason=event_type,
+                        finish_reason=None,
                         content=thinking_text,
                         raw=data,
                     )]
@@ -380,7 +380,7 @@ class GeminiAdapter(ModelAdapter):
                         model=model,
                         role=GlobalMessageRole.ASSISTANT,
                         status=GlobalMessageStatus.THINKING_ITEM_END,
-                        finish_reason=event_type,
+                        finish_reason=None,
                         content="\n",
                         raw=data,
                     )]
@@ -401,7 +401,7 @@ class GeminiAdapter(ModelAdapter):
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.MESSAGE_END,
-                    finish_reason=event_type,
+                    finish_reason=None,
                     content=merge_text,
                     tool_calls=None,
                     raw=data,
@@ -442,7 +442,7 @@ class GeminiAdapter(ModelAdapter):
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.THINKING_END,
-                    finish_reason=event_type,
+                    finish_reason=None,
                     content=full_thinking,
                     raw={
                         "thinking_blocks": completed_thinking_blocks
@@ -503,7 +503,7 @@ class GeminiAdapter(ModelAdapter):
         completed_tool_uses: list[dict[str, Any]] = []
 
         response_id = uuid_str()
-        last_created = int(time.time())
+        first_created = int(time.time())
 
         try:
             async with aclosing(self._stream_post("v1beta/interactions", body, headers)) as events:
@@ -528,7 +528,7 @@ class GeminiAdapter(ModelAdapter):
                                                    model=config_model,
                                                    request=request,
                                                    response_id=response_id,
-                                                   last_created=last_created,
+                                                   first_created=first_created,
                                                    )
 
                     if messages:

@@ -209,7 +209,7 @@ data: [DONE]
     completed_tool_uses: list[dict[str, Any]] = []
 
     response_id = uuid_str()
-    last_created = int(time.time())
+    first_created = int(time.time())
 
     for data in event_data:
 
@@ -221,7 +221,7 @@ data: [DONE]
                                         model=config_model,
                                         request=request,
                                         response_id=response_id,
-                                        last_created=last_created)
+                                        first_created=first_created)
 
         if messages:
             for message in messages:
@@ -281,7 +281,7 @@ data: [DONE]
     completed_tool_uses: list[dict[str, Any]] = []
 
     response_id = uuid_str()
-    last_created = int(time.time())
+    first_created = int(time.time())
 
     for data in event_data:
 
@@ -293,7 +293,7 @@ data: [DONE]
                                                 model=config_model,
                                                 request=request,
                                                 response_id=response_id,
-                                                last_created=last_created)
+                                                first_created=first_created)
 
         if messages:
             for message in messages:
@@ -367,7 +367,7 @@ data: [DONE]
     completed_tool_uses: list[dict[str, Any]] = []
 
     response_id = uuid_str()
-    last_created = int(time.time())
+    first_created = int(time.time())
 
     for data in event_data:
         messages = GeminiAdapter._handler_event(data=data,
@@ -378,7 +378,7 @@ data: [DONE]
                                         model=config_model,
                                         request=request,
                                         response_id=response_id,
-                                        last_created=last_created)
+                                        first_created=first_created)
 
         if messages:
             for message in messages:
