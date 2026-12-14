@@ -78,11 +78,16 @@ class OpenAIAdapter(ModelAdapter):
                     raw_data = message.raw if isinstance(message.raw, dict) else {}
 
                     if message.status == GlobalMessageStatus.STOP:
-                        output = raw_data.get("output",[])
-                        raw_message = output[0] or {}
+                        response = raw_data.get("response",{})
+                        output = response.get("output",[])
+                        first_text_item = next(
+                            (item for item in output if
+                             isinstance(item, dict) and item.get("type") == "message"),
+                            None,
+                        )
 
                         messages.append({
-                            "id": raw_message.get("id") or message.id,
+                            "id": first_text_item.get("id") or message.id,
                             "role": message.role,
                             "type": "message",
                             "content": [{
@@ -504,7 +509,7 @@ class OpenAIAdapter(ModelAdapter):
         response_id = uuid_str()
         first_created = int(time.time())
 
-        # print(f"msg:{json.dumps(body,ensure_ascii=False)}")
+        # print(f"msg:\n{json.dumps(body,ensure_ascii=False)}")
 
         try:
             async with aclosing(self._stream_post("v1/responses", body, headers)) as events:

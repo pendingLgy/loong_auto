@@ -474,7 +474,7 @@ class ClaudeCodeAdapter(ModelAdapter):
         body, headers = self._prepare(request, config)
         body["stream"] = True
 
-        print(f"msg:\n{json.dumps(body, ensure_ascii=False)}")
+        # print(f"msg:\n{json.dumps(body, ensure_ascii=False)}")
 
         config_model = config.model
 

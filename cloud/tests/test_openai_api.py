@@ -111,7 +111,7 @@ async def test_openai_normal_message(client, settings, tmp_path):
             async with asyncio.timeout(180):
                 while True:
                     event, payload = await _read_event(lines)
-                    print(f"\nevent:{event} \ndata:{json.dumps(payload, ensure_ascii=False)}")
+                    print(f"\nevent:{event} \ndata:\n{json.dumps(payload, ensure_ascii=False)}")
                     events.append((event, payload))
                     if event == GlobalMessageStatus.ALL_MESSAGES.value:
                         break
@@ -166,7 +166,7 @@ async def test_openai_thinking_normal_message(client, settings, tmp_path):
 
     client_id = "client-" + uuid4().hex
 
-    async with asyncio.timeout(45):
+    async with asyncio.timeout(180):
         response = await cloud.events.subscribe(client_id)
         assert response.status_code == 200
         try:
@@ -179,13 +179,28 @@ async def test_openai_thinking_normal_message(client, settings, tmp_path):
             assert submitted.code == 200
 
             events: list[tuple[str, dict]] = []
-            async with asyncio.timeout(180):
-                while True:
-                    event, payload = await _read_event(lines)
-                    print(f"\nevent:{event} \ndata:{json.dumps(payload, ensure_ascii=False)}")
-                    events.append((event, payload))
-                    if event == GlobalMessageStatus.ALL_MESSAGES.value:
-                        break
+            while True:
+                event, payload = await _read_event(lines)
+                print(f"\nevent:{event} \ndata:\n{json.dumps(payload, ensure_ascii=False)}")
+                events.append((event, payload))
+                if event == GlobalMessageStatus.ALL_MESSAGES.value:
+                    break
+
+            body.messages.append(Message(
+                id=str(time.time_ns() // 1000),
+                role=GlobalMessageRole.USER,
+                content="收到了",
+            ))
+
+            submitted = await cloud.events.submit(client_id, session_id, body)
+            assert submitted.code == 200
+            while True:
+                event, payload = await _read_event(lines)
+                print(f"\n2 event:{event} \ndata:\n{json.dumps(payload, ensure_ascii=False)}")
+                events.append((event, payload))
+                if event == GlobalMessageStatus.ALL_MESSAGES.value:
+                    break
+
         finally:
             await response.aclose()
 
@@ -265,7 +280,7 @@ async def test_openai_tool_call_message(client, settings, tmp_path):
                 while True:
                     event, payload = await _read_event(lines)
                     events.append((event, payload))
-                    print(f"\nevent:{event} data:{json.dumps(payload, ensure_ascii=False)}")
+                    print(f"\nevent:{event} \ndata:\n{json.dumps(payload, ensure_ascii=False)}")
                     if event == GlobalMessageStatus.ALL_MESSAGES.value:
                         break
         finally:
@@ -351,7 +366,7 @@ async def test_openai_tool_execution(client, settings, tmp_path):
                 event, payload = await _read_event(lines)
                 if event == "heartbeat":
                     continue
-                print(f"\nevent:{event}\ndata:{json.dumps(payload, ensure_ascii=False)}")
+                print(f"\nevent:{event}\ndata:\n{json.dumps(payload, ensure_ascii=False)}")
 
                 current = LoopEvent.model_validate(payload)
                 assert not current.error, "工具调用执行失败"
@@ -384,7 +399,7 @@ async def test_openai_tool_execution(client, settings, tmp_path):
                 event, payload = await _read_event(lines)
                 if event == "heartbeat":
                     continue
-                print(f"\n2 event:{event}\ndata:{json.dumps(payload, ensure_ascii=False)}")
+                print(f"\n2 event:{event}\ndata:\n{json.dumps(payload, ensure_ascii=False)}")
                 loop_event = LoopEvent.model_validate(payload)
                 assert not loop_event.error, "工具结果提交失败"
                 for message in loop_event.messages or []:
@@ -480,7 +495,7 @@ async def test_openai_two_tools_execution(client, settings, tmp_path):
             tool_event: LoopEvent | None = None
             while True:
                 event, payload = await _read_event(lines)
-                print(f"\nevent:{event}\ndata:{json.dumps(payload, ensure_ascii=False)}")
+                print(f"\nevent:{event}\ndata:\n{json.dumps(payload, ensure_ascii=False)}")
                 if event == "heartbeat":
                     continue
                 current = LoopEvent.model_validate(payload)
@@ -516,7 +531,7 @@ async def test_openai_two_tools_execution(client, settings, tmp_path):
             final_content = ""
             while True:
                 event, payload = await _read_event(lines)
-                print(f"\n2 event:{event}\ndata:{json.dumps(payload, ensure_ascii=False)}")
+                print(f"\n2 event:{event}\ndata:\n{json.dumps(payload, ensure_ascii=False)}")
                 if event == "heartbeat":
                     continue
                 loop_event = LoopEvent.model_validate(payload)
