@@ -25,6 +25,7 @@ class ToolCall(BaseModel):
 class Message(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    provider: str | None = Field(default=None, description="LLM provider")
     model: str | None = Field(default=None, description="LLM model")
     id: str | None = Field(default=None, description="message id")
     parent_message_id: str | None = Field(default=None, description="parent message id")
