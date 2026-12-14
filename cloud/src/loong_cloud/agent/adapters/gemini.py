@@ -66,21 +66,22 @@ class GeminiAdapter(ModelAdapter):
                 if message.role == GlobalMessageRole.ASSISTANT.value:
                     if message.status == GlobalMessageStatus.THINKING_END:
                         raw_data = message.raw if isinstance(message.raw, dict) else {}
-                        if raw_data.get("provider") == "gemini":
-                            raw_parts = raw_data.get("parts",[])
-                            signature = raw_data.get("signature",None)
-                            if signature:
-                                contents.append({
-                                    "type": "thought",
-                                    "signature": signature,
-                                    "summary": [
-                                        {
-                                            "type": "text",
-                                            "text": part.get("text","")
-                                        }
-                                        for part in raw_parts
-                                    ]
-                                })
+                        thinking_blocks = raw_data.get("thinking_blocks",[])
+
+                        for block in thinking_blocks:
+                            raw_parts = block.get("parts",[])
+                            signature = block.get("signature",None)
+                            contents.append({
+                                "type": "thought",
+                                "signature": signature,
+                                "summary": [
+                                    {
+                                        "type": "text",
+                                        "text": part.get("text","")
+                                    }
+                                    for part in raw_parts
+                                ]
+                            })
 
                     elif message.status == GlobalMessageStatus.STOP:
                         contents.append({
@@ -112,24 +113,35 @@ class GeminiAdapter(ModelAdapter):
 
                 elif message.role == GlobalMessageRole.TOOL.value:
                     # find tool call info
-                    tool_calling = request.messages[index-1].tool_calls or []
-                    tool_name = (
-                        tool.name
-                        for tool in tool_calling
-                        if tool.id ==  message.tool_call_id
+                    prev_tool_call_msg = next(
+                        (
+                            msg
+                            for msg in reversed(request.messages[:index])
+                            if msg.status == GlobalMessageStatus.TOOL_CALLING
+                        ),
+                        None,
                     )
 
-                    contents.append({
-                        "type": "function_result",
-                        "name": tool_name,
-                        "call_id": message.tool_call_id,
-                        "result": [
-                            {
-                                "type": "text",
-                                "text": message.content or ""
-                            }
-                        ]
-                    })
+                    if prev_tool_call_msg:
+
+                        tool_calling = prev_tool_call_msg.tool_calls or []
+                        tool_name = next(
+                            (tool.name for tool in tool_calling if tool.id == message.tool_call_id),
+                            None,
+                        )
+
+                        if tool_name:
+                            contents.append({
+                                "type": "function_result",
+                                "name": tool_name,
+                                "call_id": message.tool_call_id,
+                                "result": [
+                                    {
+                                        "type": "text",
+                                        "text": message.content or ""
+                                    }
+                                ]
+                            })
 
             # adapter other provider
             else:
@@ -190,7 +202,9 @@ class GeminiAdapter(ModelAdapter):
             ]
 
 
-        headers: dict[str, str] = {}
+        headers: dict[str, str] = {
+            "Content-Type": "application/json"
+        }
         if config.api_key:
             headers["x-goog-api-key"] = config.api_key.get_secret_value()
 
@@ -505,6 +519,8 @@ class GeminiAdapter(ModelAdapter):
         response_id = uuid_str()
         first_created = int(time.time())
 
+        # print(f"msg:\n{json.dumps(body, ensure_ascii=False)}")
+
         try:
             async with aclosing(self._stream_post("v1beta/interactions", body, headers)) as events:
                 async for data in events:
@@ -512,8 +528,7 @@ class GeminiAdapter(ModelAdapter):
                     event_type = data.get("event_type")
 
                     if event_type == GeminiResponseEvent.ERROR:
-                        err_info = data.get("error") or {}
-                        raise ModelError(f"Gemini 流式返回错误: {err_info.get('message', data)}")
+                        raise ModelError(f"Gemini 流式返回错误: {data}")
 
                     if event_type == GeminiResponseEvent.INTERACTION_CREATED.value:
                         interaction = data.get("interaction",{})
@@ -532,7 +547,7 @@ class GeminiAdapter(ModelAdapter):
                                                    )
 
                     if messages:
-                        for message in message:
+                        for message in messages:
                             yield message
 
         except ModelError as e:

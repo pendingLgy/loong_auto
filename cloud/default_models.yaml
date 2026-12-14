@@ -96,6 +96,49 @@ providers:
         reasoning_effort: [ "default", "low", "medium", "high", "xhigh", "max" ]
       }
     adapter: anthropic
+  gemini:
+    popular: false
+    base_url: https://generativelanguage.googleapis.com
+    timeout: 60
+    description: "Gemini 系列模型"
+    models:
+      gemini-4-carbon: {
+        view: true,
+        enable: true,
+        reasoning_effort: [ 'low', 'medium', 'high' ]
+      }
+      gemini-4-neon: {
+        view: true,
+        enable: true,
+        reasoning_effort: [ 'low', 'medium', 'high', 'xhigh' ]
+      }
+      gemini-4-hydrogen: {
+        view: true,
+        enable: true,
+        reasoning_effort: [ 'low', 'medium', 'high', 'xhigh' ]
+      }
+      "gemini-3.8-flash": {
+        view: true,
+        enable: true,
+        reasoning_effort: [ 'low', 'medium', 'high' ]
+      }
+      "gemini-3.6-flash": {
+        view: true,
+        enable: true,
+        reasoning_effort: [ 'minimal', 'low', 'medium', 'high' ]
+      }
+      "gemini-3.5-flash-lite": {
+        view: true,
+        enable: true,
+        reasoning_effort: [ 'minimal', 'low', 'medium', 'high' ]
+      }
+      "gemini-3.1-flash-lite": {
+        view: true,
+        enable: true,
+        reasoning_effort: [ 'minimal', 'low', 'medium', 'high' ]
+      }
+    adapter: gemini
+
   deepseek:
     popular: false
     base_url: https://api.deepseek.com

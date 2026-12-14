@@ -122,16 +122,13 @@ class MessageStore:
                 tool_detail_json = tool_detail.model_dump(mode="json",) if tool_detail else {}
 
                 tool_calls = (
-                    json.dumps(
-                        [
-                            tc.model_dump(mode="json") if hasattr(tc, "model_dump") else dict(tc)
-                            for tc in message.tool_calls
-                        ],
-                        ensure_ascii=False,
-                    )
+                    [
+                        tc.model_dump(mode="json") if hasattr(tc, "model_dump") else dict(tc)
+                        for tc in message.tool_calls
+                    ]
                     if message.tool_calls
                     else None
-                ),
+                )
 
                 value = {
                     "id": next_id(),

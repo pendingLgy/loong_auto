@@ -3,9 +3,11 @@
 from contextlib import aclosing
 
 import httpx
+
 from loong_contracts.agent.models import Message, ModelRequest
 
-from loong_cloud.agent.adapters import ClaudeCodeAdapter, DeepSeekAdapter, ModelAdapter, OpenAIAdapter
+from loong_cloud.agent.adapters import ClaudeCodeAdapter, DeepSeekAdapter, ModelAdapter, OpenAIAdapter, \
+    GeminiAdapter
 from loong_cloud.agent.adapters.connection import ProviderConnection
 from loong_cloud.agent.supply.supplier import ModelSupplier
 from loong_cloud.config.config_model import ModelConfig
@@ -18,6 +20,7 @@ def create_adapter(config: ModelConfig, client: httpx.AsyncClient | None = None,
         "openai": OpenAIAdapter,
         "deepseek": DeepSeekAdapter,
         "anthropic": ClaudeCodeAdapter,
+        "gemini": GeminiAdapter,
     }
     name = adapter or config.provider
     if name not in adapters:
