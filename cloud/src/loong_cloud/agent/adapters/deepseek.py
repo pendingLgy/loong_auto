@@ -324,7 +324,7 @@ class DeepSeekAdapter(ModelAdapter):
             "thinking_end": False,
         }
 
-        print(f"msg:\n{json.dumps(body, ensure_ascii=False)}")
+        # print(f"msg:\n{json.dumps(body, ensure_ascii=False)}")
 
         try:
             async with aclosing(self._stream_post("chat/completions", body, headers)) as events:

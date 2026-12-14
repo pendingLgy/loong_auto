@@ -28,25 +28,25 @@ class ClaudeCodeResponseEvent(str, Enum):
     ERROR = "error"
 
 
-_VALID_EFFORT_LEVELS = {"default", "none", "low", "medium", "high", "xhigh", "max"}
+_VALID_EFFORT_LEVELS = {"default","low", "medium", "high", "xhigh", "max"}
 
 
 class ClaudeCodeAdapter(ModelAdapter):
 
     def _prepare(
         self, request: ModelRequest, config: ModelConfig | None = None
-    ) -> tuple[dict[str, Any], dict[str, str]]:
+    ):
         config = config or self.config
         if not config.api_key or not config.api_key.get_secret_value().strip():
             raise ValueError("ClaudeCode 需要配置 api_key")
 
         raw_level = (request.thinking_level or "").strip().lower()
-        effort = raw_level if raw_level in _VALID_EFFORT_LEVELS else "none"
+        effort = raw_level if raw_level in _VALID_EFFORT_LEVELS else "default"
 
         system_prompts: list[str] = []
         messages: list[dict[str, Any]] = []
 
-        for message in request.messages:
+        for index, message in enumerate(request.messages):
             if message.role == GlobalMessageRole.SYSTEM:
                 if message.content:
                     system_prompts.append(message.content)
@@ -58,22 +58,38 @@ class ClaudeCodeAdapter(ModelAdapter):
 
             provider = message.provider
             if provider == "anthropic":
-                raw_data = message.raw if isinstance(message.raw, dict) else {}
                 if message.role == GlobalMessageRole.ASSISTANT:
 
+                    # 若上一条已是 assistant（同一轮的 THINKING_END + TOOL_CALLING/STOP），直接复用合并
+                    if messages and messages[-1]["role"] == "assistant":
+                        item = messages[-1]
+                    else:
+                        item = {"role": "assistant", "content": []}
+                        messages.append(item)
+
                     if message.status == GlobalMessageStatus.THINKING_END:
-                        thinking_blocks = raw_data.get("thinking_blocks") or []
-                        for thinking in thinking_blocks:
-                            messages.append({
-                                "type": "thinking",
-                                "thinking": thinking["thinking"],
-                                "signature": thinking["signature"],
-                            })
+                        raw_data = message.raw if isinstance(message.raw, dict) else {}
+
+                        # 检查当前消息之后是否还有新的 USER 消息（工具结果回传不属于新 USER 消息）
+                        has_subsequent_user_msg = any(
+                            msg.role == GlobalMessageRole.USER
+                            for msg in request.messages[index + 1:]
+                        )
+
+                        # 仅在当前助手轮次属于最新交互链（尚未开启下一轮用户提问）时，保留思考块并置于最前
+                        if not has_subsequent_user_msg:
+                            thinking_blocks = raw_data.get("thinking_blocks") or []
+                            for thinking in thinking_blocks:
+                                item["content"].append({
+                                    "type": "thinking",
+                                    "thinking": thinking["thinking"],
+                                    "signature": thinking["signature"],
+                                })
 
                     elif message.status == GlobalMessageStatus.TOOL_CALLING:
                         for call in message.tool_calls or []:
                             args = call.arguments
-                            messages.append(
+                            item["content"].append(
                                 {
                                     "type": "tool_use",
                                     "id": call.id,
@@ -81,10 +97,16 @@ class ClaudeCodeAdapter(ModelAdapter):
                                     "input": args or {},
                                 }
                             )
-                    elif message.status == GlobalMessageStatus.STOP:
-                        messages.append(
-                            {"role": "assistant", "content": message.content}
+
+                        item["content"].append(
+                            {"type": "text", "text": message.content}
                         )
+
+                    elif message.status == GlobalMessageStatus.STOP:
+                        item.get("content").append(
+                            {"type": "text", "text": message.content}
+                        )
+
 
                 elif message.role == GlobalMessageRole.TOOL:
                     tool_result_block = {
@@ -92,8 +114,8 @@ class ClaudeCodeAdapter(ModelAdapter):
                         "tool_use_id": message.tool_call_id,
                         "content": message.content,
                     }
-
-                    messages.append(tool_result_block)
+                    item = {"role": "user", "content": [tool_result_block]}
+                    messages.append(item)
 
             # adapter other provider
             else:
@@ -118,11 +140,15 @@ class ClaudeCodeAdapter(ModelAdapter):
 
         # 使用 adaptive / disabled + output_config.effort 配置思考强度
         if effort == "default":
-            body["thinking"] = {"type": "adaptive"}
-        elif effort == "none":
-            body["thinking"] = {"type": "disabled"}
+            body["thinking"] = {
+                "type": "adaptive",
+                "display": "summarized"
+            }
+
         else:
-            body["thinking"] = {"type": "adaptive"}
+            body["thinking"] = {
+                "display": "summarized"
+            }
             body["output_config"] = {"effort": effort}
 
         if request.tools:
@@ -445,9 +471,10 @@ class ClaudeCodeAdapter(ModelAdapter):
 
     async def stream(self, request: ModelRequest, config: ModelConfig | None = None):
         config = config or self.config
-
         body, headers = self._prepare(request, config)
         body["stream"] = True
+
+        print(f"msg:\n{json.dumps(body, ensure_ascii=False)}")
 
         config_model = config.model
 
@@ -460,13 +487,12 @@ class ClaudeCodeAdapter(ModelAdapter):
         first_created = int(time.time())
 
         try:
-            async with aclosing(self._stream_post("messages", body, headers)) as events:
+            async with aclosing(self._stream_post("v1/messages", body, headers)) as events:
                 async for data in events:
                     event_type = data.get("type")
 
                     if event_type == ClaudeCodeResponseEvent.ERROR:
-                        err_info = data.get("error") or {}
-                        raise ModelError(f"Claude 流式返回错误: {err_info.get('message', data)}")
+                        raise ModelError(f"Claude 流式返回错误: {data}")
 
 
                     # init data
@@ -485,7 +511,7 @@ class ClaudeCodeAdapter(ModelAdapter):
                                         first_created=first_created)
 
                     if messages:
-                        for message in message:
+                        for message in messages:
                             yield message
 
         except ModelError:

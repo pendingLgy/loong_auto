@@ -81,6 +81,7 @@ async def test_claude_normal_message(client, settings, tmp_path):
             provider="anthropic",
             model="claude-fable-5-2",
             temperature=1,
+            url="https://api.gptsapi.net",
             api_key=key,
         ),
         tools=[],
@@ -109,7 +110,7 @@ async def test_claude_normal_message(client, settings, tmp_path):
             async with asyncio.timeout(180):
                 while True:
                     event, payload = await _read_event(lines)
-                    print(f"\nevent:{event} data:{json.dumps(payload, ensure_ascii=False)}")
+                    print(f"\nevent:{event} data:\n{json.dumps(payload, ensure_ascii=False)}")
                     events.append((event, payload))
                     if event == GlobalMessageStatus.ALL_MESSAGES.value:
                         break
@@ -163,6 +164,7 @@ async def test_claude_tool_call_message(client, settings, tmp_path):
             provider="anthropic",
             model="claude-fable-5-2",
             temperature=1,
+            url="https://api.gptsapi.net",
             api_key=key,
         ),
         tools=tools,
@@ -192,7 +194,7 @@ async def test_claude_tool_call_message(client, settings, tmp_path):
                 while True:
                     event, payload = await _read_event(lines)
                     events.append((event, payload))
-                    print(f"\nevent:{event} data:{json.dumps(payload, ensure_ascii=False)}")
+                    print(f"\nevent:{event} \n data:\n{json.dumps(payload, ensure_ascii=False)}")
                     if event == GlobalMessageStatus.ALL_MESSAGES.value:
                         break
         finally:
@@ -212,7 +214,6 @@ async def test_claude_tool_call_message(client, settings, tmp_path):
         assert tool_messages, "没有收到工具调用消息"
         calls = [call for message in tool_messages for call in (message.get("tool_calls") or [])]
         assert any(call.get("name") == "read_file" for call in calls)
-
 
 
 async def test_claude_tool_execution(client, settings, tmp_path):
@@ -249,6 +250,7 @@ async def test_claude_tool_execution(client, settings, tmp_path):
             provider="anthropic",
             model="claude-fable-5-2",
             temperature=1,
+            url="https://api.gptsapi.net",
             api_key=key,
         ),
         tools=tools,
@@ -326,6 +328,137 @@ async def test_claude_tool_execution(client, settings, tmp_path):
             await response.aclose()
 
 
+async def test_claude_multiple_turn_execution(client, settings, tmp_path):
+    """多轮的对话，保留最后一次thinking 消息"""
+    key = settings("ANTHROPIC_API_KEY")
+    if not key:
+        pytest.skip("请在 cloud/.env.api_key 中配置 ANTHROPIC_API_KEY")
+
+    cloud = _cloud(client)
+    name = "claude-tool-exec-test-" + uuid4().hex
+    workspace = await _create_workspace(cloud, name, str(tmp_path))
+    session_id = "session-" + uuid4().hex
+    await _create_session(cloud, workspace.id, session_id, name)
+
+    tools = [
+        ToolDefinition(
+            name="read_file",
+            location="remote",
+            description="读取工作区文件",
+            parameters={
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+            },
+        ),
+    ]
+    body = AddMessageRequest(
+        tenant_id=0,
+        user_id=0,
+        workspace_id=workspace.id,
+        session_id=session_id,
+        session_title=name,
+        llm=LLMParamRequest(
+            provider="anthropic",
+            model="claude-fable-5-2",
+            temperature=1,
+            url="https://api.gptsapi.net",
+            api_key=key,
+        ),
+        tools=tools,
+        messages=[Message(
+            id=str(time.time_ns() // 1000),
+            role=GlobalMessageRole.USER,
+            content="必须调用 read_file 读取 hello.txt，path 参数使用 hello.txt；收到结果后原样返回文件内容中的标记。",
+        )],
+    )
+
+    client_id = "client-" + uuid4().hex
+    tool_result = json.dumps({"content": "CLAUDE_TOOL_EXECUTED_OK"}, ensure_ascii=False)
+
+    async with asyncio.timeout(300):
+        response = await cloud.events.subscribe(client_id)
+        assert response.status_code == 200
+        try:
+            lines = response.aiter_lines()
+            event, connected = await _read_event(lines)
+            assert event == "connected"
+            assert connected["client_id"] == client_id
+
+            submitted: BaseResponse = await cloud.events.submit(client_id, session_id, body)
+            assert submitted.code == 200
+
+            tool_event: LoopEvent | None = None
+            while True:
+                event, payload = await _read_event(lines)
+                if event == "heartbeat":
+                    continue
+                print(f"\nevent:{event} \ndata:\n{json.dumps(payload, ensure_ascii=False)}")
+
+                current = LoopEvent.model_validate(payload)
+                assert not current.error, "工具调用执行失败"
+
+                if event == GlobalMessageStatus.TOOL_CALLING.value:
+                    tool_event = current
+
+                if event == GlobalMessageStatus.ALL_MESSAGES.value:
+                    break
+
+            assert tool_event is not None
+            calls = tool_event.remote_tool_calls or []
+            assert calls, "没有返回 remote_tool_calls"
+            call = calls[0]
+            assert call.name == "read_file"
+            assert call.arguments.get("path") == "hello.txt"
+
+            body.messages = [Message(
+                id=str(time.time_ns() // 1000 + 1),
+                role=GlobalMessageRole.TOOL,
+                status=GlobalMessageStatus.TOOL_CALLED,
+                tool_call_id=call.id,
+                content=tool_result,
+            )]
+            submitted = await cloud.events.submit(client_id, session_id, body)
+            assert submitted.code == 200
+
+            final_content = ""
+            while True:
+                event, payload = await _read_event(lines)
+                if event == "heartbeat":
+                    continue
+                print(f"\n2 event:{event} \ndata:\n{json.dumps(payload, ensure_ascii=False)}")
+                loop_event = LoopEvent.model_validate(payload)
+                assert not loop_event.error, "工具结果提交失败"
+                for message in loop_event.messages or []:
+                    if message.role == GlobalMessageRole.ASSISTANT and message.content:
+                        final_content = message.content
+                if event == GlobalMessageStatus.ALL_MESSAGES.value:
+                    break
+
+            assert "CLAUDE_TOOL_EXECUTED_OK" in final_content
+
+            body.messages = [Message(
+                id=str(time.time_ns() // 1000 + 1),
+                role=GlobalMessageRole.USER,
+                status=GlobalMessageStatus.START,
+                content="你好厉害啊",
+            )]
+            submitted = await cloud.events.submit(client_id, session_id, body)
+            assert submitted.code == 200
+
+            while True:
+                event, payload = await _read_event(lines)
+                if event == "heartbeat":
+                    continue
+                print(f"\n3 event:{event} \ndata:\n{json.dumps(payload, ensure_ascii=False)}")
+                loop_event = LoopEvent.model_validate(payload)
+                assert not loop_event.error, "消息提交失败"
+
+                if event == GlobalMessageStatus.ALL_MESSAGES.value:
+                    break
+
+        finally:
+            await response.aclose()
 
 async def test_claude_two_tools_execution(client, settings, tmp_path):
     """同一轮工具调用中并行调用两个工具，提交两条结果后返回最终回答。"""

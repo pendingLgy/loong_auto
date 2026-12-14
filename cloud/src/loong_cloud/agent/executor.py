@@ -69,6 +69,7 @@ class ModelExecutor:
             new_config = config.model_copy(deep=True, update={"api_key": None})
             # anthropic version set
             if key == 'anthropic':
+                config.anthropic_version = provider.version
                 new_config.anthropic_version = provider.version
 
             self._adapters[key] = create_adapter(new_config, self._client, connection,
