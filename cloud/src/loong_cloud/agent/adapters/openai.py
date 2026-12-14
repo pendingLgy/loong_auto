@@ -56,65 +56,110 @@ class OpenAIAdapter(ModelAdapter):
         messages: list[dict[str, Any]] = []
         for message in request.messages:
             if message.role == GlobalMessageRole.SYSTEM.value:
-                if message.content:
-                    messages.append({
-                        "role": "system",
-                        "type": "message",
-                        "content": [{"type": "input_text", "text": message.content}],
-                    })
+                messages.append({
+                    "role": "system",
+                    "type": "message",
+                    "content": [{"type": "input_text", "text": message.content}],
+                })
+                continue
 
-            elif message.role == GlobalMessageRole.USER.value:
+            if message.role == GlobalMessageRole.USER.value:
                 messages.append({
                     "role": message.role,
                     "type": "message",
                     "content": [{"type": "input_text", "text": message.content}],
                 })
+                continue
 
-            elif message.role == GlobalMessageRole.ASSISTANT.value:
+            provider = message.provider
 
-                # 同源协议校验：原样还原 Responses API 的 reasoning 推理项
-                raw_data = message.raw if isinstance(message.raw, dict) else {}
-                if raw_data.get("provider") == "openai":
-                    data = raw_data.get("data") or {}
-                    response = data.get("response") or {}
-                    output = response.get("output") or []
-                    for r_item in output:
-                        if isinstance(r_item, dict) and r_item.get("type") == "reasoning":
-                            messages.append(r_item)
+            if provider == "openai":
+                if message.role == GlobalMessageRole.ASSISTANT.value:
+                    raw_data = message.raw if isinstance(message.raw, dict) else {}
 
-                messages.append({
-                    "role": message.role,
-                    "type": "message",
-                    "content": [{"type": "output_text", "text": message.content}],
-                })
+                    if message.status == GlobalMessageStatus.STOP:
+                        output = raw_data.get("output",[])
+                        raw_message = output[0] or {}
 
-                if message.tool_calls:
-                    item_tools = [
-                        {
-                            "type": "function_call",
-                            "call_id": call.id,
-                            "name": call.name,
-                            "arguments": (
-                                call.arguments
-                                if isinstance(call.arguments, str)
-                                else json.dumps(call.arguments, ensure_ascii=False)
-                            ),
-                        }
-                        for call in message.tool_calls
-                    ]
-                    messages.extend(item_tools)
+                        messages.append({
+                            "id": raw_message.get("id") or message.id,
+                            "role": message.role,
+                            "type": "message",
+                            "content": [{
+                                "type": "output_text",
+                                "text": message.content,
+                                "status": message.finish_reason,
+                            }],
+                        })
 
-            elif message.role == GlobalMessageRole.TOOL.value:
-                output_str = (
-                    message.content
-                    if isinstance(message.content, str)
-                    else json.dumps(message.content, ensure_ascii=False)
-                )
-                messages.append({
-                    "type": "function_call_output",
-                    "call_id": message.tool_call_id,
-                    "output": output_str,
-                })
+                    elif message.status == GlobalMessageStatus.TOOL_CALLING:
+
+                        if message.tool_calls:
+                            item_tools = [
+                                {
+                                    "type": "function_call",
+                                    "call_id": call.id,
+                                    "name": call.name,
+                                    "arguments": (
+                                        call.arguments
+                                        if isinstance(call.arguments, str)
+                                        else json.dumps(call.arguments, ensure_ascii=False)
+                                    ),
+                                }
+                                for call in message.tool_calls
+                            ]
+                            messages.extend(item_tools)
+
+                    elif message.status == GlobalMessageStatus.THINKING_END:
+
+                        item = raw_data.get("item")
+                        if item and item.get("id"):
+                            reason = {
+                                "id": item.get("id"),
+                                "type": "reasoning",
+                                "summary": [
+                                    {
+                                        "text": sm.get("text"),
+                                        "type": "summary_text",
+                                    }
+                                    for sm in item.get("summary", [])
+                                ],
+                                "encrypted_content": item.get("encrypted_content")
+                            }
+
+                            messages.append(reason)
+
+                elif message.role == GlobalMessageRole.TOOL.value:
+                    output_str = (
+                        message.content
+                        if isinstance(message.content, str)
+                        else json.dumps(message.content, ensure_ascii=False)
+                    )
+                    messages.append({
+                        "type": "function_call_output",
+                        "call_id": message.tool_call_id,
+                        "output": output_str,
+                    })
+
+            else:
+
+                # openai assistant response message required output.id
+                # but not openai response message can not get output.id
+                # so covert to user message for adapter
+                if message.role == GlobalMessageRole.ASSISTANT.value:
+                    messages.append({
+                        "role": GlobalMessageRole.USER,
+                        "type": "message",
+                        "content": [{"type": "input_text", "text": message.content}],
+                    })
+
+                elif message.role == GlobalMessageRole.TOOL.value:
+
+                    messages.append({
+                        "role": GlobalMessageRole.USER,
+                        "type": "message",
+                        "content": [{"type": "input_text", "text": message.content}],
+                    })
 
         body: dict[str, Any] = {
             "model": config.model,
@@ -151,25 +196,31 @@ class OpenAIAdapter(ModelAdapter):
             headers["Authorization"] = f"Bearer {config.api_key.get_secret_value()}"
         return body, headers
 
-    @staticmethod
-    def _handler_event(data:Any,
+    @classmethod
+    def _handler_event(cls,
+                       data:Any,
                        text: list[str],
-                       final_tool_calls: dict[int, dict[str, Any]],
-                       done_reasoning_items: list[dict[str, Any]],
+                       active_blocks: dict[int, dict[str, Any]],
+                       completed_tool_uses: list[dict[str, Any]],
+                       completed_thinking_blocks: list[dict[str, Any]],
                        model: str,
                        request: ModelRequest,
                        response_id: str,
-                       last_created: int,
+                       first_created: int,
                       ) -> Message | None:
 
+        provider = "openai"
         event = data.get("type")
         parent_message_id = request.parent_message_id
+
+        created = first_created + data.get("output_index",0)
 
         if event == OpenAIResponseEvent.RESPONSE_CREATED.value:
             return Message(
                 id=response_id,
                 parent_message_id=parent_message_id,
-                created=last_created,
+                created=created,
+                provider=provider,
                 model=model,
                 role=GlobalMessageRole.ASSISTANT,
                 status=GlobalMessageStatus.START,
@@ -180,17 +231,22 @@ class OpenAIAdapter(ModelAdapter):
 
         elif event == OpenAIResponseEvent.RESPONSE_OUTPUT_ITEM_ADDED.value:
             item = data.get("item") or {}
-            type = item.get("type")
+            item_id = item.get("id")
+            category = item.get("type")
             output_index = data.get("output_index")
 
             # thinking start
-            if type == "reasoning":
-                item_id = item.get("id")
-                final_parent_id = parent_message_id if parent_message_id else response_id
+            if category == "reasoning":
+                active_blocks[output_index] = {
+                    "category": category,
+                    "id": item_id,
+                }
+
                 return Message(
                     id=item_id,
-                    parent_message_id=final_parent_id,
-                    created=last_created,
+                    parent_message_id=parent_message_id or response_id,
+                    created=created,
+                    provider=provider,
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.THINKING_START,
@@ -198,13 +254,19 @@ class OpenAIAdapter(ModelAdapter):
                     content="",
                     raw=data,
                 )
-            elif type == "message":
-                item_id = item.get("id")
-                final_parent_id = parent_message_id if parent_message_id else response_id
+
+            elif category == "message":
+
+                active_blocks[output_index] = {
+                    "category": category,
+                    "id": item_id,
+                }
+
                 return Message(
-                    id=item_id,
-                    parent_message_id=final_parent_id,
-                    created=last_created,
+                    id=response_id,
+                    parent_message_id=parent_message_id,
+                    created=created,
+                    provider=provider,
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.MESSAGE_START,
@@ -213,8 +275,10 @@ class OpenAIAdapter(ModelAdapter):
                     raw=data,
                 )
             # 接收工具调用信息，参数获取 RESPONSE_FUNCTION_CALL_ARGUMENTS_DELTA 事件
-            elif item.get("type") == "function_call" and output_index is not None:
-                final_tool_calls[output_index] = {
+            elif category == "function_call":
+
+                active_blocks[output_index] = {
+                    "category": category,
                     "id": item.get("call_id"),
                     "name": item.get("name"),
                     "arguments": "",
@@ -227,21 +291,26 @@ class OpenAIAdapter(ModelAdapter):
                        OpenAIResponseEvent.RESPONSE_REASONING_SUMMARY_PART_DONE.value,
                        ]:
 
+            item_id = data.get("item_id")
+            summary_index = data.get("summary_index")
+
+            final_created = created + summary_index
             # 优先使用传递过来的parent_id，解决多轮思考调用消息绑定关系。只绑定到根父节点形成两级，因为thinking消息数据assistants的子消息
-            final_parent_id = parent_message_id if parent_message_id else response_id
+            final_parent_id = parent_message_id or response_id
             if event == OpenAIResponseEvent.RESPONSE_REASONING_SUMMARY_PART_ADDED.value:
-                item_id = data.get("item_id", response_id)
                 return Message(
                     id=item_id,
                     parent_message_id=final_parent_id,
-                    created=last_created,
+                    created=final_created,
+                    provider=provider,
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.THINKING_ITEM_START,
-                    finish_reason=event,
+                    finish_reason="",
                     content="",
                     raw=data,
                 )
+
             elif event == OpenAIResponseEvent.RESPONSE_REASONING_SUMMARY_TEXT_DELTA.value:
                 content = data.get("delta", "")
                 item_id = data.get("item_id", response_id)
@@ -249,24 +318,27 @@ class OpenAIAdapter(ModelAdapter):
                     return Message(
                         id=item_id,
                         parent_message_id=final_parent_id,
-                        created=last_created,
+                        created=final_created,
+                        provider=provider,
                         model=model,
                         role=GlobalMessageRole.ASSISTANT,
                         status=GlobalMessageStatus.THINKING_ITEM_DELTA,
-                        finish_reason=event,
+                        finish_reason="",
                         content=content,
                         raw=data,
                     )
+
             elif event == OpenAIResponseEvent.RESPONSE_REASONING_SUMMARY_TEXT_DONE.value:
                 item_id = data.get("item_id", response_id)
                 return Message(
                     id=item_id,
                     parent_message_id=final_parent_id,
-                    created=last_created,
+                    created=final_created,
+                    provider=provider,
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.THINKING_ITEM_END,
-                    finish_reason=event,
+                    finish_reason="",
                     content="\n",
                     raw=data,
                 )
@@ -278,11 +350,12 @@ class OpenAIAdapter(ModelAdapter):
             return Message(
                 id=response_id,
                 parent_message_id=parent_message_id,
-                created=last_created,
+                created=created,
+                provider=provider,
                 model=model,
                 role=GlobalMessageRole.ASSISTANT,
                 status=GlobalMessageStatus.MESSAGE_DELTA,
-                finish_reason=event,
+                finish_reason="",
                 content=content,
                 raw=data,
             )
@@ -291,59 +364,82 @@ class OpenAIAdapter(ModelAdapter):
         elif event == OpenAIResponseEvent.RESPONSE_FUNCTION_CALL_ARGUMENTS_DELTA.value:
             content = data.get("delta", "")
             output_index = data.get("output_index")
-            call = final_tool_calls.get(output_index)
-            if call:
-                call["arguments"] += content
 
-        # 单块结束，包含消息，thinking
+            block_state = active_blocks.get(output_index)
+            block_state["arguments"] += content
+
+        # 单块结束
         elif event == OpenAIResponseEvent.RESPONSE_OUTPUT_ITEM_DONE.value:
-            # 实时记录已完成的 reasoning 项作为兜底
             item = data.get("item") or {}
+            finish_reason = item.get("status","")
+            b_type = item.get("type") # equals block_state category
+            output_index = data.get("output_index")
 
-            # 获取thinking 完整内容，包含所有thinking与加密内容
-            if item.get("type") == "reasoning":
-                done_reasoning_items.append(item)
-                item_id = item.get("id")
+            block_state = active_blocks.get(output_index)
+
+            item_id = block_state.get("id")
+            category = block_state.get("category")
+
+            if category == "reasoning":
+                completed_thinking_blocks.append({
+                    "type":item.get("type"),
+                    "id":item.get("id"),
+                    "summary":item.get("summary",[]), # key: type and text
+                    "content":item.get("content",[]),
+                    "encrypted_content":item.get("encrypted_content"),
+                })
 
                 content = ''
-                for reasoning in done_reasoning_items:
+                for reasoning in completed_thinking_blocks:
                     summary = reasoning.get("summary", [])
                     for summary_item in summary:
                         content += "\n"+summary_item.get("text","")
 
-                # thinking 存在多轮。这里出来单个thinking多轮的结束状态
-                final_parent_id = parent_message_id if parent_message_id else response_id
                 return Message(
                     id=item_id,
-                    parent_message_id=final_parent_id,
-                    created=last_created,
+                    parent_message_id=parent_message_id or response_id,
+                    created=created,
+                    provider=provider,
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.THINKING_END,
-                    finish_reason=event,
+                    finish_reason=finish_reason,
                     content=content,
                     raw=data,
                 )
-            elif item.get("type") == "message":
+
+            elif category == "function_call":
+                raw_json = block_state["arguments"].strip()
+                parsed_args = (json.loads(raw_json) if raw_json else {})
+                completed_tool_uses.append(
+                    {
+                        "id": block_state["id"],
+                        "name": block_state["name"],
+                        "arguments": parsed_args,
+                    }
+                )
+
+            elif category == "message":
                 item_id = item.get("id",{})
                 content = item.get("content",None)
                 text = content[0].get('text') if content else ""
-                # thinking 存在多轮。这里出来单个thinking多轮的结束状态
-                final_parent_id = parent_message_id if parent_message_id else response_id
+
                 return Message(
-                    id=item_id,
-                    parent_message_id=final_parent_id,
-                    created=last_created,
+                    id=response_id,
+                    parent_message_id=parent_message_id,
+                    created=created,
+                    provider=provider,
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.MESSAGE_END,
-                    finish_reason=event,
+                    finish_reason=finish_reason,
                     content=text,
                     raw=data
                 )
 
         elif event == OpenAIResponseEvent.RESPONSE_COMPLETED.value:
             response = data.get("response") or {}
+            finish_reason = response.get("status","")
             usage = response.get("usage") or {}
             token_usage = {
                 "input_tokens": usage.get("input_tokens", 0),
@@ -354,49 +450,42 @@ class OpenAIAdapter(ModelAdapter):
                 ),
             }
 
-            merge_text = "".join(text)
+            if len(completed_tool_uses) > 0:
 
-            final_raw = {
-                "provider":"openai",
-                "data":data
-            }
-            if len(final_tool_calls) > 0:
                 calls = [
-                    ModelAdapter._tool_call(
-                        request,
-                        item["id"],
-                        item["name"],
-                        json.loads(item["arguments"] or "{}"),
-                    )
-                    for _, item in sorted(final_tool_calls.items())
+                    ModelAdapter._tool_call(request, item["id"], item["name"], item["arguments"])
+                    for item in completed_tool_uses
                 ]
-                tool_msg = "Run Tools" if len(merge_text) < 1 else merge_text
+
+                tool_msg = "Run Tools" if len(text) < 1 else "".join(text)
 
                 return Message(
                     id=response_id,
                     parent_message_id=parent_message_id,
-                    created=last_created,
+                    created=created,
+                    provider=provider,
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.TOOL_CALLING,
-                    finish_reason=event,
+                    finish_reason=finish_reason,
                     content=tool_msg,
                     tool_calls=calls,
-                    raw=final_raw,
+                    raw=data,
                     **token_usage,
                 )
             else:
                 return Message(
                     id=response_id,
                     parent_message_id=parent_message_id,
-                    created=int(time.time()),
+                    created=created,
+                    provider=provider,
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.STOP,
-                    finish_reason=event,
-                    content=merge_text,
+                    finish_reason=finish_reason,
+                    content="".join(text),
                     tool_calls=None,
-                    raw=final_raw,
+                    raw=data,
                     **token_usage,
                 )
 
@@ -407,12 +496,13 @@ class OpenAIAdapter(ModelAdapter):
 
         config_model = config.model
 
-        text: list[str] = [] # delta message
-        final_tool_calls: dict[int, dict[str, Any]] = {} # tool data
-        done_reasoning_items: list[dict[str, Any]] = [] # thinking data
+        text_parts: list[str] = []
+        active_blocks: dict[int, dict[str, Any]] = {}
+        completed_thinking_blocks: list[dict[str, str]] = []  # the struct see _prepare
+        completed_tool_uses: list[dict[str, Any]] = []
 
         response_id = uuid_str()
-        last_created = int(time.time())
+        first_created = int(time.time())
 
         # print(f"msg:{json.dumps(body,ensure_ascii=False)}")
 
@@ -426,17 +516,17 @@ class OpenAIAdapter(ModelAdapter):
                     if event_type == OpenAIResponseEvent.RESPONSE_CREATED.value:
                         response = data.get("response") or {}
                         response_id = response.get("id", response_id)
-                        last_created = response.get("created_at", last_created)
+                        first_created = response.get("created_at", first_created)
 
-                    new_created = last_created + sequence_number
                     message = self._handler_event(data=data,
-                                        text=text,
-                                        final_tool_calls=final_tool_calls,
-                                        done_reasoning_items=done_reasoning_items,
-                                        model=config_model,
-                                        request=request,
-                                        response_id=response_id,
-                                        last_created=new_created)
+                                                  text=text_parts,
+                                                  active_blocks=active_blocks,
+                                                  completed_tool_uses=completed_tool_uses,
+                                                  completed_thinking_blocks=completed_thinking_blocks,
+                                                  model=config_model,
+                                                  request=request,
+                                                  response_id=response_id,
+                                                  first_created=first_created)
                     if message:
                         yield message
 

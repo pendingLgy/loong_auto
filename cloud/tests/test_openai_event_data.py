@@ -2505,22 +2505,25 @@ data: {"type":"response.completed","sequence_number":813,"response":{"input_tran
     request = ModelRequest()
 
     config_model = config.model
-    text: list[str] = []  # delta message
-    final_tool_calls: dict[int, dict[str, Any]] = {}  # tool data
-    done_reasoning_items: list[dict[str, Any]] = []  # thinking data
+
+    text_parts: list[str] = []
+    active_blocks: dict[int, dict[str, Any]] = {}
+    completed_thinking_blocks: list[dict[str, str]] = []  # the struct see _prepare
+    completed_tool_uses: list[dict[str, Any]] = []
 
     response_id = uuid_str()
-    last_created = int(time.time())
+    first_created = int(time.time())
 
     for data in event_data:
-        message: Message = OpenAIAdapter._handler_event(data=data,
-                                                        text=text,
-                                                        final_tool_calls=final_tool_calls,
-                                                        done_reasoning_items=done_reasoning_items,
-                                                        model=config_model,
-                                                        request=request,
-                                                        response_id=response_id,
-                                                        last_created=last_created)
+        message = OpenAIAdapter._handler_event(data=data,
+                                               text=text_parts,
+                                               active_blocks=active_blocks,
+                                               completed_tool_uses=completed_tool_uses,
+                                               completed_thinking_blocks=completed_thinking_blocks,
+                                               model=config_model,
+                                               request=request,
+                                               response_id=response_id,
+                                               first_created=first_created)
 
         if message:
             print(f"\nevent:{message.status}\n{message.model_dump_json(ensure_ascii=False)}")
@@ -2601,22 +2604,25 @@ data: {"type":"response.completed","sequence_number":17,"safety_buffering":false
         ])
 
     config_model = config.model
-    text: list[str] = []  # delta message
-    final_tool_calls: dict[int, dict[str, Any]] = {}  # tool data
-    done_reasoning_items: list[dict[str, Any]] = []  # thinking data
+
+    text_parts: list[str] = []
+    active_blocks: dict[int, dict[str, Any]] = {}
+    completed_thinking_blocks: list[dict[str, str]] = []  # the struct see _prepare
+    completed_tool_uses: list[dict[str, Any]] = []
 
     response_id = uuid_str()
-    last_created = int(time.time())
+    first_created = int(time.time())
 
     for data in event_data:
-        message: Message = OpenAIAdapter._handler_event(data=data,
-                                                        text=text,
-                                                        final_tool_calls=final_tool_calls,
-                                                        done_reasoning_items=done_reasoning_items,
-                                                        model=config_model,
-                                                        request=request,
-                                                        response_id=response_id,
-                                                        last_created=last_created)
+        message = OpenAIAdapter._handler_event(data=data,
+                                               text=text_parts,
+                                               active_blocks=active_blocks,
+                                               completed_tool_uses=completed_tool_uses,
+                                               completed_thinking_blocks=completed_thinking_blocks,
+                                               model=config_model,
+                                               request=request,
+                                               response_id=response_id,
+                                               first_created=first_created)
 
         if message:
             print(f"\nevent:{message.status}\n{message.model_dump_json(ensure_ascii=False)}")

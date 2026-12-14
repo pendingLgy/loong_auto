@@ -3,7 +3,7 @@ import re
 import time
 from typing import Any
 
-from agent.adapters import ClaudeCodeAdapter, DeepSeekAdapter
+from agent.adapters import DeepSeekAdapter
 from config.config_model import ModelConfig
 from loong_contracts.agent.models import ModelRequest, ToolDefinition
 from loong_contracts.utils.uuid_util import uuid_str
