@@ -213,7 +213,6 @@ data: [DONE]
 
     for data in event_data:
 
-        last_created += 1
         messages = GeminiAdapter._handler_event(data=data,
                                         text=text_parts,
                                         active_blocks=active_blocks,
@@ -286,7 +285,6 @@ data: [DONE]
 
     for data in event_data:
 
-        last_created += 1
         messages = GeminiAdapter._handler_event(data=data,
                                                 text=text_parts,
                                                 active_blocks=active_blocks,

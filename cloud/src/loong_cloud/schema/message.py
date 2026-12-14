@@ -21,6 +21,7 @@ def message_table(metadata: MetaData, prefix: str = "") -> Table:
         Column("tenant_id", BigInteger, nullable=False),
         Column("user_id", String(64), nullable=False),
         Column("session_id", String(64), nullable=False),
+        Column("provider", String(128), nullable=True),
         Column("model", String(128), nullable=True),
         Column("message_id", String(128), nullable=True),
         Column("parent_message_id", String(128), nullable=True),

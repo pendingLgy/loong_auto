@@ -15,7 +15,7 @@ from loong_contracts.agent.models import Message, ModelRequest
 from loong_contracts.common.llm_message_constant import GlobalMessageRole, GlobalMessageStatus
 from loong_contracts.utils.uuid_util import uuid_str
 
-_THINKING_LEVEL_BUDGET_MAP = ["none", "minimal", "low", "medium", "high", "xhigh"]
+_THINKING_LEVEL_BUDGET_MAP = ["minimal", "low", "medium", "high", "xhigh"]
 
 
 class GeminiResponseEvent(str, Enum):
@@ -43,104 +43,133 @@ class GeminiAdapter(ModelAdapter):
         system_texts: list[str] = []
         contents: list[dict[str, Any]] = []
 
-        for message in request.messages:
+        for index, message in enumerate(request.messages):
+
             if message.role == GlobalMessageRole.SYSTEM.value:
-                if message.content:
-                    system_texts.append(message.content)
+                system_texts.append(message.content)
+                continue
 
-            elif message.role == GlobalMessageRole.USER.value:
+            if message.role == GlobalMessageRole.USER.value:
                 contents.append({
-                    "role": "user",
-                    "parts": [{"text": message.content or ""}],
+                    "type": "user_input",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": message.content or ""
+                        }
+                    ]
                 })
+                continue
 
-            elif message.role == GlobalMessageRole.ASSISTANT.value:
-                raw_data = message.raw if isinstance(message.raw, dict) else {}
-                raw_parts = raw_data.get("parts") if raw_data.get("provider") == "gemini" else None
+            if message.provider == "gemini":
 
-                # 同源协议校验：原样还原包含 thought 与 thought_signature 的完整 parts
-                if isinstance(raw_parts, list) and len(raw_parts) > 0:
-                    contents.append({
-                        "role": "model",
-                        "parts": raw_parts,
-                    })
-                else:
-                    parts: list[dict[str, Any]] = []
-                    if message.content:
-                        parts.append({"text": message.content})
-                    if message.tool_calls:
-                        for call in message.tool_calls:
-                            args = (
-                                json.loads(call.arguments)
-                                if isinstance(call.arguments, str)
-                                else (call.arguments or {})
-                            )
-                            parts.append({
-                                "function_call": {
-                                    "name": call.name,
-                                    "args": args,
-                                }
-                            })
-                    if parts:
+                if message.role == GlobalMessageRole.ASSISTANT.value:
+                    if message.status == GlobalMessageStatus.THINKING_END:
+                        raw_data = message.raw if isinstance(message.raw, dict) else {}
+                        if raw_data.get("provider") == "gemini":
+                            raw_parts = raw_data.get("parts",[])
+                            signature = raw_data.get("signature",None)
+                            if signature:
+                                contents.append({
+                                    "type": "thought",
+                                    "signature": signature,
+                                    "summary": [
+                                        {
+                                            "type": "text",
+                                            "text": part.get("text","")
+                                        }
+                                        for part in raw_parts
+                                    ]
+                                })
+
+                    elif message.status == GlobalMessageStatus.STOP:
                         contents.append({
-                            "role": "model",
-                            "parts": parts,
+                            "type": "model_output",
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": message.content or ""
+                                }
+                            ]
                         })
 
-            elif message.role == GlobalMessageRole.TOOL.value:
-                # 解析工具执行结果（Gemini function_response.response 必须是 dict 对象）
-                if isinstance(message.content, dict):
-                    resp_obj = message.content
-                elif isinstance(message.content, str):
-                    try:
-                        parsed = json.loads(message.content)
-                        resp_obj = parsed if isinstance(parsed, dict) else {"result": parsed}
-                    except json.JSONDecodeError:
-                        resp_obj = {"result": message.content}
-                else:
-                    resp_obj = {"result": message.content}
+                    elif message.status == GlobalMessageStatus.TOOL_CALLING:
 
-                tool_name = getattr(message, "name", None) or getattr(message, "tool_name", None) or message.tool_call_id or "tool"
-                contents.append({
-                    "role": "user",
-                    "parts": [
-                        {
-                            "function_response": {
-                                "name": tool_name,
-                                "response": resp_obj,
+                        if message.tool_calls:
+                            for call in message.tool_calls:
+                                args = (
+                                    json.loads(call.arguments)
+                                    if isinstance(call.arguments, str)
+                                    else (call.arguments or {})
+                                )
+
+                                contents.append({
+                                    "name": call.name,
+                                    "type": "function_call",
+                                    "arguments": args,
+                                    "id": call.id
+                                })
+
+                elif message.role == GlobalMessageRole.TOOL.value:
+                    # find tool call info
+                    tool_calling = request.messages[index-1].tool_calls or []
+                    tool_name = (
+                        tool.name
+                        for tool in tool_calling
+                        if tool.id ==  message.tool_call_id
+                    )
+
+                    contents.append({
+                        "type": "function_result",
+                        "name": tool_name,
+                        "call_id": message.tool_call_id,
+                        "result": [
+                            {
+                                "type": "text",
+                                "text": message.content or ""
                             }
-                        }
-                    ],
-                })
+                        ]
+                    })
 
-        generation_config: dict[str, Any] = {}
-        if request.max_tokens is not None:
-            generation_config["max_output_tokens"] = request.max_tokens
-        if temperature is not None:
-            generation_config["temperature"] = temperature
+            # adapter other provider
+            else:
+                if message.role == GlobalMessageRole.ASSISTANT.value:
+                    contents.append({
+                        "type": "model_output",
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": message.content or ""
+                            }
+                        ]
+                    })
+
+                elif message.role == GlobalMessageRole.TOOL.value:
+                    contents.append({
+                        "type": "user_input",
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": message.content or ""
+                            }
+                        ]
+                    })
+
+        generation_config: dict[str, Any] = {
+            "max_output_tokens": request.max_tokens
+        }
 
         if thinking_level is not None:
-            budget = _THINKING_LEVEL_BUDGET_MAP[thinking_level]
-            if budget == 0:
-                generation_config["thinking_config"] = {
-                    "include_thoughts": False,
-                    "thinking_budget": 0,
-                }
-            else:
-                generation_config["thinking_config"] = {
-                    "include_thoughts": True,
-                    "thinking_budget": budget,
-                }
+            generation_config["thinking_level"] = thinking_level
+            generation_config["thinking_summaries"] = "auto"
 
         body: dict[str, Any] = {
             "model": config.model,
-            "contents": contents,
+            "input": contents,
         }
 
         if system_texts:
-            body["system_instruction"] = {
-                "parts": [{"text": "\n\n".join(system_texts)}]
-            }
+            body["system_instruction"] = "\n\n".join(system_texts)
 
         if generation_config:
             body["generation_config"] = generation_config
@@ -148,25 +177,21 @@ class GeminiAdapter(ModelAdapter):
         if request.tools:
             body["tools"] = [
                 {
-                    "function_declarations": [
-                        {
-                            "name": tool.name,
-                            "description": tool.description,
-                            "parameters": {
-                                "type": "object",
-                                "properties": (props := tool.parameters.get("properties", {})),
-                                "required": list(props.keys()),
-                            },
-                        }
-                        for tool in request.tools
-                    ]
+                    "type": "function",
+                    "name": tool.name,
+                    "description": tool.description,
+                    "parameters": {
+                        "type": "object",
+                        "properties": (props := tool.parameters.get("properties", {})),
+                        "required": list(props.keys()),
+                    },
                 }
+                for tool in request.tools
             ]
+
 
         headers: dict[str, str] = {}
         if config.api_key:
-            headers["Authorization"] = f"Bearer {config.api_key.get_secret_value()}"
-            # 若上游为 Google 原生网关，同时兼容 x-goog-api-key
             headers["x-goog-api-key"] = config.api_key.get_secret_value()
 
         return body, headers
@@ -204,14 +229,20 @@ class GeminiAdapter(ModelAdapter):
     ) -> list[Message] | None:
         """处理单帧 Gemini SSE 数据块，返回按顺序产生的事件消息列表。"""
 
+        provider = "gemini"
         event_type = data.get("event_type")
         parent_message_id = request.parent_message_id
 
+        # some event have not index
+        created = last_created + data.get("index", 0)
+
         if event_type == GeminiResponseEvent.INTERACTION_CREATED.value:
+            # have not index, so created minus one for different other event
             return [Message(
                 id=response_id,
                 parent_message_id=parent_message_id,
-                created=last_created,
+                created=last_created - 1,
+                provider=provider,
                 model=model,
                 role=GlobalMessageRole.ASSISTANT,
                 status=GlobalMessageStatus.START,
@@ -239,7 +270,8 @@ class GeminiAdapter(ModelAdapter):
                 thinking_start = Message(
                     id=thinking_id,
                     parent_message_id=parent_message_id or response_id,
-                    created=last_created,
+                    created=created,
+                    provider=provider,
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.THINKING_START,
@@ -272,7 +304,8 @@ class GeminiAdapter(ModelAdapter):
                 delta_msg = Message(
                     id=response_id,
                     parent_message_id=parent_message_id,
-                    created=last_created,
+                    created=created,
+                    provider=provider,
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.MESSAGE_START,
@@ -300,7 +333,8 @@ class GeminiAdapter(ModelAdapter):
                 return [Message(
                     id=response_id,
                     parent_message_id=parent_message_id,
-                    created=last_created,
+                    created=created,
+                    provider=provider,
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.MESSAGE_DELTA,
@@ -318,12 +352,13 @@ class GeminiAdapter(ModelAdapter):
                 if b_type == "thought_summary":
                     content = delta.get("content",{})
                     thinking_text = content.get("text")
-                    block_state["parts"].append(thinking_text)
+                    block_state["parts"].append(content)
 
                     return [Message(
                         id=block_state["id"],
                         parent_message_id=parent_message_id or response_id,
-                        created=last_created,
+                        created=created,
+                        provider=provider,
                         model=model,
                         role=GlobalMessageRole.ASSISTANT,
                         status=GlobalMessageStatus.THINKING_ITEM_DELTA,
@@ -340,7 +375,8 @@ class GeminiAdapter(ModelAdapter):
                     return [Message(
                         id=block_state["id"],
                         parent_message_id=parent_message_id or response_id,
-                        created=last_created,
+                        created=created,
+                        provider=provider,
                         model=model,
                         role=GlobalMessageRole.ASSISTANT,
                         status=GlobalMessageStatus.THINKING_ITEM_END,
@@ -360,7 +396,8 @@ class GeminiAdapter(ModelAdapter):
                 return [Message(
                     id=response_id,
                     parent_message_id=parent_message_id,
-                    created=last_created,
+                    created=created,
+                    provider=provider,
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.MESSAGE_END,
@@ -384,24 +421,32 @@ class GeminiAdapter(ModelAdapter):
                 )
 
             elif category == "thought":
-                full_thinking = "\n".join(block_state["parts"])
+                parts = block_state.get("parts",[])
+
+                full_thinking = ""
+                for part in parts:
+                    full_thinking += part.get("text","") + "\n"
+
                 completed_thinking_blocks.append(
                     {
-                        "thinking": full_thinking,
+                        "parts":parts,
                         "signature": block_state["signature"],
                     }
                 )
 
                 thinking_end = Message(
-                    id=uuid_str(),
-                    parent_message_id=parent_message_id,
-                    created=last_created,
+                    id=block_state["id"],
+                    parent_message_id=parent_message_id or response_id,
+                    created=created,
+                    provider=provider,
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.THINKING_END,
                     finish_reason=event_type,
                     content=full_thinking,
-                    raw={"thinking_blocks": completed_thinking_blocks},
+                    raw={
+                        "thinking_blocks": completed_thinking_blocks
+                    },
                 )
 
                 return [thinking_end]
@@ -432,7 +477,8 @@ class GeminiAdapter(ModelAdapter):
             return [Message(
                 id=response_id,
                 parent_message_id=parent_message_id,
-                created=last_created,
+                created=created + len(active_blocks),
+                provider=provider,
                 model=model,
                 role=GlobalMessageRole.ASSISTANT,
                 status=GlobalMessageStatus.STOP if len(calls) < 1 else GlobalMessageStatus.TOOL_CALLING,
@@ -464,8 +510,14 @@ class GeminiAdapter(ModelAdapter):
                 async for data in events:
 
                     event_type = data.get("event_type")
+
+                    if event_type == GeminiResponseEvent.ERROR:
+                        err_info = data.get("error") or {}
+                        raise ModelError(f"Gemini 流式返回错误: {err_info.get('message', data)}")
+
                     if event_type == GeminiResponseEvent.INTERACTION_CREATED.value:
-                        response_id = data.get("interaction",uuid_str())
+                        interaction = data.get("interaction",{})
+                        response_id = interaction.get("id",uuid_str())
 
 
                     messages = self._handler_event(data=data,
@@ -478,7 +530,6 @@ class GeminiAdapter(ModelAdapter):
                                                    response_id=response_id,
                                                    last_created=last_created,
                                                    )
-                    last_created += 1
 
                     if messages:
                         for message in message:
