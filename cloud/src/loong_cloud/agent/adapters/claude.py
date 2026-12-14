@@ -138,17 +138,13 @@ class ClaudeCodeAdapter(ModelAdapter):
         if system_prompts:
             body["system"] = "\n\n".join(system_prompts)
 
-        # 使用 adaptive / disabled + output_config.effort 配置思考强度
-        if effort == "default":
-            body["thinking"] = {
-                "type": "adaptive",
-                "display": "summarized"
-            }
+        # 使用 adaptive + output_config.effort 配置思考强度
+        body["thinking"] = {
+            "type": "adaptive",
+            "display": "summarized"
+        }
 
-        else:
-            body["thinking"] = {
-                "display": "summarized"
-            }
+        if effort != "default":
             body["output_config"] = {"effort": effort}
 
         if request.tools:
@@ -169,7 +165,7 @@ class ClaudeCodeAdapter(ModelAdapter):
         headers = {
             "Authorization": f"Bearer {api_key}",
             "anthropic-version": config.anthropic_version,
-            "content-type": "application/json",
+            "Content-Type": "application/json",
         }
         return body, headers
 
@@ -474,8 +470,6 @@ class ClaudeCodeAdapter(ModelAdapter):
         body, headers = self._prepare(request, config)
         body["stream"] = True
 
-        # print(f"msg:\n{json.dumps(body, ensure_ascii=False)}")
-
         config_model = config.model
 
         text_parts: list[str] = []
@@ -485,6 +479,8 @@ class ClaudeCodeAdapter(ModelAdapter):
 
         response_id = uuid_str()
         first_created = int(time.time())
+
+        # print(f"msg:\n{json.dumps(body, ensure_ascii=False)}")
 
         try:
             async with aclosing(self._stream_post("v1/messages", body, headers)) as events:

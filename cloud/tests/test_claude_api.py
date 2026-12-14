@@ -131,6 +131,109 @@ async def test_claude_normal_message(client, settings, tmp_path):
         ), "没有收到最终 assistant 文本"
 
 
+async def test_claude_thinking_normal_message(client, settings, tmp_path):
+    key = settings("ANTHROPIC_API_KEY")
+    if not key:
+        pytest.skip("请在 cloud/.env.api_key 中配置 ANTHROPIC_API_KEY")
+
+    cloud = _cloud(client)
+    name = "claude-api-test-" + uuid4().hex
+    workspace = await _create_workspace(cloud, name, str(tmp_path))
+    session_id = "session-" + uuid4().hex
+    await _create_session(cloud, workspace.id, session_id, name)
+
+    body = AddMessageRequest(
+        tenant_id=0,
+        user_id=0,
+        workspace_id=workspace.id,
+        session_id=session_id,
+        session_title=name,
+        llm=LLMParamRequest(
+            provider="anthropic",
+            model="claude-fable-5-2",
+            temperature=1,
+            url="https://api.gptsapi.net",
+            api_key=key,
+            thinking_level="high"
+        ),
+        tools=[],
+        messages=[Message(
+            id=str(time.time_ns() // 1000),
+            role=GlobalMessageRole.USER,
+            content="请解决以下约束规划问题，并在给出最终答案前逐条核验所有条件：\n甲、乙、丙、丁、戊五人分别来自北京、上海、广州、深圳、杭州（顺序打乱），且各自从事工程师、医生、教师、律师、设计师五种不同职业。\n已知：\n1. 甲既不是北京人，也不是工程师，且不与设计师同城；\n2. 乙的职业既不是医生也不是律师，来自上海或广州，且不是杭州人；\n3. 丙来自深圳，既不是教师也不是设计师；\n4. 丁是律师，但不是北京人，也不是广州人；\n5. 来自杭州的人不是教师；\n6. 工程师来自北京或上海；\n7. 如果乙来自上海，那么戊必须是医生。\n请推出每个人对应的城市与职业。",
+        )],
+    )
+
+    client_id = "client-" + uuid4().hex
+
+    async with asyncio.timeout(180):
+        response = await cloud.events.subscribe(client_id)
+        assert response.status_code == 200
+        try:
+            lines = response.aiter_lines()
+            event, connected = await _read_event(lines)
+            assert event == "connected"
+            assert connected["client_id"] == client_id
+
+            submitted = await cloud.events.submit(client_id, session_id, body)
+            assert submitted.code == 200
+
+            events: list[tuple[str, dict]] = []
+            while True:
+                event, payload = await _read_event(lines)
+                print(f"\nevent:{event} \ndata:\n{json.dumps(payload, ensure_ascii=False)}")
+                events.append((event, payload))
+                if event == GlobalMessageStatus.ALL_MESSAGES.value:
+                    break
+
+            body.messages.append(Message(
+                id=str(time.time_ns() // 1000),
+                role=GlobalMessageRole.USER,
+                content="收到了",
+            ))
+
+            submitted = await cloud.events.submit(client_id, session_id, body)
+            assert submitted.code == 200
+            while True:
+                event, payload = await _read_event(lines)
+                print(f"\n2 event:{event} \ndata:\n{json.dumps(payload, ensure_ascii=False)}")
+                events.append((event, payload))
+                if event == GlobalMessageStatus.ALL_MESSAGES.value:
+                    break
+
+            body.messages.append(Message(
+                id=str(time.time_ns() // 1000),
+                role=GlobalMessageRole.USER,
+                content="休息吧",
+            ))
+
+            submitted = await cloud.events.submit(client_id, session_id, body)
+            assert submitted.code == 200
+            while True:
+                event, payload = await _read_event(lines)
+                print(f"\n3 event:{event} \ndata:\n{json.dumps(payload, ensure_ascii=False)}")
+                events.append((event, payload))
+                if event == GlobalMessageStatus.ALL_MESSAGES.value:
+                    break
+
+        finally:
+            await response.aclose()
+
+        assert all(not payload.get("error") for _, payload in events), "对话执行失败"
+        messages = [
+            message
+            for _, payload in events
+            for message in payload.get("messages") or []
+            if isinstance(message, dict)
+        ]
+        assert any(
+            message.get("role") == "assistant"
+            and (message.get("content") or "").strip()
+            for message in messages
+        ), "没有收到最终 assistant 文本"
+
+
+
 async def test_claude_tool_call_message(client, settings, tmp_path):
     key = settings("ANTHROPIC_API_KEY")
     if not key:
@@ -504,6 +607,7 @@ async def test_claude_two_tools_execution(client, settings, tmp_path):
             provider="anthropic",
             model="claude-fable-5-2",
             temperature=1,
+            url="https://api.gptsapi.net",
             api_key=key,
         ),
         tools=tools,
@@ -542,7 +646,7 @@ async def test_claude_two_tools_execution(client, settings, tmp_path):
             tool_event: LoopEvent | None = None
             while True:
                 event, payload = await _read_event(lines)
-                print(f"\nevent:{event} data:{json.dumps(payload, ensure_ascii=False)}")
+                print(f"\nevent:{event} \ndata:\n{json.dumps(payload, ensure_ascii=False)}")
                 if event == "heartbeat":
                     continue
                 current = LoopEvent.model_validate(payload)
@@ -574,7 +678,7 @@ async def test_claude_two_tools_execution(client, settings, tmp_path):
             final_content = ""
             while True:
                 event, payload = await _read_event(lines)
-                print(f"\n2 event:{event} data:{json.dumps(payload, ensure_ascii=False)}")
+                print(f"\n2 event:{event} \ndata:\n{json.dumps(payload, ensure_ascii=False)}")
                 if event == "heartbeat":
                     continue
                 loop_event = LoopEvent.model_validate(payload)
