@@ -157,7 +157,7 @@ class ClaudeCodeAdapter(ModelAdapter):
                        model: str,
                        request: ModelRequest,
                        response_id: str,
-                       last_created: int
+                       first_created: int
                        ) -> List[Message] | None:
 
         provider = "anthropic"
@@ -165,11 +165,9 @@ class ClaudeCodeAdapter(ModelAdapter):
         parent_message_id = request.parent_message_id
 
         idx = data.get("index", 0)
-        created = last_created + idx
+        created = first_created + idx
 
         if event == ClaudeCodeResponseEvent.MESSAGE_START.value:
-            response = data.get("message") or {}
-            response_id = response.get("id", response_id)
 
             return [Message(
                 id=response_id,
@@ -372,7 +370,7 @@ class ClaudeCodeAdapter(ModelAdapter):
                 return [Message(
                     id=response_id,
                     parent_message_id=parent_message_id,
-                    created=last_created,
+                    created=created,
                     provider=provider,
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
@@ -429,8 +427,8 @@ class ClaudeCodeAdapter(ModelAdapter):
                 tool_msg = "Run Tools" if len(text) < 1 else "".join(text)
 
                 return [Message(
-                    id=uuid_str(),
-                    parent_message_id=parent_message_id or response_id,
+                    id=response_id,
+                    parent_message_id=parent_message_id,
                     created=final_created,
                     provider=provider,
                     model=model,
@@ -459,7 +457,7 @@ class ClaudeCodeAdapter(ModelAdapter):
         completed_tool_uses: list[dict[str, Any]] = []
 
         response_id = uuid_str()
-        last_created = int(time.time())
+        first_created = int(time.time())
 
         try:
             async with aclosing(self._stream_post("messages", body, headers)) as events:
@@ -484,7 +482,7 @@ class ClaudeCodeAdapter(ModelAdapter):
                                         model=config_model,
                                         request=request,
                                         response_id=response_id,
-                                        last_created=last_created)
+                                        first_created=first_created)
 
                     if messages:
                         for message in message:

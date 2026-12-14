@@ -193,7 +193,7 @@ data: {"type":"message_stop"            }
     completed_tool_uses: list[dict[str, Any]] = []
 
     response_id = uuid_str()
-    last_created = int(time.time())
+    first_created = int(time.time())
 
     for data in event_data:
         messages = ClaudeCodeAdapter._handler_event(data=data,
@@ -204,7 +204,7 @@ data: {"type":"message_stop"            }
                                         model=config_model,
                                         request=request,
                                         response_id=response_id,
-                                        last_created=last_created)
+                                        first_created=first_created)
 
         if messages:
             for message in messages:
@@ -345,7 +345,7 @@ data: {"type":"message_stop"         }
     completed_tool_uses: list[dict[str, Any]] = []
 
     response_id = uuid_str()
-    last_created = int(time.time())
+    first_created = int(time.time())
 
     for data in event_data:
         messages = ClaudeCodeAdapter._handler_event(data=data,
@@ -356,7 +356,7 @@ data: {"type":"message_stop"         }
                                         model=config_model,
                                         request=request,
                                         response_id=response_id,
-                                        last_created=last_created)
+                                        first_created=first_created)
         if messages:
             for message in messages:
                 print(f"\nevent:{message.status}\n{message.model_dump_json(ensure_ascii=False)}")
@@ -443,7 +443,7 @@ data: {"type":"message_stop"         }
     completed_tool_uses: list[dict[str, Any]] = []
 
     response_id = uuid_str()
-    last_created = int(time.time())
+    first_created = int(time.time())
 
     for data in event_data:
         messages = ClaudeCodeAdapter._handler_event(data=data,
@@ -454,7 +454,7 @@ data: {"type":"message_stop"         }
                                         model=config_model,
                                         request=request,
                                         response_id=response_id,
-                                        last_created=last_created)
+                                        first_created=first_created)
         if messages:
             for message in messages:
                 print(f"\nevent:{message.status}\n{message.model_dump_json(ensure_ascii=False)}")
