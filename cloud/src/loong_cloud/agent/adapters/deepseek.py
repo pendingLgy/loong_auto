@@ -15,6 +15,7 @@ from loong_contracts.utils.uuid_util import uuid_str
 
 
 class DeepSeekAdapter(ModelAdapter):
+
     def _prepare(self, request: ModelRequest, config: ModelConfig | None = None):
         config = config or self.config
         if not config.api_key or not config.api_key.get_secret_value().strip():
@@ -28,24 +29,69 @@ class DeepSeekAdapter(ModelAdapter):
             thinking_level = 'none'
 
         messages = []
-        for message in request.messages:
-            item = {"role": message.role, "content": message.content}
-            if message.tool_calls:
-                item["tool_calls"] = [
-                    {
-                        "id": call.id,
-                        "type": "function",
-                        "function": {
-                            "name": call.name,
-                            "arguments": json.dumps(call.arguments, ensure_ascii=False),
-                        }
-                    } for call in message.tool_calls
-                ]
+        for index, message in enumerate(request.messages):
 
-            if message.role == "tool":
-                item["tool_call_id"] = message.tool_call_id
+            if message.role == GlobalMessageRole.SYSTEM:
+                messages.append({"role": "system", "content": message.content})
+                continue
 
-            messages.append(item)
+            if message.role == GlobalMessageRole.USER:
+                messages.append({"role": "user", "content": message.content})
+                continue
+
+            provider = message.provider
+
+            if provider == "deepseek":
+                if message.role == GlobalMessageRole.ASSISTANT:
+
+                    if message.status == GlobalMessageStatus.TOOL_CALLING and message.tool_calls:
+                        item = {"role": "assistant", "content": message.content}
+
+                        thinking_msg = request.messages[index-1]
+                        if thinking_msg.status == GlobalMessageStatus.THINKING_END:
+                            item['reasoning_content'] = thinking_msg.content
+
+                        item["tool_calls"] = [
+                            {
+                                "id": call.id,
+                                "type": "function",
+                                "function": {
+                                    "name": call.name,
+                                    "arguments": json.dumps(call.arguments, ensure_ascii=False),
+                                }
+                            } for call in message.tool_calls
+                        ]
+
+                        messages.append(item)
+
+                    elif message.status == GlobalMessageStatus.STOP:
+                        item = {"role": "assistant", "content": message.content}
+                        thinking_msg = request.messages[index - 1]
+                        if thinking_msg.status == GlobalMessageStatus.THINKING_END:
+                            item['reasoning_content'] = thinking_msg.content
+
+                        messages.append(item)
+
+                elif message.role == GlobalMessageRole.TOOL:
+                    messages.append({
+                        "role": "tool",
+                        "tool_call_id":message.tool_call_id,
+                        "content": message.content
+                    })
+
+            else:
+                if message.role == GlobalMessageRole.ASSISTANT:
+                    messages.append({
+                        "role": "assistant",
+                        "content": message.content
+                    })
+
+                elif message.role == GlobalMessageRole.TOOL:
+                    messages.append({
+                        "role": "user",
+                        "content": message.content
+                    })
+
 
         body = {"model": config.model, "messages": messages, "max_tokens": request.max_tokens,
                 "reasoning_effort": thinking_level}
@@ -81,14 +127,15 @@ class DeepSeekAdapter(ModelAdapter):
             node_status["start"] = True
 
             start_msg = Message(id=thinking_msg_id,
-                    parent_message_id=parent_message_id or response_id,
-                    created=first_created,
-                    model=model,
-                    role=GlobalMessageRole.ASSISTANT,
-                    status=GlobalMessageStatus.START,
-                    finish_reason=None,
-                    content="",
-                    raw=None)
+                                parent_message_id=parent_message_id or response_id,
+                                created=first_created,
+                                provider=provider,
+                                model=model,
+                                role=GlobalMessageRole.ASSISTANT,
+                                status=GlobalMessageStatus.START,
+                                finish_reason=None,
+                                content="",
+                                raw=None)
 
             sse_msg.append(start_msg)
 
@@ -112,7 +159,7 @@ class DeepSeekAdapter(ModelAdapter):
                     call["arguments"] += function.get("arguments") or ""
 
             # thinking end event
-            if not node_status.get("thinking_end") and (content or len(completed_tool_uses) > 0):
+            if node_status["thinking_start"] and not node_status.get("thinking_end") and (content or len(completed_tool_uses) > 0):
                 node_status["thinking_end"] = True
 
                 thinking_item_end = Message(id=thinking_msg_id,
@@ -179,30 +226,30 @@ class DeepSeekAdapter(ModelAdapter):
                 if reasoning_content:
                     reasonings.append(reasoning_content)
                     thinking_delta = Message(id=thinking_msg_id,
-                            parent_message_id=parent_message_id or response_id,
-                            created=first_created,
-                            provider=provider,
-                            model=model,
-                            role=GlobalMessageRole.ASSISTANT,
-                            status=GlobalMessageStatus.THINKING_ITEM_DELTA,
-                            finish_reason=finish_reason,
-                            content=reasoning_content,
-                            raw=data)
+                                             parent_message_id=parent_message_id or response_id,
+                                             created=first_created,
+                                             provider=provider,
+                                             model=model,
+                                             role=GlobalMessageRole.ASSISTANT,
+                                             status=GlobalMessageStatus.THINKING_ITEM_DELTA,
+                                             finish_reason=finish_reason,
+                                             content=reasoning_content,
+                                             raw=data)
 
                     sse_msg.append(thinking_delta)
 
                 if content:
                     text.append(content)
                     message_delta = Message(id=response_id,
-                            parent_message_id=parent_message_id,
-                            created=first_created,
-                            provider=provider,
-                            model=model,
-                            role=GlobalMessageRole.ASSISTANT,
-                            status=GlobalMessageStatus.MESSAGE_DELTA,
-                            finish_reason=finish_reason,
-                            content=content,
-                            raw=data)
+                                            parent_message_id=parent_message_id,
+                                            created=first_created,
+                                            provider=provider,
+                                            model=model,
+                                            role=GlobalMessageRole.ASSISTANT,
+                                            status=GlobalMessageStatus.MESSAGE_DELTA,
+                                            finish_reason=finish_reason,
+                                            content=content,
+                                            raw=data)
                     sse_msg.append(message_delta)
 
 
@@ -212,14 +259,15 @@ class DeepSeekAdapter(ModelAdapter):
                 # note start message,not return
                 if node_status["message_start"]:
                     message_end = Message(id=response_id,
-                            parent_message_id=parent_message_id,
-                            created=first_created,
-                            model=model,
-                            role=GlobalMessageRole.ASSISTANT,
-                            status=GlobalMessageStatus.MESSAGE_END,
-                            finish_reason=finish_reason,
-                            content="".join(text),
-                            raw=data)
+                                          parent_message_id=parent_message_id,
+                                          created=first_created,
+                                          provider=provider,
+                                          model=model,
+                                          role=GlobalMessageRole.ASSISTANT,
+                                          status=GlobalMessageStatus.MESSAGE_END,
+                                          finish_reason=finish_reason,
+                                          content="".join(text),
+                                          raw=data)
                     sse_msg.append(message_end)
 
 
@@ -239,16 +287,17 @@ class DeepSeekAdapter(ModelAdapter):
                 merge_text = "".join(text)
                 final_msg = "Run Tools" if len(merge_text) < 1 else merge_text
                 stop_msg = Message(id=response_id,
-                              parent_message_id=parent_message_id,
-                              created=first_created,
-                              model=model,
-                              role=GlobalMessageRole.ASSISTANT,
-                              status=GlobalMessageStatus.TOOL_CALLING if calls and len(calls) else GlobalMessageStatus.STOP,
-                              finish_reason=finish_reason,
-                              content=final_msg,
-                              tool_calls=calls,
-                              raw=data,
-                              **token_usage)
+                                   parent_message_id=parent_message_id,
+                                   created=first_created,
+                                   provider=provider,
+                                   model=model,
+                                   role=GlobalMessageRole.ASSISTANT,
+                                   status=GlobalMessageStatus.TOOL_CALLING if calls and len(calls) else GlobalMessageStatus.STOP,
+                                   finish_reason=finish_reason,
+                                   content=final_msg,
+                                   tool_calls=calls,
+                                   raw=data,
+                                   **token_usage)
 
                 sse_msg.append(stop_msg)
 
@@ -274,6 +323,8 @@ class DeepSeekAdapter(ModelAdapter):
             "thinking_start": False,
             "thinking_end": False,
         }
+
+        print(f"msg:\n{json.dumps(body, ensure_ascii=False)}")
 
         try:
             async with aclosing(self._stream_post("chat/completions", body, headers)) as events:

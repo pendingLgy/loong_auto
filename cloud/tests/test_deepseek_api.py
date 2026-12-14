@@ -111,7 +111,30 @@ async def test_deepseek_thinking_mode_returns_reason(client, settings, tmp_path)
 
             while True:
                 event, payload = await _read_event(lines)
-                print(f"\nevent:{event}\ndata:{json.dumps(payload, ensure_ascii=False)}")
+                print(f"\nevent:{event}\ndata:\n{json.dumps(payload, ensure_ascii=False)}")
+
+                if event == "heartbeat":
+                    continue
+                assert not payload["error"], "对话执行失败"
+                messages.extend(
+                    message for message in payload.get("messages") or []
+                    if isinstance(message, dict)
+                )
+                if payload.get("summary"):
+                    break
+
+            body.messages.append(Message(
+                id=str(time.time_ns() // 1000),
+                role=GlobalMessageRole.USER,
+                content="你好厉害啊",
+            ))
+
+            submitted = await cloud.events.submit(client_id, session_id, body)
+            assert submitted.code == 200
+
+            while True:
+                event, payload = await _read_event(lines)
+                print(f"\n2 event:{event}\ndata:\n{json.dumps(payload, ensure_ascii=False)}")
 
                 if event == "heartbeat":
                     continue
@@ -193,7 +216,7 @@ async def test_deepseek_normal_message(client, settings, tmp_path):
                 if event == "heartbeat":
                     continue
 
-                print(f"\nevent:{event} \ndata:{json.dumps(payload, ensure_ascii=False)}")
+                print(f"\nevent:{event} \ndata:\n{json.dumps(payload, ensure_ascii=False)}")
                 assert not payload.get("error"), "对话执行失败"
                 messages.extend(
                     message for message in payload.get("messages") or []
@@ -334,6 +357,7 @@ async def test_deepseek_multiple_tool_calls(client, settings, tmp_path):
             model="deepseek-flash",
             temperature=1,
             api_key=key,
+            thinking_level="high",
         ),
         tools=tools,
         messages=[Message(
@@ -417,6 +441,7 @@ async def test_deepseek_tool_execution(client, settings, tmp_path):
             model="deepseek-flash",
             temperature=1,
             api_key=key,
+            thinking_level="high",
         ),
         tools=tools,
         messages=[Message(
@@ -446,7 +471,7 @@ async def test_deepseek_tool_execution(client, settings, tmp_path):
                 event, payload = await _read_event(lines)
                 if event == "heartbeat":
                     continue
-                print(f"\nevent:{event}\ndata:{json.dumps(payload, ensure_ascii=False)}")
+                print(f"\nevent:{event}\ndata:\n{json.dumps(payload, ensure_ascii=False)}")
 
                 current = LoopEvent.model_validate(payload)
                 assert not current.error, "工具调用执行失败"
@@ -479,7 +504,7 @@ async def test_deepseek_tool_execution(client, settings, tmp_path):
                 event, payload = await _read_event(lines)
                 if event == "heartbeat":
                     continue
-                print(f"\n2 event:{event}\ndata:{json.dumps(payload, ensure_ascii=False)}")
+                print(f"\n2 event:{event}\ndata:\n{json.dumps(payload, ensure_ascii=False)}")
                 loop_event = LoopEvent.model_validate(payload)
                 assert not loop_event.error, "工具结果提交失败"
                 for message in loop_event.messages or []:
@@ -537,6 +562,7 @@ async def test_openai_two_tools_execution(client, settings, tmp_path):
             model="deepseek-flash",
             temperature=1,
             api_key=key,
+            thinking_level="high",
         ),
         tools=tools,
         messages=[Message(

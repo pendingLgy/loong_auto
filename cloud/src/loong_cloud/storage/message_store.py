@@ -1,4 +1,5 @@
 """消息与会话上下文持久化。"""
+import json
 import time
 from typing import List
 
@@ -112,33 +113,46 @@ class MessageStore:
                 if total and total > 0:
                     continue
 
-                message_request.created = message_request.created if message_request.created else int(time.time())
-                message = message_request
-                serialized_message = message.model_dump(mode="json")
+                message = message_request.model_copy(deep=True)
+                message.provider = message.provider or llm.provider
+                message.created = message_request.created or int(time.time())
 
                 add_session_message.append(message)
 
                 tool_detail_json = tool_detail.model_dump(mode="json",) if tool_detail else {}
+
+                tool_calls = (
+                    json.dumps(
+                        [
+                            tc.model_dump(mode="json") if hasattr(tc, "model_dump") else dict(tc)
+                            for tc in message.tool_calls
+                        ],
+                        ensure_ascii=False,
+                    )
+                    if message.tool_calls
+                    else None
+                ),
 
                 value = {
                     "id": next_id(),
                     "tenant_id": tenant_id,
                     "user_id": user_id,
                     "session_id": session_id,
+                    "provider": llm.provider,
                     "model": llm.model,
                     "parent_message_id": parent_message_id,
-                    "message_id": message_request.id,
-                    "created": message_request.created,
-                    "role": serialized_message["role"],
-                    "raw": serialized_message["raw"],
-                    "finish_reason": message_request.finish_reason,
-                    "status": serialized_message["status"],
-                    "input_tokens": message_request.input_tokens,
-                    "output_tokens": message_request.output_tokens,
-                    "total_tokens": message_request.total_tokens,
-                    "content": message_request.content,
-                    "tool_calls": serialized_message["tool_calls"] or None,
-                    "tool_call_id": message_request.tool_call_id,
+                    "message_id": message.id,
+                    "created": message.created,
+                    "role": message.role,
+                    "raw": message.raw,
+                    "finish_reason": message.finish_reason,
+                    "status": message.status,
+                    "input_tokens": message.input_tokens,
+                    "output_tokens": message.output_tokens,
+                    "total_tokens": message.total_tokens,
+                    "content": message.content,
+                    "tool_calls": tool_calls,
+                    "tool_call_id": message.tool_call_id,
                     "tool_call_messages": tool_detail_json.get("tool_call_messages",None),
                     "remote_tool_calls": tool_detail_json.get("remote_tool_calls",None),
                     "created_at": utcnow(),
