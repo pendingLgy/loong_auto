@@ -32,6 +32,7 @@ _VALID_EFFORT_LEVELS = {"default", "none", "low", "medium", "high", "xhigh", "ma
 
 
 class ClaudeCodeAdapter(ModelAdapter):
+
     def _prepare(
         self, request: ModelRequest, config: ModelConfig | None = None
     ) -> tuple[dict[str, Any], dict[str, str]]:
@@ -53,60 +54,58 @@ class ClaudeCodeAdapter(ModelAdapter):
 
             if message.role == GlobalMessageRole.USER:
                 messages.append({"role": "user", "content": message.content})
+                continue
 
-            elif message.role == GlobalMessageRole.ASSISTANT:
-
-                blocks: list[dict[str, Any]] = []
-
-                # 多轮对话/工具调用恢复时，原样还原 thinking + signature 块
+            provider = message.provider
+            if provider == "anthropic":
                 raw_data = message.raw if isinstance(message.raw, dict) else {}
-                thinking_blocks = raw_data.get("thinking_blocks") or []
-                for tb in thinking_blocks:
-                    if tb.get("thinking") and tb.get("signature"):
-                        blocks.append(
-                            {
+                if message.role == GlobalMessageRole.ASSISTANT:
+
+                    if message.status == GlobalMessageStatus.THINKING_END:
+                        thinking_blocks = raw_data.get("thinking_blocks") or []
+                        for thinking in thinking_blocks:
+                            messages.append({
                                 "type": "thinking",
-                                "thinking": tb["thinking"],
-                                "signature": tb["signature"],
-                            }
+                                "thinking": thinking["thinking"],
+                                "signature": thinking["signature"],
+                            })
+
+                    elif message.status == GlobalMessageStatus.TOOL_CALLING:
+                        for call in message.tool_calls or []:
+                            args = call.arguments
+                            messages.append(
+                                {
+                                    "type": "tool_use",
+                                    "id": call.id,
+                                    "name": call.name,
+                                    "input": args or {},
+                                }
+                            )
+                    elif message.status == GlobalMessageStatus.STOP:
+                        messages.append(
+                            {"role": "assistant", "content": message.content}
                         )
 
-                if message.content:
-                    blocks.append({"type": "text", "text": message.content})
+                elif message.role == GlobalMessageRole.TOOL:
+                    tool_result_block = {
+                        "type": "tool_result",
+                        "tool_use_id": message.tool_call_id,
+                        "content": message.content,
+                    }
 
-                for call in message.tool_calls or []:
-                    args = call.arguments
-                    if isinstance(args, str):
-                        args = json.loads(args) if args.strip() else {}
-                    blocks.append(
-                        {
-                            "type": "tool_use",
-                            "id": call.id,
-                            "name": call.name,
-                            "input": args or {},
-                        }
+                    messages.append(tool_result_block)
+
+            # adapter other provider
+            else:
+
+                if message.role == GlobalMessageRole.ASSISTANT:
+                    messages.append(
+                        {"role": "assistant", "content": message.content}
                     )
-                if blocks:
-                    messages.append({"role": "assistant", "content": blocks})
 
-            elif message.role == GlobalMessageRole.TOOL:
-                tool_result_block = {
-                    "type": "tool_result",
-                    "tool_use_id": message.tool_call_id,
-                    "content": (
-                        message.content
-                        if isinstance(message.content, str)
-                        else json.dumps(message.content, ensure_ascii=False)
-                    ),
-                }
-                if (
-                    messages
-                    and messages[-1]["role"] == "user"
-                    and isinstance(messages[-1]["content"], list)
-                ):
-                    messages[-1]["content"].append(tool_result_block)
-                else:
-                    messages.append({"role": "user", "content": [tool_result_block]})
+                elif message.role == GlobalMessageRole.TOOL:
+                    messages.append({"role": "user", "content": message.content})
+
 
         body: dict[str, Any] = {
             "model": config.model,
@@ -158,10 +157,10 @@ class ClaudeCodeAdapter(ModelAdapter):
                        model: str,
                        request: ModelRequest,
                        response_id: str,
-                       last_created: int,
-                       thinking_end_flag: dict[str, Any],
+                       last_created: int
                        ) -> List[Message] | None:
 
+        provider = "anthropic"
         event = data.get("type")
         parent_message_id = request.parent_message_id
 
@@ -175,7 +174,8 @@ class ClaudeCodeAdapter(ModelAdapter):
             return [Message(
                 id=response_id,
                 parent_message_id=parent_message_id,
-                created=last_created,
+                created=created-1,
+                provider=provider,
                 model=model,
                 role=GlobalMessageRole.ASSISTANT,
                 status=GlobalMessageStatus.START,
@@ -203,6 +203,7 @@ class ClaudeCodeAdapter(ModelAdapter):
                     id=thinking_id,
                     parent_message_id=parent_message_id or response_id,
                     created=created,
+                    provider=provider,
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.THINKING_START,
@@ -236,6 +237,7 @@ class ClaudeCodeAdapter(ModelAdapter):
                     id=response_id,
                     parent_message_id=parent_message_id,
                     created=created,
+                    provider=provider,
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.MESSAGE_START,
@@ -264,6 +266,7 @@ class ClaudeCodeAdapter(ModelAdapter):
                         id=block_state["id"],
                         parent_message_id=parent_message_id or response_id,
                         created=created,
+                        provider=provider,
                         model=model,
                         role=GlobalMessageRole.ASSISTANT,
                         status=GlobalMessageStatus.THINKING_ITEM_DELTA,
@@ -280,6 +283,7 @@ class ClaudeCodeAdapter(ModelAdapter):
                         id=block_state["id"],
                         parent_message_id=parent_message_id or response_id,
                         created=created,
+                        provider=provider,
                         model=model,
                         role=GlobalMessageRole.ASSISTANT,
                         status=GlobalMessageStatus.THINKING_ITEM_END,
@@ -303,6 +307,7 @@ class ClaudeCodeAdapter(ModelAdapter):
                     id=response_id,
                     parent_message_id=parent_message_id,
                     created=created,
+                    provider=provider,
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.MESSAGE_DELTA,
@@ -320,7 +325,7 @@ class ClaudeCodeAdapter(ModelAdapter):
             category = block_state.get("category")
 
             if category == "thinking":
-                full_thinking = "\n".join(block_state["parts"])
+                full_thinking = "".join(block_state["parts"])
                 completed_thinking_blocks.append(
                     {
                         "thinking": full_thinking,
@@ -332,12 +337,15 @@ class ClaudeCodeAdapter(ModelAdapter):
                     id=block_state["id"],
                     parent_message_id=parent_message_id or response_id,
                     created=created,
+                    provider=provider,
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.THINKING_END,
                     finish_reason=event,
                     content=full_thinking,
-                    raw={"thinking_blocks": completed_thinking_blocks},
+                    raw={
+                        "thinking_blocks": completed_thinking_blocks
+                    },
                 )
 
                 return [thinking_item_end]
@@ -365,6 +373,7 @@ class ClaudeCodeAdapter(ModelAdapter):
                     id=response_id,
                     parent_message_id=parent_message_id,
                     created=last_created,
+                    provider=provider,
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.MESSAGE_END,
@@ -391,13 +400,15 @@ class ClaudeCodeAdapter(ModelAdapter):
                 ),
             }
 
+            final_created = created + len(active_blocks)
             if stop_reason == 'end_turn':
                 merge_text = "".join(text)
 
                 return [Message(
                     id=response_id,
                     parent_message_id=parent_message_id,
-                    created=last_created,
+                    created=final_created,
+                    provider=provider,
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.STOP,
@@ -420,7 +431,8 @@ class ClaudeCodeAdapter(ModelAdapter):
                 return [Message(
                     id=uuid_str(),
                     parent_message_id=parent_message_id or response_id,
-                    created=created,
+                    created=final_created,
+                    provider=provider,
                     model=model,
                     role=GlobalMessageRole.ASSISTANT,
                     status=GlobalMessageStatus.TOOL_CALLING,
@@ -448,7 +460,6 @@ class ClaudeCodeAdapter(ModelAdapter):
 
         response_id = uuid_str()
         last_created = int(time.time())
-        thinking_end_flag = {}
 
         try:
             async with aclosing(self._stream_post("messages", body, headers)) as events:
@@ -473,8 +484,7 @@ class ClaudeCodeAdapter(ModelAdapter):
                                         model=config_model,
                                         request=request,
                                         response_id=response_id,
-                                        last_created=last_created,
-                                        thinking_end_flag=thinking_end_flag)
+                                        last_created=last_created)
 
                     if messages:
                         for message in message:

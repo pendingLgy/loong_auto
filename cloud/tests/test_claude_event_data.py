@@ -194,7 +194,6 @@ data: {"type":"message_stop"            }
 
     response_id = uuid_str()
     last_created = int(time.time())
-    thinking_end_flag = {}
 
     for data in event_data:
         messages = ClaudeCodeAdapter._handler_event(data=data,
@@ -205,10 +204,8 @@ data: {"type":"message_stop"            }
                                         model=config_model,
                                         request=request,
                                         response_id=response_id,
-                                        last_created=last_created,
-                                        thinking_end_flag=thinking_end_flag)
+                                        last_created=last_created)
 
-        last_created += 1
         if messages:
             for message in messages:
                 print(f"\nevent:{message.status}\n{message.model_dump_json(ensure_ascii=False)}")
@@ -349,7 +346,6 @@ data: {"type":"message_stop"         }
 
     response_id = uuid_str()
     last_created = int(time.time())
-    thinking_end_flag = {}
 
     for data in event_data:
         messages = ClaudeCodeAdapter._handler_event(data=data,
@@ -360,9 +356,7 @@ data: {"type":"message_stop"         }
                                         model=config_model,
                                         request=request,
                                         response_id=response_id,
-                                        last_created=last_created,
-                                        thinking_end_flag=thinking_end_flag)
-        last_created += 1
+                                        last_created=last_created)
         if messages:
             for message in messages:
                 print(f"\nevent:{message.status}\n{message.model_dump_json(ensure_ascii=False)}")
@@ -450,7 +444,6 @@ data: {"type":"message_stop"         }
 
     response_id = uuid_str()
     last_created = int(time.time())
-    thinking_end_flag = {}
 
     for data in event_data:
         messages = ClaudeCodeAdapter._handler_event(data=data,
@@ -461,9 +454,7 @@ data: {"type":"message_stop"         }
                                         model=config_model,
                                         request=request,
                                         response_id=response_id,
-                                        last_created=last_created,
-                                        thinking_end_flag=thinking_end_flag)
-        last_created += 1
+                                        last_created=last_created)
         if messages:
             for message in messages:
                 print(f"\nevent:{message.status}\n{message.model_dump_json(ensure_ascii=False)}")
