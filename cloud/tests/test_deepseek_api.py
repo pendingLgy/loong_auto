@@ -517,7 +517,7 @@ async def test_deepseek_tool_execution(client, settings, tmp_path):
         finally:
             await response.aclose()
 
-async def test_openai_two_tools_execution(client, settings, tmp_path):
+async def test_deepseek_two_tools_execution(client, settings, tmp_path):
     """同一轮工具调用中并行调用两个工具，提交两条结果后返回最终回答。"""
     key = settings("DEEPSEEK_API_KEY")
     if not key:

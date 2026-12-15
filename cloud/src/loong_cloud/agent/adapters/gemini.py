@@ -519,7 +519,7 @@ class GeminiAdapter(ModelAdapter):
         response_id = uuid_str()
         first_created = int(time.time())
 
-        # print(f"msg:\n{json.dumps(body, ensure_ascii=False)}")
+        # print(f"gemini_msg:\n{json.dumps(body, ensure_ascii=False)}")
 
         try:
             async with aclosing(self._stream_post("v1beta/interactions", body, headers)) as events:

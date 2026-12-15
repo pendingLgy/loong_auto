@@ -148,12 +148,9 @@ class OpenAIAdapter(ModelAdapter):
 
             else:
 
-                # openai assistant response message required output.id
-                # but not openai response message can not get output.id
-                # so covert to user message for adapter
                 if message.role == GlobalMessageRole.ASSISTANT.value:
                     messages.append({
-                        "role": GlobalMessageRole.USER,
+                        "role": GlobalMessageRole.ASSISTANT,
                         "type": "message",
                         "content": [{"type": "input_text", "text": message.content}],
                     })
@@ -509,7 +506,7 @@ class OpenAIAdapter(ModelAdapter):
         response_id = uuid_str()
         first_created = int(time.time())
 
-        # print(f"msg:\n{json.dumps(body,ensure_ascii=False)}")
+        # print(f"openai_msg:\n{json.dumps(body,ensure_ascii=False)}")
 
         try:
             async with aclosing(self._stream_post("v1/responses", body, headers)) as events:

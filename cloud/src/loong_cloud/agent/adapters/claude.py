@@ -480,7 +480,7 @@ class ClaudeCodeAdapter(ModelAdapter):
         response_id = uuid_str()
         first_created = int(time.time())
 
-        # print(f"msg:\n{json.dumps(body, ensure_ascii=False)}")
+        # print(f"anthropic_msg:\n{json.dumps(body, ensure_ascii=False)}")
 
         try:
             async with aclosing(self._stream_post("v1/messages", body, headers)) as events:
