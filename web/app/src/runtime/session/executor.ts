@@ -99,50 +99,6 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
   };
 
 
-  /** 保存工具调用事件：一个事件只落一行消息，原样保存三个工具字段。 */
-  const saveToolCallMessages = (sessionId: string, event: LoopEvent) => {
-    const message = event.messages?.[0];
-    if (!message) return;
-
-    const id = message.id ?? newId("tool")
-
-    const list = getMessages(sessionId);
-    const existing = list.find((item) => item.message_id === id);
-
-    const fields = {
-      message_id: id,
-      parent_message_id: message.parent_message_id ?? null,
-      model: message.model ?? null,
-      created: message.created ?? Math.floor(Date.now() / 1000),
-      finish_reason: message.finish_reason ?? "tool_calls",
-      status: message.status ?? MessageStatus.TOOL_CALLING,
-      content: message.content ?? "",
-      tool_calls: (event.tool_calls
-        ?? message.tool_calls
-        ?? null) as ToolCall[] | null,
-      tool_call_messages: (event.tool_call_messages
-        ?? null) as unknown as LocalChatMessage[] | null,
-      remote_tool_calls: (event.remote_tool_calls
-        ?? null) as ToolCall[] | null,
-      tool_call_id: message.tool_call_id ?? null,
-      history: true,
-      streaming: false,
-    };
-
-    if (existing) {
-      Object.assign(existing, fields);
-    } else {
-      list.push({
-        id,
-        session_id: sessionId,
-        role: message.role ?? MessageRoles.ASSISTANT,
-        ...fields,
-      });
-    }
-
-    saveMessages(sessionId);
-  };
-
   const hasWork = () => queues.size > 0 || busySessions.size > 0;
 
   const clearIdleTimer = (current: Connection) => {
@@ -209,7 +165,27 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       if (count >= MAX_SUBMIT_ATTEMPTS) {
         queues.delete(pending.message_id);
         attempts.delete(pending.message_id);
+
+        const chat_msg:LoopChatMessage = {
+          id: newId(""),
+          model: pending.model,
+          created: Math.floor(Date.now() / 1000),
+          role: MessageRoles.ASSISTANT,
+          status: MessageStatus.ERROR,
+          content: errorMessage(reason),
+        }
+
+        const payload: LoopEvent = {
+          session_id: pending.session_id,
+          error: true,
+          last_message_event: MessageStatus.ERROR,
+          messages:[chat_msg]
+        }
+
+        appendErrorEvent(payload)
+        publish_listener(pending.session_id)
       }
+
       persistQueue();
       busySessions.delete(pending.session_id);
       report(reason);
@@ -303,7 +279,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       role: MessageRoles.ASSISTANT,
       content: message.content ?? "",
       history: false,
-      streaming: true,
+      streaming: false,
     });
 
     saveMessages(sessionId);
@@ -374,6 +350,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     if (existing) {
       existing.content = end_flag ? content : existing.content + content;
       Object.assign(existing, fields);
+      parent_msg.content = existing.content
     } else {
       list.push({
         id: message.id,
@@ -384,6 +361,8 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
         role: MessageRoles.ASSISTANT,
         content,
       } as LocalChatMessage);
+
+      parent_msg.content = content
     }
 
     saveMessages(sessionId);
@@ -398,7 +377,6 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     const sessionId = payload.session_id;
     const type = payload.last_message_event;
     const message: LoopChatMessage = payload.messages[0]
-
     const end_flag = type === MessageStatus.MESSAGE_END
 
     const fields = {
@@ -418,6 +396,10 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     const existing = list.find((item) => item.id === message.id);
 
     if (existing) {
+      if (type == MessageStatus.MESSAGE_START) {
+        existing.content = ""
+      }
+
       existing.content = end_flag ? content : existing.content + content;
       Object.assign(existing, fields);
     } else {
