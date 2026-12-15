@@ -118,16 +118,19 @@ export function StreamingAssistantMessage(props: StreamingAssistantMessageProps)
       .join("、")
     : undefined;
 
+  const thinkingMessages = () =>
+    props.thinkingMessages?.filter(m => m.content && m.content.length > 0)?.map((message) => ({
+      id: String(message.id ?? message.message_id ?? ""),
+      content: message.content,
+      created: message.created,
+    }))
+
   return (
     <div class="flex w-full min-w-0 flex-col">
       <ChatToolList
         currentTool={currentTool()}
         tools={tools()}
-        thinkingMessages={props.thinkingMessages?.map((message) => ({
-          id: String(message.id ?? message.message_id ?? ""),
-          content: message.content,
-          created: message.created,
-        }))}
+        thinkingMessages={thinkingMessages()}
       />
       <ChatToolApproval
         tools={tools()}

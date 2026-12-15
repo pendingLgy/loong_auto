@@ -111,6 +111,20 @@ function createdTime(value: number | string | null | undefined): number {
 
 function ThinkingItem(props: {message: ChatThinkingMessage}) {
   const {t} = useUiI18n();
+
+  const [copied, setCopied] = createSignal(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => {
+    if (timer) clearTimeout(timer);
+  });
+
+  const copy = async () => {
+    if (!await copyText(props.message.content)) return;
+    setCopied(true);
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => setCopied(false), 1500);
+  };
+
   return (
     <details class="group/thinking-item">
       <summary class="flex cursor-pointer list-none select-none items-center gap-2 px-2 py-1.5 text-[12px] text-slate-500 outline-none transition focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-400 [&::-webkit-details-marker]:hidden">
@@ -118,8 +132,23 @@ function ThinkingItem(props: {message: ChatThinkingMessage}) {
         <span class="min-w-0 truncate">{t("chat.thinking", "思考过程")}</span>
         <SummaryArrow class="h-4 w-4 group-open/thinking-item:rotate-90" />
       </summary>
-      <div class="mb-2 max-h-[30vh] overflow-auto rounded-md bg-amber-50/70 p-2 text-[11px] leading-5 text-slate-700 dark:bg-amber-500/10 dark:text-slate-200">
-        <pre class="m-0 whitespace-pre-wrap break-words font-mono">{props.message.content}</pre>
+
+      <div class="relative">
+        <button
+          type="button"
+          onClick={copy}
+          aria-label={copied() ? t("chat.copied", "已复制") : t("chat.copyToolContent", "复制工具内容")}
+          title={copied() ? t("chat.copied", "已复制") : t("chat.copyToolContent", "复制工具内容")}
+          class="absolute right-2 top-2 z-10 grid h-6 w-6 place-items-center rounded bg-white/90 text-slate-400 outline-none transition hover:text-slate-600 focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:bg-slate-900/90 dark:text-slate-500 dark:hover:text-slate-300"
+        >
+          {copied()
+            ? <CheckIcon class="h-3.5 w-3.5 text-emerald-500"/>
+            : <CopyIcon class="h-3.5 w-3.5"/>}
+        </button>
+        <div
+          class="mb-2 max-h-[30vh] overflow-auto rounded-md bg-amber-50/70 p-2 text-[11px] leading-5 text-slate-700 dark:bg-amber-500/10 dark:text-slate-200">
+          <pre class="m-0 whitespace-pre-wrap break-words font-mono">{props.message.content}</pre>
+        </div>
       </div>
     </details>
   );
