@@ -1,4 +1,3 @@
-
 from pydantic import BaseModel, Field, SecretStr
 
 from loong_contracts.agent.models import Message, ToolDefinition
@@ -12,6 +11,7 @@ class LLMParamRequest(BaseModel):
     url: str | None = Field(default=None, description="url")
     api_key: SecretStr | None = Field(default=None, repr=False, description="本次模型调用使用的 API 密钥")
     thinking_level: str | None = Field(default=None, description="推理强度")
+
 
 class AddMessageRequest(BaseModel):
     tenant_id: BigIntId | None = None

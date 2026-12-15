@@ -24,4 +24,3 @@ class RawMessageResponse(BaseModel):
     tool_call_messages: list[dict[str, Any]] | None = None
     remote_tool_calls: list[dict[str, Any]] | None = None
     created_at: datetime
-

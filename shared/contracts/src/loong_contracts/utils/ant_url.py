@@ -20,9 +20,11 @@ def _normalize_pattern(pattern: str) -> str:
 
 _UNESCAPED_WILDCARD_RE = re.compile(r"(?<!\\)[*?]")
 
+
 def has_wildcard(pattern: str) -> bool:
     """判断路径模式是否包含未转义的 Ant 通配符（* 或 ?）。"""
     return _UNESCAPED_WILDCARD_RE.search(pattern) is not None
+
 
 @lru_cache(maxsize=512)
 def compile_ant_pattern(pattern: str) -> re.Pattern[str]:
@@ -35,21 +37,11 @@ def compile_ant_pattern(pattern: str) -> re.Pattern[str]:
     question = "__ANT_QUESTION__"
 
     # "**/": 匹配 0 层或多层目录前缀，例如 "/**/foo" 可匹配 "/foo" 或 "/a/b/foo"
-    temp = (
-        normalized.replace("**/", double_star_slash)
-        .replace("**", double_star)
-        .replace("*", single_star)
-        .replace("?", question)
-    )
+    temp = normalized.replace("**/", double_star_slash).replace("**", double_star).replace("*", single_star).replace("?", question)
 
     escaped = re.escape(temp)
 
-    regex_str = (
-        escaped.replace(re.escape(double_star_slash), r"(?:[^/]+/)*")
-        .replace(re.escape(double_star), r".*")
-        .replace(re.escape(single_star), r"[^/]*")
-        .replace(re.escape(question), r"[^/]")
-    )
+    regex_str = escaped.replace(re.escape(double_star_slash), r"(?:[^/]+/)*").replace(re.escape(double_star), r".*").replace(re.escape(single_star), r"[^/]*").replace(re.escape(question), r"[^/]")
 
     return re.compile(f"^{regex_str}$")
 
@@ -75,9 +67,7 @@ class CompiledUrlMatcher:
                 exact_set.add(norm)
 
         self._exact_paths: frozenset[str] = frozenset(exact_set)
-        self._wildcard_patterns: tuple[re.Pattern[str], ...] = compile_ant_patterns(
-            wildcard_patterns
-        )
+        self._wildcard_patterns: tuple[re.Pattern[str], ...] = compile_ant_patterns(wildcard_patterns)
 
     def match(self, path: str) -> bool:
         """判断请求路径是否匹配任一精确规则或通配符规则。"""
@@ -110,14 +100,16 @@ def match_any_ant_path(patterns: Iterable[str], path: str) -> bool:
 
 
 if __name__ == "__main__":
-    matcher = CompiledUrlMatcher([
-        "/health",
-        "/health/info",
-        "/api/v1/auth/login",
-        "/api/v?/public/*",
-        "/static/**",
-        "/users/profile/*",
-    ])
+    matcher = CompiledUrlMatcher(
+        [
+            "/health",
+            "/health/info",
+            "/api/v1/auth/login",
+            "/api/v?/public/*",
+            "/static/**",
+            "/users/profile/*",
+        ]
+    )
 
     # 精确无通配符路径
     assert "/health" in matcher._exact_paths

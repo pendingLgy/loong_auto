@@ -1,4 +1,5 @@
 """HTTPX 云端 SDK：按调用传入令牌，禁止自动重试。"""
+
 from typing import TypeVar
 from urllib.parse import quote
 
@@ -24,7 +25,6 @@ from loong_contracts.response.workspace import WorkspaceResponse
 from pydantic import BaseModel, SecretStr, TypeAdapter
 
 T = TypeVar("T")
-
 
 
 def _wire(value):
@@ -65,10 +65,8 @@ class CloudClient:
     async def send(self, request, *, stream=False):
         return await self.http.send(request, stream=stream)
 
-    async def request(self, method: str, path: str, response_type: type[T], *, body=None,
-                      params=None, headers: httpx.Headers | dict[str, str] | list[tuple[str, str]] | None = None) -> T:
-        request = self.build_request(method, path,
-                                     json=_wire(body) if body is not None else None, params=params, headers=headers)
+    async def request(self, method: str, path: str, response_type: type[T], *, body=None, params=None, headers: httpx.Headers | dict[str, str] | list[tuple[str, str]] | None = None) -> T:
+        request = self.build_request(method, path, json=_wire(body) if body is not None else None, params=params, headers=headers)
         response = await self.send(request)
         response.raise_for_status()
         data = response.json()
@@ -80,12 +78,7 @@ class CloudClient:
         发送 SSE 流式请求，返回打开的 httpx.Response 对象。
         【注意】关闭连接的责任完全交由调用方（在消费完流或发生异常后调用 response.aclose()）。
         """
-        request = self.build_request(
-            method,
-            path,
-            headers={"Accept": "text/event-stream"},
-            json=_wire(body) if body else None
-        )
+        request = self.build_request(method, path, headers={"Accept": "text/event-stream"}, json=_wire(body) if body else None)
         response = await self.send(request, stream=True)
         try:
             response.raise_for_status()
@@ -100,7 +93,7 @@ class CloudClient:
 
 class AuthAPI:
     def __init__(self, client, prefix: str = ""):
-        self.client:CloudClient = client
+        self.client: CloudClient = client
         self.prefix = prefix
 
     async def login(self, body: LoginRequest):
@@ -121,7 +114,7 @@ class AuthAPI:
 
 class MessagesAPI:
     def __init__(self, client, prefix: str = ""):
-        self.client:CloudClient = client
+        self.client: CloudClient = client
         self.prefix = prefix
 
     async def complete(self, client_id: str, session_id: str, body: AddMessageRequest):
@@ -152,14 +145,12 @@ class MessagesAPI:
 
 class EventsAPI:
     def __init__(self, client: CloudClient, prefix: str = ""):
-        self.client:CloudClient = client
+        self.client: CloudClient = client
         self.prefix = prefix
 
     async def subscribe(self, client_id: str) -> httpx.Response:
         """返回事件订阅的 SSE 响应对象，由调用方管理生命周期。"""
-        return await self.client.stream_response(
-            "GET", f"{self.prefix}/api/events/chat/{_segment(client_id)}/sse"
-        )
+        return await self.client.stream_response("GET", f"{self.prefix}/api/events/chat/{_segment(client_id)}/sse")
 
     async def submit(
         self,
@@ -181,7 +172,7 @@ class EventsAPI:
 
 class WorkspacesAPI:
     def __init__(self, client, prefix: str = ""):
-        self.client:CloudClient = client
+        self.client: CloudClient = client
         self.prefix = prefix
 
     async def list(self, *, page: int = 1, page_size: int = 20):
@@ -193,30 +184,21 @@ class WorkspacesAPI:
         )
 
     async def create(self, body: CreateWorkingDirectoryRequest) -> BaseResponse[WorkspaceResponse]:
-        return await self.client.request(
-            "POST", f"{self.prefix}/api/workspace", BaseResponse[WorkspaceResponse], body=body
-        )
+        return await self.client.request("POST", f"{self.prefix}/api/workspace", BaseResponse[WorkspaceResponse], body=body)
 
     async def get(self, workspace_id: int):
-        return await self.client.request(
-            "GET", f"{self.prefix}/api/workspace/{workspace_id}", BaseResponse[WorkspaceResponse]
-        )
+        return await self.client.request("GET", f"{self.prefix}/api/workspace/{workspace_id}", BaseResponse[WorkspaceResponse])
 
-    async def update(self, workspace_id: int,
-                     body: UpdateWorkingDirectoryRequest) -> BaseResponse[WorkspaceResponse]:
-        return await self.client.request(
-            "PUT", f"{self.prefix}/api/workspace/{workspace_id}", BaseResponse[WorkspaceResponse], body=body
-        )
+    async def update(self, workspace_id: int, body: UpdateWorkingDirectoryRequest) -> BaseResponse[WorkspaceResponse]:
+        return await self.client.request("PUT", f"{self.prefix}/api/workspace/{workspace_id}", BaseResponse[WorkspaceResponse], body=body)
 
     async def delete(self, workspace_id: int):
-        return await self.client.request(
-            "DELETE", f"{self.prefix}/api/workspace/{workspace_id}", BaseResponse[dict]
-        )
+        return await self.client.request("DELETE", f"{self.prefix}/api/workspace/{workspace_id}", BaseResponse[dict])
 
 
 class SessionsAPI:
     def __init__(self, client, prefix: str = ""):
-        self.client:CloudClient = client
+        self.client: CloudClient = client
         self.prefix = prefix
 
     async def list(self, *, workspace_id: int, page: int = 1, page_size: int = 20):
@@ -231,9 +213,7 @@ class SessionsAPI:
         )
 
     async def create(self, body: CreateSessionRequest):
-        return await self.client.request(
-            "POST", f"{self.prefix}/api/sessions", BaseResponse[SessionSimpleResponse], body=body
-        )
+        return await self.client.request("POST", f"{self.prefix}/api/sessions", BaseResponse[SessionSimpleResponse], body=body)
 
     async def get(self, session_id: str, workspace_id: int):
         request_params = {"workspace_id": workspace_id}
@@ -256,11 +236,9 @@ class SessionsAPI:
 
 class SupplierAPI:
     def __init__(self, client, prefix: str = ""):
-        self.client:CloudClient = client
+        self.client: CloudClient = client
         self.prefix = prefix
 
     async def get(self) -> BaseResponse[SupplierResponse]:
         """获取按 view 过滤后的模型供应商目录。"""
-        return await self.client.request(
-            "GET", f"{self.prefix}/api/supplier", BaseResponse[SupplierResponse]
-        )
+        return await self.client.request("GET", f"{self.prefix}/api/supplier", BaseResponse[SupplierResponse])

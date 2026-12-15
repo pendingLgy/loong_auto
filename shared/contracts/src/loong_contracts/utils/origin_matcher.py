@@ -23,10 +23,7 @@ def _compile_origin_pattern(pattern: str) -> re.Pattern[str]:
 
     temp = pattern.replace("*", star_token).replace("?", question_token)
     escaped = re.escape(temp)
-    regex_body = (
-        escaped.replace(re.escape(star_token), r".*")
-        .replace(re.escape(question_token), r".")
-    )
+    regex_body = escaped.replace(re.escape(star_token), r".*").replace(re.escape(question_token), r".")
     return re.compile(f"^{regex_body}$")
 
 
@@ -35,9 +32,7 @@ class OriginMatcher:
 
     def __init__(self, patterns: Iterable[str], allow_all: bool = False) -> None:
         self.patterns: tuple[str, ...] = tuple(patterns)
-        self.allow_all: bool = allow_all or any(
-            p.strip() in _ALLOW_ALL_ORIGIN_TOKENS for p in self.patterns
-        )
+        self.allow_all: bool = allow_all or any(p.strip() in _ALLOW_ALL_ORIGIN_TOKENS for p in self.patterns)
 
         exact_set: set[str] = set()
         wildcard_regexes: list[re.Pattern[str]] = []
@@ -73,14 +68,15 @@ class OriginMatcher:
         return any(regex.match(norm) is not None for regex in self._wildcard_regexes)
 
 
-
 if __name__ == "__main__":
     # 1. 精确 Origin + 尾部斜杠/大小写规范化 + 子域通配符
-    matcher = OriginMatcher([
-        "https://app.loong-cloud.example.com/",
-        "http://localhost:5173",
-        "https://*.staging.example.com",
-    ])
+    matcher = OriginMatcher(
+        [
+            "https://app.loong-cloud.example.com/",
+            "http://localhost:5173",
+            "https://*.staging.example.com",
+        ]
+    )
     assert matcher.match("https://app.loong-cloud.example.com") is True
     assert matcher.match("https://app.loong-cloud.example.com/") is True
     assert matcher.match("HTTPS://APP.LOONG-CLOUD.EXAMPLE.COM") is True

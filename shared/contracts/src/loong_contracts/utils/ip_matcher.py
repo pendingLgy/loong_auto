@@ -18,9 +18,7 @@ class IpMatcher:
 
     def __init__(self, patterns: Iterable[str], allow_all: bool = False) -> None:
         self.patterns: tuple[str, ...] = tuple(patterns)
-        self.allow_all: bool = allow_all or any(
-            p.strip() in _ALLOW_ALL_IP_TOKENS for p in self.patterns
-        )
+        self.allow_all: bool = allow_all or any(p.strip() in _ALLOW_ALL_IP_TOKENS for p in self.patterns)
 
         networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
         wildcard_regexes: list[re.Pattern[str]] = []
@@ -34,9 +32,7 @@ class IpMatcher:
                 if _is_localhost_token(item):
                     networks.extend(_LOCALHOST_NETWORKS)
                 elif "*" in item or "?" in item:
-                    regex_body = (
-                        re.escape(item).replace(r"\*", r"[^.]*").replace(r"\?", r"[^.]")
-                    )
+                    regex_body = re.escape(item).replace(r"\*", r"[^.]*").replace(r"\?", r"[^.]")
                     wildcard_regexes.append(re.compile(f"^{regex_body}$"))
                 else:
                     networks.append(ipaddress.ip_network(item, strict=False))
@@ -54,11 +50,7 @@ class IpMatcher:
         clean_ip = ip_str.strip()
         if _is_localhost_token(clean_ip):
             target_addrs = (ipaddress.ip_address("127.0.0.1"), ipaddress.ip_address("::1"))
-            return any(
-                addr.version == net.version and addr in net
-                for addr in target_addrs
-                for net in self._networks
-            )
+            return any(addr.version == net.version and addr in net for addr in target_addrs for net in self._networks)
 
         try:
             addr = ipaddress.ip_address(clean_ip)
@@ -70,7 +62,6 @@ class IpMatcher:
                 return True
 
         return any(regex.match(clean_ip) is not None for regex in self._wildcard_regexes)
-
 
 
 if __name__ == "__main__":

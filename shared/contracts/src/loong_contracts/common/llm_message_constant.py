@@ -21,14 +21,12 @@ class GlobalMessageStatus(str, Enum):
     THINKING_START = "thinking.start"
     THINKING_ITEM_START = "thinking.item.start"
     THINKING_ITEM_DELTA = "thinking.item.delta"
-    THINKING_ITEM_END = "thinking.item.end" # return content is \n
+    THINKING_ITEM_END = "thinking.item.end"  # return content is \n
     THINKING_END = "thinking.end"  # return completed thinking content
 
-    TOOL_CALLING = "tool_calling" # return completed tool data
+    TOOL_CALLING = "tool_calling"  # return completed tool data
     TOOL_CALLED = "tool_called"
 
     STOP = "stop"  # return usage data
-    ALL_MESSAGES = "all_messages" # return all message, not include usage data
+    ALL_MESSAGES = "all_messages"  # return all message, not include usage data
     ERROR = "error"
-
-

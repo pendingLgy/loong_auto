@@ -41,10 +41,12 @@ class Message(BaseModel):
     tool_calls: list[ToolCall] | None = Field(default=None)
     tool_call_id: str | None = None
 
+
 class ToolDetail(BaseModel):
     tool_call_messages: list[Message] | None = Field(default=None)
     tool_calls: list[ToolCall] | None = Field(default=None)
     remote_tool_calls: list[ToolCall] | None = Field(default=None)
+
 
 class ToolDefinition(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -92,5 +94,4 @@ class LoopEvent(BaseModel):
     time: str | None = Field(default=utcnow().isoformat(), description="isoformat 时间")
 
     def to_sse(self) -> str:
-        return f"event: {self.last_message_event.value}\ndata: {self.model_dump_json(exclude_none=True,ensure_ascii=False)}\n\n"
-
+        return f"event: {self.last_message_event.value}\ndata: {self.model_dump_json(exclude_none=True, ensure_ascii=False)}\n\n"

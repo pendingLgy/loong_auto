@@ -1,4 +1,5 @@
 """独立于云端实现的对话响应与 SSE 契约。"""
+
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -27,8 +28,6 @@ class MessageResponse(BaseModel):
     total_tokens: int | None = 0
     tool_calls: list[ToolCallResponse] | None = Field(default_factory=list)
     tool_call_id: str | None = None
-
-
 
 
 class ConnectionEventResponse(BaseModel):

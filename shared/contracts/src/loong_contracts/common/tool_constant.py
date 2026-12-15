@@ -9,6 +9,5 @@ class ToolTaskStatus(str, Enum):
 
 
 class GlobalToolCallStatus(str, Enum):
-
     SUCCESS = "success"
     FAIL = "fail"

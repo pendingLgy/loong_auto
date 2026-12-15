@@ -17,7 +17,7 @@ def _parse_to_int(v) -> int:
 BigIntId = Annotated[
     int,
     BeforeValidator(_parse_to_int),  # 1. 接收时：自动把 str/int 统一转为 int
-    PlainSerializer(lambda x: str(x), return_type=str)  # 2. 输出时：自动把 int 转为 str
+    PlainSerializer(lambda x: str(x), return_type=str),  # 2. 输出时：自动把 int 转为 str
 ]
 
 T = TypeVar("T")
