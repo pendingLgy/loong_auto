@@ -88,7 +88,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       created: Math.floor(Date.now() / 1000),
       role: MessageRoles.USER,
       finish_reason: null,
-      status: MessageStatus.MESSAGE_END,
+      status: MessageStatus.USER,
       content: pending.content,
       tool_calls: null,
       tool_call_id: null,
@@ -186,7 +186,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
           role: MessageRoles.USER,
           raw: null,
           finish_reason: null,
-          status: MessageStatus.MESSAGE_END,
+          status: MessageStatus.USER,
           input_tokens: 0,
           output_tokens: 0,
           total_tokens: 0,
@@ -709,6 +709,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       storage.saveQueue([]);
     },
     remove_session:(sessionId) => {
+      messages.delete(sessionId)
       storage.removeSession(sessionId)
     },
     subscribe: (sessionId: string,listener: () => void) => {

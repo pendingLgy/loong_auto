@@ -12,6 +12,8 @@ class GlobalMessageStatus(str, Enum):
     CONNECTED = "connected"
     HEARTBEAT = "heartbeat"
 
+    USER = "user"
+
     START = "start"
 
     MESSAGE_START = "message.start"

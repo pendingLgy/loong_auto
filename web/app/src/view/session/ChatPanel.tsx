@@ -238,6 +238,12 @@ export function ChatPanel(props: ChatPanelProps) {
           messageTime(left.created) - messageTime(right.created));
       // console.log(processed)
       setMessages(processed.map((message) => ({...message})));
+      if (page == 1){
+        const last_msg = processed[processed.length -1]
+        if (last_msg.role == MessageRoles.USER){
+          setWaitingSse(true)
+        }
+      }
 
       const nextPageSize = messageResponse.page_size ?? pageSize();
       const nextTotal = messageResponse.total ?? 0;

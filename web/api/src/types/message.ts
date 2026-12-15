@@ -69,6 +69,8 @@ export enum MessageStatus {
     CONNECTED = "connected",
     HEARTBEAT = "heartbeat",
 
+    USER = "user",
+
     START = "start",
 
     MESSAGE_START = "message.start",
