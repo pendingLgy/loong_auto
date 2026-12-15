@@ -5,7 +5,7 @@ from typing import Any
 
 from agent.adapters import OpenAIAdapter
 from config.config_model import ModelConfig
-from loong_contracts.agent.models import ModelRequest, Message, ToolDefinition
+from loong_contracts.agent.models import ModelRequest, ToolDefinition
 from loong_contracts.utils.uuid_util import uuid_str
 
 
@@ -27,7 +27,7 @@ def parse_sse_multiline(raw_text: str) -> list[dict[str, Any]]:
             continue
 
         # 2. 原样截取第一个 { 到最后一个 }，不做任何字符替换
-        json_str = frame[start: end + 1]
+        json_str = frame[start : end + 1]
 
         # 3. 直接用标准库解析（strict=False 允许存在未转义的换行符）
         parsed = json.loads(json_str, strict=False)
@@ -2515,22 +2515,24 @@ data: {"type":"response.completed","sequence_number":813,"response":{"input_tran
     first_created = int(time.time())
 
     for data in event_data:
-        message = OpenAIAdapter._handler_event(data=data,
-                                               text=text_parts,
-                                               active_blocks=active_blocks,
-                                               completed_tool_uses=completed_tool_uses,
-                                               completed_thinking_blocks=completed_thinking_blocks,
-                                               model=config_model,
-                                               request=request,
-                                               response_id=response_id,
-                                               first_created=first_created)
+        message = OpenAIAdapter._handler_event(
+            data=data,
+            text=text_parts,
+            active_blocks=active_blocks,
+            completed_tool_uses=completed_tool_uses,
+            completed_thinking_blocks=completed_thinking_blocks,
+            model=config_model,
+            request=request,
+            response_id=response_id,
+            first_created=first_created,
+        )
 
         if message:
             print(f"\nevent:{message.status}\n{message.model_dump_json(ensure_ascii=False)}")
 
 
 def test_openai_tools_message():
-    origin_data = r'''
+    origin_data = r"""
     event: response.created
 data: {"type":"response.created","sequence_number":0,"safety_buffering":false,"response":{"input_transformations":[],"id":"resp_030ac893642fd908016b1bcfe43b8c87d0bca10896750ae2a8","object":"response","created_at":1796984804,"completed_at":null,"status":"in_progress","background":false,"frequency_penalty":0.0,"presence_penalty":0.0,"moderation":null,"model":"gpt-6.2-astra","access_programs":{"cyber":"standard"},"previous_response_id":null,"instructions":"You are a helpful coding assistant.","output":[],"error":null,"incomplete_details":null,"tools":[{"type":"function","name":"get_weather","description":"Retrieves current weather for the given location.","parameters":{"type":"object","properties":{"location":{"type":"string","description":"City and country e.g. Bogotá, Colombia"},"units":{"type":"string","enum":["celsius","fahrenheit"],"description":"Units the temperature will be returned in."}},"required":["location","units"],"additionalProperties":false},"output_schema":null,"strict":true}],"tool_choice":"auto","parallel_tool_calls":true,"prompt_cache_key":"01a264a4-1156-7c67-8e0d-942a3a5d60ca","prompt_cache_retention":"24h","text":{"format":{"type":"text"},"verbosity":"medium"},"top_p":1.0,"top_logprobs":0,"temperature":1.0,"reasoning":{"effort":"high","context":"all_turns","summary":null,"mode":"standard"},"user":null,"usage":null,"tool_usage":{"image_gen":{"input_tokens":0,"output_tokens":0,"total_tokens":0,"input_tokens_details":{"text_tokens":0,"image_tokens":0},"output_tokens_details":{"image_tokens":0,"text_tokens":0}},"web_search":{"num_requests":0}},"safety_identifier":"user-MHMcxWJnPZGNsxZXLw5DvtDP","store":false,"metadata":{},"max_output_tokens":null,"max_tool_calls":null,"service_tier":"auto","truncation":"disabled","image":{"context_compression":"disabled"}}}
 
@@ -2584,7 +2586,7 @@ data: {"type":"response.metadata","sequence_number":16,"response_id":"resp_030ac
 
 event: response.completed
 data: {"type":"response.completed","sequence_number":17,"safety_buffering":false,"response":{"input_transformations":[],"id":"resp_030ac893642fd908016b1bcfe43b8c87d0bca10896750ae2a8","object":"response","created_at":1796984804,"completed_at":1796984805,"status":"completed","background":false,"frequency_penalty":0.0,"presence_penalty":0.0,"moderation":null,"model":"gpt-6.2-astra","access_programs":{"cyber":"standard"},"previous_response_id":null,"instructions":"You are a helpful coding assistant.","output":[{"type":"function_call","id":"fc_030ac893642fd908016b1bcfe5a4c087d0a322fb9f8891a98e","metadata":{"turn_id":"01a264a4-118f-75d9-8351-1669679b1ffa"},"internal_chat_message_metadata_passthrough":{"create_time":1796984805.6550715,"turn_id":"01a264a4-118f-75d9-8351-1669679b1ffa"},"call_id":"call_74522c06cffc48fb90c1732590f07a34","name":"get_weather","arguments":"{\"location\":\"深圳，中国\",\"units\":\"celsius\"}","status":"completed"}],"error":null,"incomplete_details":null,"tools":[{"type":"function","name":"get_weather","description":"Retrieves current weather for the given location.","parameters":{"type":"object","properties":{"location":{"type":"string","description":"City and country e.g. Bogotá, Colombia"},"units":{"type":"string","enum":["celsius","fahrenheit"],"description":"Units the temperature will be returned in."}},"required":["location","units"],"additionalProperties":false},"output_schema":null,"strict":true}],"tool_choice":"auto","parallel_tool_calls":true,"prompt_cache_key":"01a264a4-1156-7c67-8e0d-942a3a5d60ca","prompt_cache_retention":"24h","text":{"format":{"type":"text"},"verbosity":"medium"},"top_p":1.0,"top_logprobs":0,"temperature":1.0,"reasoning":{"effort":"high","context":"all_turns","summary":null,"mode":"standard"},"user":null,"usage":{"input_tokens":102,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":0,"cache_write_tokens_details":{"ttl_30m_tokens":0,"ttl_12h_tokens":0}},"output_tokens":24,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":126,"attribution":{"items":{"fc_030ac893642fd908016b1bcfe5a4c087d0a322fb9f8891a98e":{"input_tokens":2,"cached_tokens":0,"cache_write_tokens":0,"output_tokens":24},"msg_030ac893642fd908016b1bcfe43c3887d0a824959bcd6c3f2a":{"input_tokens":9,"cached_tokens":0,"cache_write_tokens":0,"output_tokens":0,"content":[{"input_tokens":9,"cached_tokens":0,"cache_write_tokens":0,"output_tokens":0}]}},"request_fields":{"instructions":{"input_tokens":11,"cached_tokens":0,"cache_write_tokens":0,"output_tokens":0},"tools":{"input_tokens":80,"cached_tokens":0,"cache_write_tokens":0,"output_tokens":0}}}},"tool_usage":{"image_gen":{"input_tokens":0,"output_tokens":0,"total_tokens":0,"input_tokens_details":{"text_tokens":0,"image_tokens":0},"output_tokens_details":{"image_tokens":0,"text_tokens":0}},"web_search":{"num_requests":0}},"safety_identifier":"user-MHMcxWJnPZGNsxZXLw5DvtDP","store":false,"metadata":{},"max_output_tokens":null,"max_tool_calls":null,"service_tier":"default","truncation":"disabled","image":{"context_compression":"disabled"}}}
-    '''
+    """
 
     event_data = parse_sse_multiline(origin_data)
 
@@ -2601,7 +2603,8 @@ data: {"type":"response.completed","sequence_number":17,"safety_buffering":false
                     "required": ["path"],
                 },
             ),
-        ])
+        ]
+    )
 
     config_model = config.model
 
@@ -2614,15 +2617,17 @@ data: {"type":"response.completed","sequence_number":17,"safety_buffering":false
     first_created = int(time.time())
 
     for data in event_data:
-        message = OpenAIAdapter._handler_event(data=data,
-                                               text=text_parts,
-                                               active_blocks=active_blocks,
-                                               completed_tool_uses=completed_tool_uses,
-                                               completed_thinking_blocks=completed_thinking_blocks,
-                                               model=config_model,
-                                               request=request,
-                                               response_id=response_id,
-                                               first_created=first_created)
+        message = OpenAIAdapter._handler_event(
+            data=data,
+            text=text_parts,
+            active_blocks=active_blocks,
+            completed_tool_uses=completed_tool_uses,
+            completed_thinking_blocks=completed_thinking_blocks,
+            model=config_model,
+            request=request,
+            response_id=response_id,
+            first_created=first_created,
+        )
 
         if message:
             print(f"\nevent:{message.status}\n{message.model_dump_json(ensure_ascii=False)}")

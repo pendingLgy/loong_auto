@@ -17,8 +17,7 @@ ENV_NESTED_DELIMITER = "__"
 class GlobalConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = Field(default="INFO",
-                                                                                description="日志level")
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = Field(default="INFO", description="日志level")
 
     log_dir: str | None = Field(default=None, description="日志文件目录；为空时只输出到 stderr")
 
@@ -56,7 +55,7 @@ def _apply_prefixed_values(data: dict[str, Any], values: dict[str, Any]) -> None
     for key in sorted(values, key=lambda name: (name.count(ENV_NESTED_DELIMITER), name)):
         if not key.startswith(ENV_PREFIX):
             continue
-        parts = key[len(ENV_PREFIX):].lower().split(ENV_NESTED_DELIMITER)
+        parts = key[len(ENV_PREFIX) :].lower().split(ENV_NESTED_DELIMITER)
         if any(not part for part in parts):
             raise ValueError("配置环境变量的字段路径不能为空")
         current = data
@@ -89,8 +88,7 @@ def load_global_config(path: str | Path) -> GlobalConfig:
     return GlobalConfig.model_validate(data)
 
 
-def loading_config(path: str | Path | None = None, *, include_environment: bool = True) -> dict[
-    str, Any]:
+def loading_config(path: str | Path | None = None, *, include_environment: bool = True) -> dict[str, Any]:
     """无 path 时仅读取环境；显式传入文件必须存在，支持 .env[.*] 和 YAML。"""
     values: dict[str, Any] = {}
     if path is not None:
@@ -102,15 +100,11 @@ def loading_config(path: str | Path | None = None, *, include_environment: bool 
 
             with file.open(encoding="utf-8") as stream:
                 content = yaml.safe_load(stream)
-            if content is not None and (
-                not isinstance(content, dict) or any(not isinstance(key, str) for key in content)
-            ):
+            if content is not None and (not isinstance(content, dict) or any(not isinstance(key, str) for key in content)):
                 raise ValueError("YAML 配置必须为字符串键组成的映射")
             values.update(content or {})
         elif file.name == ".env" or file.name.startswith(".env.") or file.suffix.lower() == ".env":
-            values.update(
-                {key: value for key, value in dotenv_values(file, interpolate=False).items()
-                 if value is not None})
+            values.update({key: value for key, value in dotenv_values(file, interpolate=False).items() if value is not None})
         else:
             raise ValueError("不支持的配置文件格式，仅支持 .env、.yaml、.yml")
     if include_environment:

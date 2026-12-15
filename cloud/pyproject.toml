@@ -51,3 +51,7 @@ select = ["E", "F", "I", "TID"]
 [tool.ruff.lint.flake8-tidy-imports]
 # 如需连 from .xxx import ... 这种相对导入也一并禁止，可设为 "all"
 ban-relative-imports = "all"
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["E501"]
+"**/src/loong_cloud/prompt/**" = ["E501"]

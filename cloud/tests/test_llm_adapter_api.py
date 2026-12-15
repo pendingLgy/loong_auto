@@ -5,16 +5,16 @@
 
 运行：python -m pytest cloud/tests/test_llm_adapter_api.py -v -s
 """
+
 import asyncio
 import json
 import time
 from uuid import uuid4
 
 import pytest
-
 from loong_cloud_client import CloudClient
-from loong_contracts.agent.models import Message, ToolDefinition, LoopEvent
-from loong_contracts.common.llm_message_constant import GlobalMessageStatus, GlobalMessageRole
+from loong_contracts.agent.models import LoopEvent, Message, ToolDefinition
+from loong_contracts.common.llm_message_constant import GlobalMessageRole, GlobalMessageStatus
 from loong_contracts.request.message import AddMessageRequest, LLMParamRequest
 from loong_contracts.request.session import CreateSessionRequest
 from loong_contracts.request.working_directory import CreateWorkingDirectoryRequest
@@ -61,6 +61,7 @@ async def _read_event(lines):
             data.append(line[5:].lstrip())
     raise AssertionError("SSE 连接在完整事件到达前关闭")
 
+
 async def deepseek_two_tools_execution(client, settings, client_id: str, body: AddMessageRequest):
     """同一轮工具调用中并行调用两个工具，提交两条结果后返回最终回答。"""
     key = settings("DEEPSEEK_API_KEY")
@@ -101,17 +102,18 @@ async def deepseek_two_tools_execution(client, settings, client_id: str, body: A
         thinking_level="high",
     )
 
-    body.messages.append(Message(
-        id=str(time.time_ns() // 1000),
-        role=GlobalMessageRole.USER,
-        content=(
-            "必须同时调用 read_file 和 get_client_info 两个工具："
-            "read_file 的 path 使用 hello.txt；get_client_info 无参数。"
-            "两个工具必须在同一轮调用，不要分轮，不要只调用其中一个。"
-            "收到两个结果后原样返回两个标记，不要省略。"
-        ),
-    ))
-
+    body.messages.append(
+        Message(
+            id=str(time.time_ns() // 1000),
+            role=GlobalMessageRole.USER,
+            content=(
+                "必须同时调用 read_file 和 get_client_info 两个工具："
+                "read_file 的 path 使用 hello.txt；get_client_info 无参数。"
+                "两个工具必须在同一轮调用，不要分轮，不要只调用其中一个。"
+                "收到两个结果后原样返回两个标记，不要省略。"
+            ),
+        )
+    )
 
     marker_a = "DEEPSEEK_TOOL_A_OK"
     marker_b = "DEEPSEEK_TOOL_B_OK"
@@ -157,7 +159,7 @@ async def deepseek_two_tools_execution(client, settings, client_id: str, body: A
                     status=GlobalMessageStatus.TOOL_CALLED,
                     tool_call_id=call.id,
                     content=tool_results[call.name],
-                    parent_message_id=tool_event.messages[-1].id
+                    parent_message_id=tool_event.messages[-1].id,
                 )
                 for index, call in enumerate(calls)
             ]
@@ -186,7 +188,8 @@ async def deepseek_two_tools_execution(client, settings, client_id: str, body: A
         finally:
             await response.aclose()
 
-async def claude_two_tools_execution(client, settings, client_id: str, body:AddMessageRequest):
+
+async def claude_two_tools_execution(client, settings, client_id: str, body: AddMessageRequest):
     """同一轮工具调用中并行调用两个工具，提交两条结果后返回最终回答。"""
     key = settings("ANTHROPIC_API_KEY")
     if not key:
@@ -196,13 +199,13 @@ async def claude_two_tools_execution(client, settings, client_id: str, body:AddM
 
     session_id = body.session_id
 
-    body.llm=LLMParamRequest(
-            provider="anthropic",
-            model="claude-fable-5-2",
-            temperature=1,
-            url="https://api.gptsapi.net",
-            api_key=key,
-        )
+    body.llm = LLMParamRequest(
+        provider="anthropic",
+        model="claude-fable-5-2",
+        temperature=1,
+        url="https://api.gptsapi.net",
+        api_key=key,
+    )
     body.tools = [
         ToolDefinition(
             name="read_file",
@@ -226,7 +229,8 @@ async def claude_two_tools_execution(client, settings, client_id: str, body:AddM
         ),
     ]
 
-    body.messages.append(Message(
+    body.messages.append(
+        Message(
             id=str(time.time_ns() // 1000),
             role=GlobalMessageRole.USER,
             content=(
@@ -235,7 +239,8 @@ async def claude_two_tools_execution(client, settings, client_id: str, body:AddM
                 "两个工具必须在同一轮调用，不要分轮，不要只调用其中一个。"
                 "收到两个结果后原样返回两个标记，不要省略。"
             ),
-        ))
+        )
+    )
 
     marker_a = "CLAUDE_TOOL_A_OK"
     marker_b = "CLAUDE_TOOL_B_OK"
@@ -306,7 +311,8 @@ async def claude_two_tools_execution(client, settings, client_id: str, body:AddM
         finally:
             await response.aclose()
 
-async def openai_two_tools_execution(client, settings, client_id:str, body:AddMessageRequest):
+
+async def openai_two_tools_execution(client, settings, client_id: str, body: AddMessageRequest):
     """同一轮工具调用中并行调用两个工具，提交两条结果后返回最终回答。"""
     key = settings("OPENAI_API_KEY")
     if not key:
@@ -345,17 +351,18 @@ async def openai_two_tools_execution(client, settings, client_id:str, body:AddMe
         url="https://api.gptsapi.net",
     )
 
-    body.messages.append(Message(
-        id=str(time.time_ns() // 1000),
-        role=GlobalMessageRole.USER,
-        content=(
-            "必须同时调用 read_file 和 get_client_info 两个工具："
-            "read_file 的 path 使用 hello.txt；get_client_info 无参数。"
-            "两个工具必须在同一轮调用，不要分轮，不要只调用其中一个。"
-            "收到两个结果后原样返回两个标记，不要省略。"
-        ),
-    ))
-
+    body.messages.append(
+        Message(
+            id=str(time.time_ns() // 1000),
+            role=GlobalMessageRole.USER,
+            content=(
+                "必须同时调用 read_file 和 get_client_info 两个工具："
+                "read_file 的 path 使用 hello.txt；get_client_info 无参数。"
+                "两个工具必须在同一轮调用，不要分轮，不要只调用其中一个。"
+                "收到两个结果后原样返回两个标记，不要省略。"
+            ),
+        )
+    )
 
     marker_a = "OPENAI_TOOL_A_OK"
     marker_b = "OPENAI_TOOL_B_OK"
@@ -402,7 +409,7 @@ async def openai_two_tools_execution(client, settings, client_id:str, body:AddMe
                     status=GlobalMessageStatus.TOOL_CALLED,
                     tool_call_id=call.id,
                     content=tool_results[call.name],
-                    parent_message_id=tool_event.messages[-1].id
+                    parent_message_id=tool_event.messages[-1].id,
                 )
                 for index, call in enumerate(calls)
             ]
@@ -431,7 +438,8 @@ async def openai_two_tools_execution(client, settings, client_id:str, body:AddMe
         finally:
             await response.aclose()
 
-async def gemini_two_tools_execution(client, settings, client_id:str, body:AddMessageRequest):
+
+async def gemini_two_tools_execution(client, settings, client_id: str, body: AddMessageRequest):
     """同一轮工具调用中并行调用两个工具，提交两条结果后返回最终回答。"""
     key = settings("GEMINI_API_KEY")
     if not key:
@@ -470,16 +478,18 @@ async def gemini_two_tools_execution(client, settings, client_id:str, body:AddMe
         api_key=key,
     )
 
-    body.messages.append(Message(
-        id=str(time.time_ns() // 1000),
-        role=GlobalMessageRole.USER,
-        content=(
-            "必须同时调用 read_file 和 get_client_info 两个工具："
-            "read_file 的 path 使用 hello.txt；get_client_info 无参数。"
-            "两个工具必须在同一轮调用，不要分轮，不要只调用其中一个。"
-            "收到两个结果后原样返回两个标记，不要省略。"
-        ),
-    ))
+    body.messages.append(
+        Message(
+            id=str(time.time_ns() // 1000),
+            role=GlobalMessageRole.USER,
+            content=(
+                "必须同时调用 read_file 和 get_client_info 两个工具："
+                "read_file 的 path 使用 hello.txt；get_client_info 无参数。"
+                "两个工具必须在同一轮调用，不要分轮，不要只调用其中一个。"
+                "收到两个结果后原样返回两个标记，不要省略。"
+            ),
+        )
+    )
 
     marker_a = "GEMINI_TOOL_A_OK"
     marker_b = "GEMINI_TOOL_B_OK"
@@ -551,6 +561,7 @@ async def gemini_two_tools_execution(client, settings, client_id:str, body:AddMe
         finally:
             await response.aclose()
 
+
 async def test_multiple_llm_turn(client, settings, tmp_path):
     key = settings("DEEPSEEK_API_KEY")
     if not key:
@@ -618,26 +629,23 @@ async def test_multiple_llm_turn(client, settings, tmp_path):
                 if event == "heartbeat":
                     continue
                 assert not payload["error"], "对话执行失败"
-                messages.extend(
-                    message for message in payload.get("messages") or []
-                    if isinstance(message, dict)
-                )
+                messages.extend(message for message in payload.get("messages") or [] if isinstance(message, dict))
                 if payload.get("summary"):
                     break
     finally:
         await response.aclose()
 
     async with asyncio.timeout(720):
-        await deepseek_two_tools_execution(client,settings,client_id,body)
+        await deepseek_two_tools_execution(client, settings, client_id, body)
 
     async with asyncio.timeout(720):
-        await claude_two_tools_execution(client,settings,client_id,body)
+        await claude_two_tools_execution(client, settings, client_id, body)
 
     async with asyncio.timeout(720):
-        await openai_two_tools_execution(client,settings,client_id,body)
+        await openai_two_tools_execution(client, settings, client_id, body)
 
     async with asyncio.timeout(720):
-        await gemini_two_tools_execution(client,settings,client_id,body)
+        await gemini_two_tools_execution(client, settings, client_id, body)
 
     async with asyncio.timeout(720):
-        await deepseek_two_tools_execution(client,settings,client_id,body)
+        await deepseek_two_tools_execution(client, settings, client_id, body)

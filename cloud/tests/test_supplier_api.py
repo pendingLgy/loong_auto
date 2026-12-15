@@ -2,6 +2,7 @@
 
 运行：python -m pytest cloud/tests/test_supplier_api.py -v -s
 """
+
 import httpx
 from loong_cloud_client.client import CloudClient
 from loong_contracts.response.supplier import SupplierModelResponse, SupplierProviderResponse, SupplierResponse
@@ -34,6 +35,5 @@ async def test_supplier_requires_auth(settings):
         timeout=10,
     ) as http:
         response = await http.get("/api/supplier")
-
 
     assert response.status_code == 401

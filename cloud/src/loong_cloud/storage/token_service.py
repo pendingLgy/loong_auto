@@ -26,7 +26,7 @@ class TokenService:
     def _fingerprint(token: str) -> str:
         return hashlib.sha256(token.encode()).hexdigest()
 
-    def _encode(self, jti: str, user_id: int, kind: str,  tenant_id:int, platform: str, ttl: int) -> str:
+    def _encode(self, jti: str, user_id: int, kind: str, tenant_id: int, platform: str, ttl: int) -> str:
         now = int(time.time())
 
         # 严格遵循 JWT 标准字段与业务扩展字段
@@ -37,18 +37,13 @@ class TokenService:
             "iat": now,  # 签发时间
             "exp": now + ttl,  # 过期时间
             "jti": jti,  # JWT 唯一标识（用于注销与安全审计）
-
             # --- 2. 业务必需的自定义扩展字段（用于多端与权限控制） ---
             "type": kind,  # 令牌类型 ("access" / "refresh")
             "tenant_id": tenant_id,  # 令牌类型 ("access" / "refresh")
-            "platform": platform  # 登录平台 ("web", "cli", "tui", "electron")
+            "platform": platform,  # 登录平台 ("web", "cli", "tui", "electron")
         }
 
-        token = jwt.encode(
-            payload,
-            self.config.secret,
-            algorithm="HS256"
-        )
+        token = jwt.encode(payload, self.config.secret, algorithm="HS256")
 
         return token
 
@@ -67,9 +62,9 @@ class TokenService:
                     "jti",  # 唯一身份标识检查
                     "type",  # 令牌类型检查
                     "tenant_id",  # 租户id
-                    "platform"  # 登录平台检查
+                    "platform",  # 登录平台检查
                 ]
-            }
+            },
         )
 
         user_id = int(payload["sub"])
@@ -89,30 +84,19 @@ class TokenService:
         tenant_id = user.tenant_id
         jti = secrets.token_hex(24)
 
-        access_token = self._encode(jti=jti, user_id=user_id, kind="access", platform=platform, tenant_id=tenant_id,
-                                    ttl=self.config.access_ttl)
-        refresh_token = self._encode(jti=jti, user_id=user_id, kind="refresh", platform=platform, tenant_id=tenant_id,
-                                     ttl=self.config.access_ttl)
+        access_token = self._encode(jti=jti, user_id=user_id, kind="access", platform=platform, tenant_id=tenant_id, ttl=self.config.access_ttl)
+        refresh_token = self._encode(jti=jti, user_id=user_id, kind="refresh", platform=platform, tenant_id=tenant_id, ttl=self.config.access_ttl)
 
         session_key = TOKEN_SESSION_KEY.format(user_id=user_id, jti=jti)
         access_key = ACCESS_TOKEN_KEY.format(user_id=user_id, jti=jti)
         refresh_key = REFRESH_TOKEN_KEY.format(user_id=user_id, jti=jti)
 
         try:
-            await self.cache.set(
-                session_key,
-                dict(user_info=user_info, jti=jti),
-                ttl=max(self.config.access_ttl, self.config.refresh_ttl))
+            await self.cache.set(session_key, dict(user_info=user_info, jti=jti), ttl=max(self.config.access_ttl, self.config.refresh_ttl))
 
-            await self.cache.set(
-                access_key,
-                dict(token=access_token, jti=jti),
-                ttl=self.config.access_ttl)
+            await self.cache.set(access_key, dict(token=access_token, jti=jti), ttl=self.config.access_ttl)
 
-            await self.cache.set(
-                refresh_key,
-                dict(token=access_token, jti=jti),
-                ttl=self.config.refresh_ttl)
+            await self.cache.set(refresh_key, dict(token=access_token, jti=jti), ttl=self.config.refresh_ttl)
 
         except Exception:
             await self.remove_cache_keys(access_key, refresh_key, session_key)
@@ -173,15 +157,9 @@ class TokenService:
         if not exists:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "刷新令牌无效或已过期")
 
+        access_token = self._encode(jti=jti, user_id=user_id, kind="access", platform=platform, tenant_id=tenant_id, ttl=self.config.access_ttl)
 
-        access_token = self._encode(jti=jti, user_id=user_id, kind="access", platform=platform,
-                                    tenant_id=tenant_id,
-                                    ttl=self.config.access_ttl)
-
-        await self.cache.set(
-            access_key,
-            dict(token=access_token, jti=jti),
-            ttl=self.config.access_ttl)
+        await self.cache.set(access_key, dict(token=access_token, jti=jti), ttl=self.config.access_ttl)
 
         return access_token
 

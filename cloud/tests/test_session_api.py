@@ -4,6 +4,7 @@
 详情与分页接口。测试会保留唯一命名的工作目录与会话数据。
 运行：python -m pytest cloud/tests/test_session_api.py -v -s
 """
+
 from uuid import uuid4
 
 import pytest
@@ -48,7 +49,7 @@ async def test_create_and_get_session(client):
     assert session.workspace_id == workspace.id
     assert session.session_id.startswith("session-")
 
-    detail = await cloud.sessions.get(session.session_id,workspace.id)
+    detail = await cloud.sessions.get(session.session_id, workspace.id)
     assert isinstance(detail.data, SessionSimpleResponse)
     assert detail.data.id == session.id
     assert detail.data.session_id == session.session_id
@@ -74,7 +75,7 @@ async def test_create_duplicate_session(client):
 async def test_create_session_with_unknown_workspace(client):
     cloud = _cloud(client)
 
-    with pytest.raises(HTTPStatusError,match="400 Bad Request"):
+    with pytest.raises(HTTPStatusError, match="400 Bad Request"):
         await cloud.sessions.create(
             CreateSessionRequest(
                 session_id=f"session-{uuid4().hex}",
@@ -93,7 +94,7 @@ async def test_update_session(client):
     new_title = f"updated-{uuid4().hex}"
     await cloud.sessions.update(
         session.session_id,
-        UpdateSessionRequest(session_title=new_title,workspace_id=workspace.id),
+        UpdateSessionRequest(session_title=new_title, workspace_id=workspace.id),
     )
 
     await cloud.sessions.update(
@@ -101,7 +102,7 @@ async def test_update_session(client):
         UpdateSessionRequest(workspace_id=other_workspace.id),
     )
 
-    detail = await cloud.sessions.get(session.session_id,workspace_id=workspace.id)
+    detail = await cloud.sessions.get(session.session_id, workspace_id=workspace.id)
     assert detail.data.workspace_id == workspace.id
 
 
@@ -121,14 +122,14 @@ async def test_update_session_not_found(client):
     cloud = _cloud(client)
     result = await cloud.sessions.update(
         f"nonexistent-{uuid4().hex}",
-        UpdateSessionRequest(session_title="missing",workspace_id=000),
+        UpdateSessionRequest(session_title="missing", workspace_id=000),
     )
     assert result.code == 404
 
 
 async def test_get_session_not_found(client):
     cloud = _cloud(client)
-    result = await cloud.sessions.get(f"nonexistent-{uuid4().hex}",workspace_id=0)
+    result = await cloud.sessions.get(f"nonexistent-{uuid4().hex}", workspace_id=0)
     assert result.code == 404
 
 

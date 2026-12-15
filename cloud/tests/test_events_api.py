@@ -38,7 +38,8 @@ async def _create_workspace(cloud: CloudClient, label: str):
     assert workspace is not None, "工作目录创建后未查询到"
     return workspace
 
-async def _create_tmp_workspace(cloud: CloudClient, path:str):
+
+async def _create_tmp_workspace(cloud: CloudClient, path: str):
     name = f"tmp-{uuid4().hex}"
 
     workspaces: list[str] = [f"{path}"]
@@ -61,6 +62,7 @@ async def _create_session(cloud: CloudClient, workspace_id: int, label: str) -> 
     )
     assert isinstance(result.data, SessionSimpleResponse)
     return result.data
+
 
 async def read_event(lines):
     """消费一个完整 SSE 帧；复用同一个行迭代器，避免丢失缓冲数据。"""
@@ -96,7 +98,7 @@ async def test_sse_heartbeat_and_duplicate_connection(client):
         assert payload["client_id"] == client_id
         datetime.fromisoformat(payload["time"])
 
-        with pytest.raises(HTTPStatusError,match="409 Conflict"):
+        with pytest.raises(HTTPStatusError, match="409 Conflict"):
             await cloud.events.subscribe(client_id)
 
         event, payload = await read_event(lines)
@@ -117,11 +119,7 @@ async def test_submit_requires_sse_connection(client):
         workspace_id=0,
         session_id=session_id,
         session_title="sessions-api-disconnected-test",
-        llm=LLMParamRequest(
-            provider="deepseek",
-            model="deepseek-chat",
-            temperature=0,
-            api_key="not-used-without-connection"),
+        llm=LLMParamRequest(provider="deepseek", model="deepseek-chat", temperature=0, api_key="not-used-without-connection"),
         tools=[],
         messages=[Message(id=str(time.time_ns() // 1000), role=GlobalMessageRole.USER, content="请只回复 OK")],
     )
@@ -129,7 +127,7 @@ async def test_submit_requires_sse_connection(client):
     payload = body.model_dump(mode="json")
     payload["llm"]["api_key"] = body.llm.api_key.get_secret_value()
 
-    with pytest.raises(HTTPStatusError,match=""):
+    with pytest.raises(HTTPStatusError, match=""):
         await cloud.events.submit(client_id, session_id, body)
 
 
@@ -155,14 +153,12 @@ async def test_disable_summary__sse(client, settings):
         llm=LLMParamRequest(provider="deepseek", model="deepseek-chat", temperature=0, api_key=key),
         tools=[],
         messages=[Message(id=str(time.time_ns() // 1000), role=GlobalMessageRole.USER, content="请只回复 OK")],
-        enable_summary=False
+        enable_summary=False,
     )
     payload = body.model_dump(mode="json")
     payload["llm"]["api_key"] = body.llm.api_key.get_secret_value()
 
-
     async with asyncio.timeout(180):
-
         response = await cloud.events.subscribe(client_id)
         assert response.status_code == 200
 
@@ -171,7 +167,7 @@ async def test_disable_summary__sse(client, settings):
         assert event == "connected"
         assert connected["client_id"] == client_id
 
-        submitted:BaseResponse = await cloud.events.submit(client_id, session_id, body)
+        submitted: BaseResponse = await cloud.events.submit(client_id, session_id, body)
         assert submitted.code == 200
 
         while True:
@@ -189,7 +185,6 @@ async def test_disable_summary__sse(client, settings):
                 assert final_message["role"] == "assistant"
                 assert final_message["content"].strip()
                 break
-
 
         # 完整对话结束后，订阅仍保持连接并继续发送心跳。
         event, heartbeat = await read_event(lines)
@@ -223,9 +218,7 @@ async def test_submit_message_pushes_dialogue_to_sse(client, settings):
     payload = body.model_dump(mode="json")
     payload["llm"]["api_key"] = body.llm.api_key.get_secret_value()
 
-
     async with asyncio.timeout(180):
-
         response = await cloud.events.subscribe(client_id)
         assert response.status_code == 200
 
@@ -234,7 +227,7 @@ async def test_submit_message_pushes_dialogue_to_sse(client, settings):
         assert event == "connected"
         assert connected["client_id"] == client_id
 
-        submitted:BaseResponse = await cloud.events.submit(client_id, session_id, body)
+        submitted: BaseResponse = await cloud.events.submit(client_id, session_id, body)
         assert submitted.code == 200
 
         while True:
@@ -280,27 +273,36 @@ async def test_multiple_remote_tools_across_dialogue_rounds(client, settings):
         llm=LLMParamRequest(provider="deepseek", model="deepseek-chat", temperature=0, api_key=key),
         tools=[
             ToolDefinition(
-                name="get_project", location="remote", description="查询客户端项目，返回项目 ID。",
+                name="get_project",
+                location="remote",
+                description="查询客户端项目，返回项目 ID。",
                 parameters={"type": "object", "properties": {}},
             ),
             ToolDefinition(
-                name="read_project_file", location="remote", description="根据项目 ID 读取文件。",
-                parameters={"type": "object", "properties": {"project_id": {"type": "string"}},
-                            "required": ["project_id"]},
+                name="read_project_file",
+                location="remote",
+                description="根据项目 ID 读取文件。",
+                parameters={"type": "object", "properties": {"project_id": {"type": "string"}}, "required": ["project_id"]},
             ),
             ToolDefinition(
-                name="check_file_content", location="remote", description="检查上一步读取的文件内容。",
-                parameters={"type": "object", "properties": {"content": {"type": "string"}},
-                            "required": ["content"]},
+                name="check_file_content",
+                location="remote",
+                description="检查上一步读取的文件内容。",
+                parameters={"type": "object", "properties": {"content": {"type": "string"}}, "required": ["content"]},
             ),
         ],
-        messages=[Message(
-            id=str(time.time_ns() // 1000), role=GlobalMessageRole.USER,
-            content=("严格依次完成三个步骤，每次只调用一个工具，收到工具结果后再调用下一个："
-                     "1. 调用 get_project；2. 使用返回的 project_id 调用 read_project_file；"
-                     "3. 使用返回的 content 调用 check_file_content。"
-                     "参数必须来自真实工具结果，不得猜测。每个工具只调用一次，最后总结检查结果。"),
-        )],
+        messages=[
+            Message(
+                id=str(time.time_ns() // 1000),
+                role=GlobalMessageRole.USER,
+                content=(
+                    "严格依次完成三个步骤，每次只调用一个工具，收到工具结果后再调用下一个："
+                    "1. 调用 get_project；2. 使用返回的 project_id 调用 read_project_file；"
+                    "3. 使用返回的 content 调用 check_file_content。"
+                    "参数必须来自真实工具结果，不得猜测。每个工具只调用一次，最后总结检查结果。"
+                ),
+            )
+        ],
     )
     expected = ["get_project", "read_project_file", "check_file_content"]
     executed = []
@@ -316,11 +318,10 @@ async def test_multiple_remote_tools_across_dialogue_rounds(client, settings):
         assert event == "connected"
         assert connected["client_id"] == client_id
 
-        remote_tool_calls:list[ToolCall] = []
+        remote_tool_calls: list[ToolCall] = []
         # 初始提交 + 三轮远程工具结果提交；每次仅追加本轮产生的消息。
         for round_index in range(4):
-
-            submitted:BaseResponse = await cloud.events.submit(client_id, session_id, body)
+            submitted: BaseResponse = await cloud.events.submit(client_id, session_id, body)
             assert submitted.code == 200
 
             while True:
@@ -335,7 +336,7 @@ async def test_multiple_remote_tools_across_dialogue_rounds(client, settings):
                 assert not loop_event.error, "多轮工具执行失败，请检查服务端日志"
 
                 if loop_event.last_message_event == GlobalMessageStatus.TOOL_CALLING:
-                    remote_tool_calls= loop_event.remote_tool_calls
+                    remote_tool_calls = loop_event.remote_tool_calls
 
                 if loop_event.last_message_event == GlobalMessageStatus.ALL_MESSAGES:
                     break
@@ -366,8 +367,11 @@ async def test_multiple_remote_tools_across_dialogue_rounds(client, settings):
             body.messages = [
                 # Message.model_validate(assistant),
                 Message(
-                    id=str(time.time_ns() // 1000 + 1), role=GlobalMessageRole.TOOL, status=GlobalMessageStatus.TOOL_CALLED,
-                    tool_call_id=call["id"], content=json.dumps(tool_result, ensure_ascii=False),
+                    id=str(time.time_ns() // 1000 + 1),
+                    role=GlobalMessageRole.TOOL,
+                    status=GlobalMessageStatus.TOOL_CALLED,
+                    tool_call_id=call["id"],
+                    content=json.dumps(tool_result, ensure_ascii=False),
                 ),
             ]
 
@@ -396,16 +400,14 @@ async def test_dialogue_parallel_and_sequential_remote_tools(client, settings):
         session_title="sessions-mixed-dialogue-test-" + uuid4().hex,
         llm=LLMParamRequest(provider="deepseek", model="deepseek-chat", temperature=0, api_key=key),
         tools=[
-            ToolDefinition(name="get_project_info", location="remote",
-                                  description="获取项目名称。"),
-            ToolDefinition(name="get_runtime_info", location="remote",
-                                  description="获取运行环境。"),
-            ToolDefinition(name="get_file_path", location="remote",
-                                  description="查询需要读取的文件路径。"),
+            ToolDefinition(name="get_project_info", location="remote", description="获取项目名称。"),
+            ToolDefinition(name="get_runtime_info", location="remote", description="获取运行环境。"),
+            ToolDefinition(name="get_file_path", location="remote", description="查询需要读取的文件路径。"),
             ToolDefinition(
-                name="read_file", location="remote", description="读取指定路径的文件内容。",
-                parameters={"type": "object", "properties": {"path": {"type": "string"}},
-                            "required": ["path"]},
+                name="read_file",
+                location="remote",
+                description="读取指定路径的文件内容。",
+                parameters={"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
             ),
         ],
         messages=[],
@@ -420,14 +422,13 @@ async def test_dialogue_parallel_and_sequential_remote_tools(client, settings):
     # None 表示提交上轮工具结果；每个阶段明确要求本轮返回的工具集合。
     stages = [
         ("先进行普通对话，不调用任何工具，只回复：你好。", []),
-        ("现在在同一个 assistant 消息的 tool_calls 数组中同时调用 get_project_info 和 "
-         "get_runtime_info。两项互不依赖，不要分轮调用。收到两项结果后简短总结，不再调用工具。",
-         ["get_project_info", "get_runtime_info"]),
+        (
+            "现在在同一个 assistant 消息的 tool_calls 数组中同时调用 get_project_info 和 get_runtime_info。两项互不依赖，不要分轮调用。收到两项结果后简短总结，不再调用工具。",
+            ["get_project_info", "get_runtime_info"],
+        ),
         (None, []),
         ("现在进行普通对话，不调用工具：请用一句话说明刚才获取到了什么信息。", []),
-        ("接下来分两轮调用工具：先只调用 get_file_path，收到结果后，"
-         "再用返回的真实 path 调用 read_file。不能猜测路径，不能同时调用这两个工具。"
-         "读取成功后总结，不要再次调用工具。", ["get_file_path"]),
+        ("接下来分两轮调用工具：先只调用 get_file_path，收到结果后，再用返回的真实 path 调用 read_file。不能猜测路径，不能同时调用这两个工具。读取成功后总结，不要再次调用工具。", ["get_file_path"]),
         (None, ["read_file"]),
         (None, []),
         ("最后进行普通对话，不调用工具，请总结本次对话完成的所有工作。", []),
@@ -447,9 +448,13 @@ async def test_dialogue_parallel_and_sequential_remote_tools(client, settings):
         loop_event_list: list[LoopEvent] = []
         for stage, (prompt, expected_tools) in enumerate(stages, start=1):
             if prompt is not None:
-                body.messages = [Message(
-                    id=str(time.time_ns() // 1000), role=GlobalMessageRole.USER, content=prompt,
-                )]
+                body.messages = [
+                    Message(
+                        id=str(time.time_ns() // 1000),
+                        role=GlobalMessageRole.USER,
+                        content=prompt,
+                    )
+                ]
             else:
                 assert pending_results, "工具继续执行阶段必须提交上一轮工具结果"
                 body.messages = pending_results
@@ -478,7 +483,7 @@ async def test_dialogue_parallel_and_sequential_remote_tools(client, settings):
                 continue
 
             last_loop_event = loop_event_list[-1]
-            calls:list[ToolCall] = last_loop_event.remote_tool_calls
+            calls: list[ToolCall] = last_loop_event.remote_tool_calls
 
             names = [call.model_dump()["name"] for call in calls]
             print(f"阶段 {stage}：期望工具={expected_tools}，实际工具={names}")
@@ -492,15 +497,18 @@ async def test_dialogue_parallel_and_sequential_remote_tools(client, settings):
             pending_results = []
             # 按模型 tool_calls 的原始顺序追加结果，双工具在同次请求中回传。
             for index, call in enumerate(calls, start=1):
-
                 assert call.location == "remote"
                 if call.name == "read_file":
                     assert call.arguments["path"] == file_path
-                pending_results.append(Message(
-                    id=str(time.time_ns() // 1000 + index),
-                    role=GlobalMessageRole.TOOL, status=GlobalMessageStatus.TOOL_CALLED, tool_call_id=call.id,
-                    content=json.dumps(tool_results[call.name], ensure_ascii=False),
-                ))
+                pending_results.append(
+                    Message(
+                        id=str(time.time_ns() // 1000 + index),
+                        role=GlobalMessageRole.TOOL,
+                        status=GlobalMessageStatus.TOOL_CALLED,
+                        tool_call_id=call.id,
+                        content=json.dumps(tool_results[call.name], ensure_ascii=False),
+                    )
+                )
 
     assert len(batches) == 3
     assert set(batches[0]) == {"get_project_info", "get_runtime_info"}
@@ -535,26 +543,34 @@ async def test_remote_file_edit_failure_then_retry(client, settings):
             workspace_id=workspace.id,
             session_title="sessions-file-edit-retry-test-" + uuid4().hex,
             llm=LLMParamRequest(provider="deepseek", model="deepseek-chat", temperature=0, api_key=key),
-            tools=[ToolDefinition(
-                name="edit_file", location="remote",
-                description="写入文件；create_parent=false 时父目录必须存在，true 时先创建父目录。",
-                parameters={
-                    "type": "object",
-                    "properties": {
-                        "path": {"type": "string"},
-                        "content": {"type": "string"},
-                        "create_parent": {"type": "boolean"},
+            tools=[
+                ToolDefinition(
+                    name="edit_file",
+                    location="remote",
+                    description="写入文件；create_parent=false 时父目录必须存在，true 时先创建父目录。",
+                    parameters={
+                        "type": "object",
+                        "properties": {
+                            "path": {"type": "string"},
+                            "content": {"type": "string"},
+                            "create_parent": {"type": "boolean"},
+                        },
+                        "required": ["path", "content", "create_parent"],
                     },
-                    "required": ["path", "content", "create_parent"],
-                },
-            )],
-            messages=[Message(
-                id=str(time.time_ns() // 1000), role=GlobalMessageRole.USER,
-                content=(f"请调用 edit_file 将文件 {target.as_posix()} 的内容写为 {expected_content}。"
-                         "第一次必须设置 create_parent=false。若工具失败，请根据工具错误修改参数并再次"
-                         "调用 edit_file，路径和内容保持不变。编辑成功后不要再调用工具，"
-                         "最终回复必须包含工具返回的 marker 和写入内容，说明编辑结果。"),
-            )],
+                )
+            ],
+            messages=[
+                Message(
+                    id=str(time.time_ns() // 1000),
+                    role=GlobalMessageRole.USER,
+                    content=(
+                        f"请调用 edit_file 将文件 {target.as_posix()} 的内容写为 {expected_content}。"
+                        "第一次必须设置 create_parent=false。若工具失败，请根据工具错误修改参数并再次"
+                        "调用 edit_file，路径和内容保持不变。编辑成功后不要再调用工具，"
+                        "最终回复必须包含工具返回的 marker 和写入内容，说明编辑结果。"
+                    ),
+                )
+            ],
         )
         results = []
         call_ids = []
@@ -570,7 +586,6 @@ async def test_remote_file_edit_failure_then_retry(client, settings):
 
             # 由 LLM 返回的最终汇总判断完成，不预设对话轮数。
             while True:
-
                 submitted: BaseResponse = await cloud.events.submit(client_id, session_id, body)
                 assert submitted.code == 200
 
@@ -591,7 +606,7 @@ async def test_remote_file_edit_failure_then_retry(client, settings):
 
                 final = loop_event.messages[-1].model_dump()
                 if "FILE_EDIT_SUCCESS" in final["content"]:
-                    assert result.get("remote_tool_calls",None) is None
+                    assert result.get("remote_tool_calls", None) is None
                     final = loop_event.messages[-1].model_dump()
                     assert final["role"] == "assistant"
                     assert "FILE_EDIT_SUCCESS" in final["content"]
@@ -619,13 +634,9 @@ async def test_remote_file_edit_failure_then_retry(client, settings):
                     if args["create_parent"]:
                         target.parent.mkdir(parents=True, exist_ok=True)
                     written = target.write_text(args["content"], encoding="utf-8")
-                    tool_result = {"success": True, "marker": "FILE_EDIT_SUCCESS",
-                                   "path": target.as_posix(), "written_chars": written,
-                                   "content": target.read_text(encoding="utf-8")}
+                    tool_result = {"success": True, "marker": "FILE_EDIT_SUCCESS", "path": target.as_posix(), "written_chars": written, "content": target.read_text(encoding="utf-8")}
                 except FileNotFoundError as exc:
-                    tool_result = {"success": False, "error_type": type(exc).__name__,
-                                   "error": str(exc),
-                                   "hint": "父目录不存在，请保持路径和内容不变，设置 create_parent=true 后重试。"}
+                    tool_result = {"success": False, "error_type": type(exc).__name__, "error": str(exc), "hint": "父目录不存在，请保持路径和内容不变，设置 create_parent=true 后重试。"}
                 results.append(tool_result)
                 if len(results) == 1:
                     assert not tool_result["success"]
@@ -634,8 +645,11 @@ async def test_remote_file_edit_failure_then_retry(client, settings):
 
                 body.messages = [
                     Message(
-                        id=str(time.time_ns() // 1000 + 1), role=GlobalMessageRole.TOOL, status=GlobalMessageStatus.TOOL_CALLED,
-                        tool_call_id=call["id"], content=json.dumps(tool_result, ensure_ascii=False),
+                        id=str(time.time_ns() // 1000 + 1),
+                        role=GlobalMessageRole.TOOL,
+                        status=GlobalMessageStatus.TOOL_CALLED,
+                        tool_call_id=call["id"],
+                        content=json.dumps(tool_result, ensure_ascii=False),
                     ),
                 ]
 

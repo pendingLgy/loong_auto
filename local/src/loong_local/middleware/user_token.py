@@ -1,11 +1,10 @@
 """校验除健康检查与公共转发外的请求是否携带用户身份令牌。"""
 from loong_contracts.utils import Response
+from loong_contracts.utils.ant_url import CompiledUrlMatcher
 from starlette import status
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
-
-from loong_contracts.utils.ant_url import CompiledUrlMatcher
 
 
 class UserTokenMiddleware:

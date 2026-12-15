@@ -48,7 +48,6 @@ class WorkspaceStore:
             updated_at=now,
         )
 
-
     async def list_page(self, tenant_id: int, user_id: int, page: int = 1, page_size: int = 20) -> BasePageResponse[List[WorkspaceResponse]]:
         page = max(page, 1)
         page_size = max(min(page_size, 1000), 1)
@@ -60,14 +59,9 @@ class WorkspaceStore:
 
         async with self.db.session() as session:
             total = await session.scalar(select(func.count()).select_from(self.table).where(*where))
-            rows = (await session.execute(
-                select(self.table).where(*where).order_by(self.table.c.id.desc())
-                .offset((page - 1) * page_size).limit(page_size)
-            )).mappings().all()
+            rows = (await session.execute(select(self.table).where(*where).order_by(self.table.c.id.desc()).offset((page - 1) * page_size).limit(page_size))).mappings().all()
 
-
-        return BasePageResponse(rows=[WorkspaceResponse.model_validate(row) for row in rows], total=total,
-                                page=page, page_size=page_size)
+        return BasePageResponse(rows=[WorkspaceResponse.model_validate(row) for row in rows], total=total, page=page, page_size=page_size)
 
     async def get(self, tenant_id: int, user_id: int, workspace_id: int) -> WorkspaceResponse | None:
         where = (
@@ -119,7 +113,9 @@ class WorkspaceStore:
 
         async with self.db.session() as session:
             result = await session.execute(
-                update(self.table).where(*where).values(
+                update(self.table)
+                .where(*where)
+                .values(
                     is_deleted=1,
                     updated_at=datetime.now(timezone.utc),
                 )

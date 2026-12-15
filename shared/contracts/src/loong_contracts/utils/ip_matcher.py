@@ -2,7 +2,6 @@ import ipaddress
 import re
 from collections.abc import Iterable
 
-
 _ALLOW_ALL_IP_TOKENS = frozenset({"*", "0.0.0.0/0", "::/0"})
 _LOCALHOST_NETWORKS: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = (
     ipaddress.ip_network("127.0.0.1/32"),

@@ -4,20 +4,27 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 
-from dependency_injector.wiring import Provide, inject
-from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import StreamingResponse
-from loguru import logger
-
 from agent.adapters import ModelError
 from core.sse_connection_manager import (
     HEARTBEAT_INTERVAL_SECONDS,
+    SAVE_TRIGGER_EVENTS,
     EventSession,
     HeartbeatStreamingResponse,
     MessageSaveContext,
     _session_key,
-    _sessions, SAVE_TRIGGER_EVENTS,
+    _sessions,
 )
+from dependency_injector.wiring import Provide, inject
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
+from loguru import logger
+from loong_contracts.agent.models import LoopEvent, Message, ModelRequest, ToolDetail
+from loong_contracts.common.llm_message_constant import GlobalMessageRole, GlobalMessageStatus
+from loong_contracts.request.message import AddMessageRequest, LLMParamRequest
+from loong_contracts.utils import Response
+from loong_contracts.utils.datetime_util import utcnow
+from loong_contracts.utils.uuid_util import uuid_str
+
 from loong_cloud.agent import AgentLoop, ModelExecutor
 from loong_cloud.agent.supply.supplier import ModelSupplier
 from loong_cloud.agent.tools import DEFAULT_LOCAL_TOOLS
@@ -26,13 +33,6 @@ from loong_cloud.core.exceptions import StorageError
 from loong_cloud.core.logging import log_exception
 from loong_cloud.storage.message_store import MessageStore
 from loong_cloud.storage.session_store import SessionStore
-from loong_contracts.agent.models import LoopEvent, Message, ModelRequest, ToolDetail
-from loong_contracts.common.llm_message_constant import GlobalMessageRole, GlobalMessageStatus
-from loong_contracts.request.message import AddMessageRequest, LLMParamRequest
-from loong_contracts.utils import Response
-from loong_contracts.utils.datetime_util import utcnow
-from loong_contracts.utils.uuid_util import uuid_str
-from prompt.sys_prompt import file_markdown_prompt
 
 router = APIRouter(prefix="/events", tags=["对话事件"])
 

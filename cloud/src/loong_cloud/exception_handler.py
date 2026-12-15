@@ -17,8 +17,7 @@ def error_response(request, code: int, message: str, headers=None) -> JSONRespon
     response_headers = dict(headers or {})
     response_headers["X-Request-ID"] = body.request_id
     response_headers["X-Request-Date"] = body.request_date.isoformat()
-    return JSONResponse(status_code=code, content=body.model_dump(mode="json"),
-                        headers=response_headers)
+    return JSONResponse(status_code=code, content=body.model_dump(mode="json"), headers=response_headers)
 
 
 def register_exception_handlers(app: FastAPI) -> None:

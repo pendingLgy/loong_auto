@@ -1,5 +1,3 @@
-
-
 from __future__ import annotations
 
 import importlib
@@ -40,9 +38,7 @@ class Registry(dict):
         """按名字取得实现类，路径登记的在此时惰性导入。"""
         ref = self.get(name)
         if ref is None:
-            raise ConfigError(
-                "未注册的" + self.kind + "：" + str(name) + "；可用" + self.kind + "：" + ", ".join(self.names())
-            )
+            raise ConfigError("未注册的" + self.kind + "：" + str(name) + "；可用" + self.kind + "：" + ", ".join(self.names()))
         if isinstance(ref, str):
             module_path, _, attr = ref.rpartition(".")
             ref = getattr(importlib.import_module(module_path), attr)

@@ -7,6 +7,7 @@ from time import monotonic
 
 from fastapi import FastAPI
 from loguru import logger
+from loong_contracts.utils.ant_url import CompiledUrlMatcher
 
 from loong_cloud.agent.supply.supplier import ModelSupplier, load_supplier
 from loong_cloud.api import router
@@ -19,7 +20,6 @@ from loong_cloud.exception_handler import register_exception_handlers
 from loong_cloud.install_setting import SERVICE_TARGETS, WIRE_TARGETS
 from loong_cloud.middleware.loading_middleware import loading_middleware
 from loong_cloud.schema import load_tables
-from loong_contracts.utils.ant_url import CompiledUrlMatcher
 
 
 def _parse_cli_args() -> tuple[str, str]:
@@ -89,19 +89,20 @@ def create_app() -> FastAPI:
             except Exception as exc:
                 log_exception(exc, "关闭数据库失败")
 
-    app = FastAPI(title="Loong Cloud", version="0.1.0", lifespan=lifespan,
-                  docs_url="/api/docs", redoc_url="/api/redoc", openapi_url="/api/openapi.json",
-                  swagger_ui_oauth2_redirect_url="/api/docs/oauth2-redirect")
+    app = FastAPI(
+        title="Loong Cloud",
+        version="0.1.0",
+        lifespan=lifespan,
+        docs_url="/api/docs",
+        redoc_url="/api/redoc",
+        openapi_url="/api/openapi.json",
+        swagger_ui_oauth2_redirect_url="/api/docs/oauth2-redirect",
+    )
 
     app.state.white_url_matcher = CompiledUrlMatcher(global_config.white_list_urls)
     app.state.supplier = supplier
 
-    container = ApplicationContainer(
-        global_config=global_config,
-        cache_proxy=cache_proxy,
-        db_proxy=db_proxy,
-        service_targets=SERVICE_TARGETS,
-        wire_targets=WIRE_TARGETS)
+    container = ApplicationContainer(global_config=global_config, cache_proxy=cache_proxy, db_proxy=db_proxy, service_targets=SERVICE_TARGETS, wire_targets=WIRE_TARGETS)
 
     app.state.container = container
     app.include_router(router)

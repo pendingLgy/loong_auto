@@ -3,7 +3,6 @@ from typing import Any, List
 
 
 class BaseDB(ABC):
-
     @abstractmethod
     async def start(self):
         """connect database"""
@@ -15,5 +14,3 @@ class BaseDB(ABC):
     @abstractmethod
     async def close(self) -> List[Any]:
         """close database"""
-
-

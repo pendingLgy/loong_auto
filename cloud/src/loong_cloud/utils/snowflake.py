@@ -1,8 +1,8 @@
 """
- 雪花 ID 生成器：64 位整数，高位时间戳保证趋势递增，便于做主键与排序。
+雪花 ID 生成器：64 位整数，高位时间戳保证趋势递增，便于做主键与排序。
 
- 结构：1 位符号（恒为 0）+ 41 位毫秒时间戳 + 5 位数据中心 + 5 位工作节点 + 12 位序列。
- 同一毫秒内最多产生 4096 个 ID，超出则等待下一毫秒。
+结构：1 位符号（恒为 0）+ 41 位毫秒时间戳 + 5 位数据中心 + 5 位工作节点 + 12 位序列。
+同一毫秒内最多产生 4096 个 ID，超出则等待下一毫秒。
 """
 
 from __future__ import annotations
@@ -59,22 +59,17 @@ class SnowflakeGenerator:
             else:
                 self._sequence = 0
             self._last_ms = now
-            return (
-                    (now << _TIMESTAMP_SHIFT)
-                    | (self._datacenter_id << _DATACENTER_SHIFT)
-                    | (self._worker_id << _WORKER_SHIFT)
-                    | self._sequence
-            )
+            return (now << _TIMESTAMP_SHIFT) | (self._datacenter_id << _DATACENTER_SHIFT) | (self._worker_id << _WORKER_SHIFT) | self._sequence
 
     def __call__(self) -> int:
         return self.next_id()
 
 
-datacenter_id = int(os.getenv("datacenter_id",0))
-worker_id = int(os.getenv("worker_id",0))
+datacenter_id = int(os.getenv("datacenter_id", 0))
+worker_id = int(os.getenv("worker_id", 0))
 
 # 默认生成器：进程内单例，节点位可用环境变量区分。
-_DEFAULT_GENERATOR = SnowflakeGenerator(datacenter_id,worker_id)
+_DEFAULT_GENERATOR = SnowflakeGenerator(datacenter_id, worker_id)
 
 
 def next_id() -> int:

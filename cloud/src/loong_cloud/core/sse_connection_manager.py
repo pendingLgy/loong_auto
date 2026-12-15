@@ -5,14 +5,14 @@ from dataclasses import dataclass, field
 
 import anyio
 from loguru import logger
+from loong_contracts.agent.models import LoopEvent
+from loong_contracts.common.llm_message_constant import GlobalMessageStatus
 from starlette.requests import Request
 from starlette.responses import StreamingResponse
 from starlette.types import Message as ASGIMessage
 from starlette.types import Receive, Scope, Send
 
 from loong_cloud.core.logging import log_exception
-from loong_contracts.agent.models import LoopEvent
-from loong_contracts.common.llm_message_constant import GlobalMessageStatus
 
 HEARTBEAT_INTERVAL_SECONDS = 15
 HEARTBEAT_SEND_TIMEOUT_SECONDS = 5
@@ -21,16 +21,19 @@ HEARTBEAT_BACKOFF_SECONDS = 1
 HEARTBEAT_SAVE_DRAIN_TIMEOUT_SECONDS = 10
 DEFAULT_SESSION_QUEUE_MAXSIZE = 128
 
-SAVE_TRIGGER_EVENTS: frozenset[str] = frozenset({
-    GlobalMessageStatus.STOP.value,
-    GlobalMessageStatus.TOOL_CALLING.value,
-    GlobalMessageStatus.THINKING_END.value,
-})
+SAVE_TRIGGER_EVENTS: frozenset[str] = frozenset(
+    {
+        GlobalMessageStatus.STOP.value,
+        GlobalMessageStatus.TOOL_CALLING.value,
+        GlobalMessageStatus.THINKING_END.value,
+    }
+)
 
 
 @dataclass(slots=True)
 class MessageSaveContext:
     """保存结束消息的轻量元数据，不缓存消息、工具或 API 密钥。"""
+
     session_title: str
     provider: str
     model: str
@@ -39,6 +42,7 @@ class MessageSaveContext:
 @dataclass
 class EventSession:
     """一个客户端连接的队列及当前执行任务；支持多 session_id 多路复用。"""
+
     client_id: str
     connected: bool = True
 
@@ -222,20 +226,14 @@ class HeartbeatStreamingResponse(StreamingResponse):
                         HEARTBEAT_MAX_FAILURES,
                     )
                     if attempt == HEARTBEAT_MAX_FAILURES:
-                        raise OSError(
-                            f"SSE 消息连续 {HEARTBEAT_MAX_FAILURES} 次发送失败，关闭连接"
-                        ) from None
+                        raise OSError(f"SSE 消息连续 {HEARTBEAT_MAX_FAILURES} 次发送失败，关闭连接") from None
                     delay = HEARTBEAT_BACKOFF_SECONDS * (2 ** (attempt - 1))
                     logger.info("SSE 发送退避 {} 秒，client_id={}", delay, self.client_id)
                     await asyncio.sleep(delay)
 
         watcher = asyncio.create_task(watch_disconnect(), name=f"sse-watch:{self.client_id}")
-        self.save_task = asyncio.create_task(
-            self._save_worker(), name=f"sse-done-messages:{self.client_id}"
-        )
-        stream_task = asyncio.create_task(
-            self.stream_response(send_with_retry), name=f"sse-stream:{self.client_id}"
-        )
+        self.save_task = asyncio.create_task(self._save_worker(), name=f"sse-done-messages:{self.client_id}")
+        stream_task = asyncio.create_task(self.stream_response(send_with_retry), name=f"sse-stream:{self.client_id}")
 
         try:
             # 收到明确断连事件时直接取消流，包括正在等待消息或退避的任务。

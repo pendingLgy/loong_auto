@@ -1,18 +1,15 @@
 """HTTP Bearer 认证；白名单支持大小写敏感的 glob 路径匹配。"""
 
-import re
-from fnmatch import translate
-
 from fastapi import HTTPException, Request
 from loong_contracts.response.login import UserInfoResponse
 from loong_contracts.utils import Response
+from loong_contracts.utils.ant_url import CompiledUrlMatcher
 from starlette import status
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from loong_cloud.storage.token_service import TokenService
 from loong_cloud.storage.user_store import UserStore
-from loong_contracts.utils.ant_url import CompiledUrlMatcher
 
 
 class AuthenticationMiddleware:
@@ -27,7 +24,7 @@ class AuthenticationMiddleware:
             return
         request = Request(scope)
 
-        matcher:CompiledUrlMatcher = request.app.state.white_url_matcher
+        matcher: CompiledUrlMatcher = request.app.state.white_url_matcher
         if matcher.match(scope["path"]):
             await self.app(scope, receive, send)
             return
@@ -36,15 +33,14 @@ class AuthenticationMiddleware:
         try:
             if scheme.lower() != "bearer" or not token or " " in token:
                 raise HTTPException(status.HTTP_401_UNAUTHORIZED, "缺少有效的 Bearer 令牌")
-            identity:UserInfoResponse = await self.token_service.authenticate(token)
+            identity: UserInfoResponse = await self.token_service.authenticate(token)
         except HTTPException as exc:
             body = Response.fail(request, code=exc.status_code, msg=exc.detail)
-            response = JSONResponse(status_code=exc.status_code, content=body.model_dump(mode="json"),
-                                    headers={"WWW-Authenticate": "Bearer"})
+            response = JSONResponse(status_code=exc.status_code, content=body.model_dump(mode="json"), headers={"WWW-Authenticate": "Bearer"})
             await response(scope, receive, send)
             return
 
-        #登录过的用户使用登录信息的tenant_id覆盖tenant_resolve解析出来的tenant_id
+        # 登录过的用户使用登录信息的tenant_id覆盖tenant_resolve解析出来的tenant_id
         request.state.tenant = identity.tenant_id
         request.state.identity = identity
         request.state.access_token = token

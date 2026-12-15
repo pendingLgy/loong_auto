@@ -27,7 +27,7 @@ def parse_sse_multiline(raw_text: str) -> list[dict[str, Any]]:
             continue
 
         # 2. 原样截取第一个 { 到最后一个 }，不做任何字符替换
-        json_str = frame[start: end + 1]
+        json_str = frame[start : end + 1]
 
         # 3. 直接用标准库解析（strict=False 允许存在未转义的换行符）
         parsed = json.loads(json_str, strict=False)
@@ -126,26 +126,26 @@ data: [DONE]
     }
 
     for data in event_data:
-        messages = DeepSeekAdapter._handler_event(data=data,
-                                       text=text,
-                                       reasonings=reasonings,
-                                       completed_tool_uses=completed_tool_uses,
-                                       model=config_model,
-                                       request=request,
-                                       response_id=response_id,
-                                       thinking_msg_id=thinking_msg_id,
-                                       first_created=first_created,
-                                       node_status=node_status,
-                                       )
+        messages = DeepSeekAdapter._handler_event(
+            data=data,
+            text=text,
+            reasonings=reasonings,
+            completed_tool_uses=completed_tool_uses,
+            model=config_model,
+            request=request,
+            response_id=response_id,
+            thinking_msg_id=thinking_msg_id,
+            first_created=first_created,
+            node_status=node_status,
+        )
 
         if messages:
             for message in messages:
                 print(f"\nevent:{message.status}\n{message.model_dump_json(ensure_ascii=False)}")
 
 
-
 def test_deepseek_tools_message():
-    origin_data = r'''
+    origin_data = r"""
 data: {"id":"66b24149-dec8-4cc3-ba14-18c3c859481f","object":"chat.completion.chunk","created":1797254019,"model":"deepseek-flash","system_fingerprint":"73542ed2c8053d571c85d712aa4ac397","choices":[{"index":0,"delta":{"role":"assistant","content":null,"reasoning_content":""},"logprobs":null,"finish_reason":null}]}
 
 data: {"id":"66b24149-dec8-4cc3-ba14-18c3c859481f","object":"chat.completion.chunk","created":1797254019,"model":"deepseek-flash","system_fingerprint":"73542ed2c8053d571c85d712aa4ac397","choices":[{"index":0,"delta":{"content":null,"reasoning_content":"The"},"logprobs":null,"finish_reason":null}]}
@@ -217,7 +217,7 @@ data: {"id":"66b24149-dec8-4cc3-ba14-18c3c859481f","object":"chat.completion.chu
 data: [DONE]
 
 
-'''
+"""
 
     event_data = parse_sse_multiline(origin_data)
     config = ModelConfig(provider="deepseek", model="test")
@@ -233,7 +233,8 @@ data: [DONE]
                     "required": ["path"],
                 },
             ),
-        ])
+        ]
+    )
 
     config_model = config.model
     text, completed_tool_uses, reasonings = [], {}, []
@@ -250,19 +251,19 @@ data: [DONE]
     }
 
     for data in event_data:
-        messages = DeepSeekAdapter._handler_event(data=data,
-                                                  text=text,
-                                                  reasonings=reasonings,
-                                                  completed_tool_uses=completed_tool_uses,
-                                                  model=config_model,
-                                                  request=request,
-                                                  response_id=response_id,
-                                                  thinking_msg_id=thinking_msg_id,
-                                                  first_created=first_created,
-                                                  node_status=node_status,
-                                                  )
+        messages = DeepSeekAdapter._handler_event(
+            data=data,
+            text=text,
+            reasonings=reasonings,
+            completed_tool_uses=completed_tool_uses,
+            model=config_model,
+            request=request,
+            response_id=response_id,
+            thinking_msg_id=thinking_msg_id,
+            first_created=first_created,
+            node_status=node_status,
+        )
 
         if messages:
             for message in messages:
                 print(f"\nevent:{message.status}\n{message.model_dump_json(ensure_ascii=False)}")
-

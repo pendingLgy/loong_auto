@@ -23,11 +23,7 @@ def build_tool_call_message(
     if len(tool_call_messages) != len(tool_calls):
         raise DataError("tool message not match")
 
-    tool_message_dict =  {
-        message.tool_call_id: message
-        for message in tool_call_messages
-        if message.tool_call_id
-    }
+    tool_message_dict = {message.tool_call_id: message for message in tool_call_messages if message.tool_call_id}
 
     for call in tool_calls:
         tool_msg = tool_message_dict.get(call.id)

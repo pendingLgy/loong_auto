@@ -164,11 +164,15 @@ class SqliteCache(BaseCache):
         return default if row is None else json.loads(row[0])
 
     async def exists(self, key: str) -> bool:
-        statement = select(cache_entries.c.id).where(
-            cache_entries.c.namespace == self.config.prefix,
-            cache_entries.c.key == key,
-            or_(cache_entries.c.expires_at.is_(None), cache_entries.c.expires_at > time.time()),
-        ).limit(1)
+        statement = (
+            select(cache_entries.c.id)
+            .where(
+                cache_entries.c.namespace == self.config.prefix,
+                cache_entries.c.key == key,
+                or_(cache_entries.c.expires_at.is_(None), cache_entries.c.expires_at > time.time()),
+            )
+            .limit(1)
+        )
         async with self.session() as session:
             row = (await session.execute(statement)).first()
         return row is not None
@@ -179,7 +183,10 @@ class SqliteCache(BaseCache):
         payload = json.dumps(value, ensure_ascii=False, allow_nan=False)
         expires_at = None if ttl is None else time.time() + ttl
         statement = insert(cache_entries).values(
-            namespace=self.config.prefix, key=key, value=payload, expires_at=expires_at,
+            namespace=self.config.prefix,
+            key=key,
+            value=payload,
+            expires_at=expires_at,
         )
         statement = statement.on_conflict_do_update(
             index_elements=[cache_entries.c.namespace, cache_entries.c.key],
@@ -206,7 +213,8 @@ class SqliteCache(BaseCache):
                 await session.execute(statement)
 
     async def cleanup_expired(
-        self, session_factory: async_sessionmaker[AsyncSession] | None = None,
+        self,
+        session_factory: async_sessionmaker[AsyncSession] | None = None,
     ) -> int:
         """线程传入专用会话工厂；普通调用使用当前实例的会话工厂。"""
         sessions = session_factory if session_factory is not None else self._session_factory

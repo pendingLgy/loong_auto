@@ -1,4 +1,3 @@
-
 def file_markdown_prompt() -> str:
     return """
 # 文件引用与返回规范

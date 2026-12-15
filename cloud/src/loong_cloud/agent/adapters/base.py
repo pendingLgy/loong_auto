@@ -18,8 +18,7 @@ class ModelError(RuntimeError):
 
 
 class ModelAdapter(ABC):
-    def __init__(self, config: ModelConfig, client: httpx.AsyncClient | None = None,
-                 provider_config: ProviderConnection | None = None):
+    def __init__(self, config: ModelConfig, client: httpx.AsyncClient | None = None, provider_config: ProviderConnection | None = None):
         self.config = config
 
         if provider_config is None:
@@ -49,7 +48,9 @@ class ModelAdapter(ABC):
         response = None
         try:
             response = await self._client.post(
-                f"{self.connection.base_url}/{path}", json=body, headers=headers,
+                f"{self.connection.base_url}/{path}",
+                json=body,
+                headers=headers,
                 timeout=self.connection.timeout,
             )
             response.raise_for_status()
@@ -78,8 +79,11 @@ class ModelAdapter(ABC):
         headers = {**headers, "Accept": "text/event-stream"}
         try:
             async with self._client.stream(
-                "POST", f"{self.connection.base_url}/{path}", json=body,
-                headers=headers, timeout=self.connection.timeout,
+                "POST",
+                f"{self.connection.base_url}/{path}",
+                json=body,
+                headers=headers,
+                timeout=self.connection.timeout,
             ) as response:
                 response.raise_for_status()
                 lines = []
@@ -99,9 +103,9 @@ class ModelAdapter(ABC):
                     raise ValueError("SSE 帧未完整结束")
         except httpx.HTTPError as exc:
             error = ModelError(f"http request error（{self.config.provider}，{type(exc).__name__}）{str(exc)}")
-            logger.exception("模型流式调用失败 {}",str(exc))
+            logger.exception("模型流式调用失败 {}", str(exc))
             raise error from None
         except (ValueError, KeyError, IndexError, TypeError) as exc:
             error = ModelError(f"model error（{self.config.provider}，{type(exc).__name__}）{str(exc)}")
-            logger.exception("模型流式调用失败 {}",str(exc))
+            logger.exception("模型流式调用失败 {}", str(exc))
             raise error from None

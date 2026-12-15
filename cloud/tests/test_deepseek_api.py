@@ -5,6 +5,7 @@
 
 运行：python -m pytest cloud/tests/test_deepseek_api.py -v -s
 """
+
 import asyncio
 import json
 import time
@@ -116,18 +117,17 @@ async def test_deepseek_thinking_mode_returns_reason(client, settings, tmp_path)
                 if event == "heartbeat":
                     continue
                 assert not payload["error"], "对话执行失败"
-                messages.extend(
-                    message for message in payload.get("messages") or []
-                    if isinstance(message, dict)
-                )
+                messages.extend(message for message in payload.get("messages") or [] if isinstance(message, dict))
                 if payload.get("summary"):
                     break
 
-            body.messages.append(Message(
-                id=str(time.time_ns() // 1000),
-                role=GlobalMessageRole.USER,
-                content="你好厉害啊",
-            ))
+            body.messages.append(
+                Message(
+                    id=str(time.time_ns() // 1000),
+                    role=GlobalMessageRole.USER,
+                    content="你好厉害啊",
+                )
+            )
 
             submitted = await cloud.events.submit(client_id, session_id, body)
             assert submitted.code == 200
@@ -139,31 +139,19 @@ async def test_deepseek_thinking_mode_returns_reason(client, settings, tmp_path)
                 if event == "heartbeat":
                     continue
                 assert not payload["error"], "对话执行失败"
-                messages.extend(
-                    message for message in payload.get("messages") or []
-                    if isinstance(message, dict)
-                )
+                messages.extend(message for message in payload.get("messages") or [] if isinstance(message, dict))
                 if payload.get("summary"):
                     break
     finally:
         await response.aclose()
 
-    reason_messages = [
-        message for message in messages
-        if message.get("status") == GlobalMessageStatus.THINKING_END
-    ]
-    chat_messages = [
-        message for message in messages
-        if message.get("role") == "assistant"
-        and message.get("status") == GlobalMessageStatus.STOP
-        and (message.get("content") or "").strip()
-    ]
+    reason_messages = [message for message in messages if message.get("status") == GlobalMessageStatus.THINKING_END]
+    chat_messages = [message for message in messages if message.get("role") == "assistant" and message.get("status") == GlobalMessageStatus.STOP and (message.get("content") or "").strip()]
 
     assert reason_messages, "开启 thinking 后未收到 reason 消息"
     assert any((message.get("content") or "").strip() for message in reason_messages)
     assert chat_messages, "未收到最终 assistant 文本"
     assert any((message.get("content") or "").strip() for message in chat_messages)
-
 
 
 async def test_deepseek_normal_message(client, settings, tmp_path):
@@ -190,11 +178,13 @@ async def test_deepseek_normal_message(client, settings, tmp_path):
             api_key=key,
         ),
         tools=[],
-        messages=[Message(
-            id=str(time.time_ns() // 1000),
-            role=GlobalMessageRole.USER,
-            content="请只回复 收到",
-        )],
+        messages=[
+            Message(
+                id=str(time.time_ns() // 1000),
+                role=GlobalMessageRole.USER,
+                content="请只回复 收到",
+            )
+        ],
     )
 
     client_id = "client-" + uuid4().hex
@@ -218,20 +208,13 @@ async def test_deepseek_normal_message(client, settings, tmp_path):
 
                 print(f"\nevent:{event} \ndata:\n{json.dumps(payload, ensure_ascii=False)}")
                 assert not payload.get("error"), "对话执行失败"
-                messages.extend(
-                    message for message in payload.get("messages") or []
-                    if isinstance(message, dict)
-                )
+                messages.extend(message for message in payload.get("messages") or [] if isinstance(message, dict))
                 if event == GlobalMessageStatus.ALL_MESSAGES.value:
                     break
     finally:
         await response.aclose()
 
-    assert any(
-        message.get("role") == "assistant"
-        and (message.get("content") or "").strip()
-        for message in messages
-    ), "没有收到最终 assistant 文本"
+    assert any(message.get("role") == "assistant" and (message.get("content") or "").strip() for message in messages), "没有收到最终 assistant 文本"
 
 
 async def test_deepseek_single_tool_call(client, settings, tmp_path):
@@ -270,11 +253,13 @@ async def test_deepseek_single_tool_call(client, settings, tmp_path):
             api_key=key,
         ),
         tools=tools,
-        messages=[Message(
-            id=str(time.time_ns() // 1000),
-            role=GlobalMessageRole.USER,
-            content="必须调用 read_file 读取 hello.txt，path 参数使用 hello.txt，不要直接回答。",
-        )],
+        messages=[
+            Message(
+                id=str(time.time_ns() // 1000),
+                role=GlobalMessageRole.USER,
+                content="必须调用 read_file 读取 hello.txt，path 参数使用 hello.txt，不要直接回答。",
+            )
+        ],
     )
 
     client_id = "client-" + uuid4().hex
@@ -360,15 +345,13 @@ async def test_deepseek_multiple_tool_calls(client, settings, tmp_path):
             thinking_level="high",
         ),
         tools=tools,
-        messages=[Message(
-            id=str(time.time_ns() // 1000),
-            role=GlobalMessageRole.USER,
-            content=(
-                "必须同时调用 read_file 和 get_client_info，且必须在同一轮调用："
-                "read_file 的 path 使用 hello.txt，get_client_info 无参数。"
-                "不要分轮，不要只调用其中一个。"
-            ),
-        )],
+        messages=[
+            Message(
+                id=str(time.time_ns() // 1000),
+                role=GlobalMessageRole.USER,
+                content=("必须同时调用 read_file 和 get_client_info，且必须在同一轮调用：read_file 的 path 使用 hello.txt，get_client_info 无参数。不要分轮，不要只调用其中一个。"),
+            )
+        ],
     )
 
     client_id = "client-" + uuid4().hex
@@ -403,7 +386,6 @@ async def test_deepseek_multiple_tool_calls(client, settings, tmp_path):
     calls = tool_event.remote_tool_calls or []
     assert len(calls) == 2, f"期望同一轮调用两个工具，实际 {len(calls)} 个"
     assert {call.name for call in calls} == {"read_file", "get_client_info"}
-
 
 
 async def test_deepseek_tool_execution(client, settings, tmp_path):
@@ -444,11 +426,13 @@ async def test_deepseek_tool_execution(client, settings, tmp_path):
             thinking_level="high",
         ),
         tools=tools,
-        messages=[Message(
-            id=str(time.time_ns() // 1000),
-            role=GlobalMessageRole.USER,
-            content="必须调用 read_file 读取 hello.txt，path 参数使用 hello.txt；收到结果后原样返回文件内容中的标记。",
-        )],
+        messages=[
+            Message(
+                id=str(time.time_ns() // 1000),
+                role=GlobalMessageRole.USER,
+                content="必须调用 read_file 读取 hello.txt，path 参数使用 hello.txt；收到结果后原样返回文件内容中的标记。",
+            )
+        ],
     )
 
     client_id = "client-" + uuid4().hex
@@ -489,13 +473,15 @@ async def test_deepseek_tool_execution(client, settings, tmp_path):
             assert call.name == "read_file"
             assert call.arguments.get("path") == "hello.txt"
 
-            body.messages = [Message(
-                id=str(time.time_ns() // 1000 + 1),
-                role=GlobalMessageRole.TOOL,
-                status=GlobalMessageStatus.TOOL_CALLED,
-                tool_call_id=call.id,
-                content=tool_result,
-            )]
+            body.messages = [
+                Message(
+                    id=str(time.time_ns() // 1000 + 1),
+                    role=GlobalMessageRole.TOOL,
+                    status=GlobalMessageStatus.TOOL_CALLED,
+                    tool_call_id=call.id,
+                    content=tool_result,
+                )
+            ]
             submitted = await cloud.events.submit(client_id, session_id, body)
             assert submitted.code == 200
 
@@ -516,6 +502,7 @@ async def test_deepseek_tool_execution(client, settings, tmp_path):
             assert "DEEPSEEK_TOOL_EXECUTED_OK" in final_content
         finally:
             await response.aclose()
+
 
 async def test_deepseek_two_tools_execution(client, settings, tmp_path):
     """同一轮工具调用中并行调用两个工具，提交两条结果后返回最终回答。"""
@@ -565,16 +552,18 @@ async def test_deepseek_two_tools_execution(client, settings, tmp_path):
             thinking_level="high",
         ),
         tools=tools,
-        messages=[Message(
-            id=str(time.time_ns() // 1000),
-            role=GlobalMessageRole.USER,
-            content=(
-                "必须同时调用 read_file 和 get_client_info 两个工具："
-                "read_file 的 path 使用 hello.txt；get_client_info 无参数。"
-                "两个工具必须在同一轮调用，不要分轮，不要只调用其中一个。"
-                "收到两个结果后原样返回两个标记，不要省略。"
-            ),
-        )],
+        messages=[
+            Message(
+                id=str(time.time_ns() // 1000),
+                role=GlobalMessageRole.USER,
+                content=(
+                    "必须同时调用 read_file 和 get_client_info 两个工具："
+                    "read_file 的 path 使用 hello.txt；get_client_info 无参数。"
+                    "两个工具必须在同一轮调用，不要分轮，不要只调用其中一个。"
+                    "收到两个结果后原样返回两个标记，不要省略。"
+                ),
+            )
+        ],
     )
 
     client_id = "client-" + uuid4().hex
@@ -623,7 +612,7 @@ async def test_deepseek_two_tools_execution(client, settings, tmp_path):
                     status=GlobalMessageStatus.TOOL_CALLED,
                     tool_call_id=call.id,
                     content=tool_results[call.name],
-                    parent_message_id=tool_event.messages[-1].id
+                    parent_message_id=tool_event.messages[-1].id,
                 )
                 for index, call in enumerate(calls)
             ]

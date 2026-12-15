@@ -5,6 +5,7 @@
 
 运行：python -m pytest cloud/tests/test_claude_api.py -v -s
 """
+
 import asyncio
 import json
 import time
@@ -85,11 +86,13 @@ async def test_claude_normal_message(client, settings, tmp_path):
             api_key=key,
         ),
         tools=[],
-        messages=[Message(
-            id=str(time.time_ns() // 1000),
-            role=GlobalMessageRole.USER,
-            content="请只回复 收到",
-        )],
+        messages=[
+            Message(
+                id=str(time.time_ns() // 1000),
+                role=GlobalMessageRole.USER,
+                content="请只回复 收到",
+            )
+        ],
     )
 
     client_id = "client-" + uuid4().hex
@@ -118,17 +121,8 @@ async def test_claude_normal_message(client, settings, tmp_path):
             await response.aclose()
 
         assert all(not payload.get("error") for _, payload in events), "对话执行失败"
-        messages = [
-            message
-            for _, payload in events
-            for message in payload.get("messages") or []
-            if isinstance(message, dict)
-        ]
-        assert any(
-            message.get("role") == "assistant"
-            and (message.get("content") or "").strip()
-            for message in messages
-        ), "没有收到最终 assistant 文本"
+        messages = [message for _, payload in events for message in payload.get("messages") or [] if isinstance(message, dict)]
+        assert any(message.get("role") == "assistant" and (message.get("content") or "").strip() for message in messages), "没有收到最终 assistant 文本"
 
 
 async def test_claude_thinking_normal_message(client, settings, tmp_path):
@@ -148,20 +142,15 @@ async def test_claude_thinking_normal_message(client, settings, tmp_path):
         workspace_id=workspace.id,
         session_id=session_id,
         session_title=name,
-        llm=LLMParamRequest(
-            provider="anthropic",
-            model="claude-fable-5-2",
-            temperature=1,
-            url="https://api.gptsapi.net",
-            api_key=key,
-            thinking_level="high"
-        ),
+        llm=LLMParamRequest(provider="anthropic", model="claude-fable-5-2", temperature=1, url="https://api.gptsapi.net", api_key=key, thinking_level="high"),
         tools=[],
-        messages=[Message(
-            id=str(time.time_ns() // 1000),
-            role=GlobalMessageRole.USER,
-            content="请解决以下约束规划问题，并在给出最终答案前逐条核验所有条件：\n甲、乙、丙、丁、戊五人分别来自北京、上海、广州、深圳、杭州（顺序打乱），且各自从事工程师、医生、教师、律师、设计师五种不同职业。\n已知：\n1. 甲既不是北京人，也不是工程师，且不与设计师同城；\n2. 乙的职业既不是医生也不是律师，来自上海或广州，且不是杭州人；\n3. 丙来自深圳，既不是教师也不是设计师；\n4. 丁是律师，但不是北京人，也不是广州人；\n5. 来自杭州的人不是教师；\n6. 工程师来自北京或上海；\n7. 如果乙来自上海，那么戊必须是医生。\n请推出每个人对应的城市与职业。",
-        )],
+        messages=[
+            Message(
+                id=str(time.time_ns() // 1000),
+                role=GlobalMessageRole.USER,
+                content="请解决以下约束规划问题，并在给出最终答案前逐条核验所有条件：\n甲、乙、丙、丁、戊五人分别来自北京、上海、广州、深圳、杭州（顺序打乱），且各自从事工程师、医生、教师、律师、设计师五种不同职业。\n已知：\n1. 甲既不是北京人，也不是工程师，且不与设计师同城；\n2. 乙的职业既不是医生也不是律师，来自上海或广州，且不是杭州人；\n3. 丙来自深圳，既不是教师也不是设计师；\n4. 丁是律师，但不是北京人，也不是广州人；\n5. 来自杭州的人不是教师；\n6. 工程师来自北京或上海；\n7. 如果乙来自上海，那么戊必须是医生。\n请推出每个人对应的城市与职业。",
+            )
+        ],
     )
 
     client_id = "client-" + uuid4().hex
@@ -186,11 +175,13 @@ async def test_claude_thinking_normal_message(client, settings, tmp_path):
                 if event == GlobalMessageStatus.ALL_MESSAGES.value:
                     break
 
-            body.messages.append(Message(
-                id=str(time.time_ns() // 1000),
-                role=GlobalMessageRole.USER,
-                content="收到了",
-            ))
+            body.messages.append(
+                Message(
+                    id=str(time.time_ns() // 1000),
+                    role=GlobalMessageRole.USER,
+                    content="收到了",
+                )
+            )
 
             submitted = await cloud.events.submit(client_id, session_id, body)
             assert submitted.code == 200
@@ -201,11 +192,13 @@ async def test_claude_thinking_normal_message(client, settings, tmp_path):
                 if event == GlobalMessageStatus.ALL_MESSAGES.value:
                     break
 
-            body.messages.append(Message(
-                id=str(time.time_ns() // 1000),
-                role=GlobalMessageRole.USER,
-                content="休息吧",
-            ))
+            body.messages.append(
+                Message(
+                    id=str(time.time_ns() // 1000),
+                    role=GlobalMessageRole.USER,
+                    content="休息吧",
+                )
+            )
 
             submitted = await cloud.events.submit(client_id, session_id, body)
             assert submitted.code == 200
@@ -220,18 +213,8 @@ async def test_claude_thinking_normal_message(client, settings, tmp_path):
             await response.aclose()
 
         assert all(not payload.get("error") for _, payload in events), "对话执行失败"
-        messages = [
-            message
-            for _, payload in events
-            for message in payload.get("messages") or []
-            if isinstance(message, dict)
-        ]
-        assert any(
-            message.get("role") == "assistant"
-            and (message.get("content") or "").strip()
-            for message in messages
-        ), "没有收到最终 assistant 文本"
-
+        messages = [message for _, payload in events for message in payload.get("messages") or [] if isinstance(message, dict)]
+        assert any(message.get("role") == "assistant" and (message.get("content") or "").strip() for message in messages), "没有收到最终 assistant 文本"
 
 
 async def test_claude_tool_call_message(client, settings, tmp_path):
@@ -271,11 +254,13 @@ async def test_claude_tool_call_message(client, settings, tmp_path):
             api_key=key,
         ),
         tools=tools,
-        messages=[Message(
-            id=str(time.time_ns() // 1000),
-            role=GlobalMessageRole.USER,
-            content="必须调用 read_file 读取 hello.txt，path 参数使用 hello.txt，不要直接回答。",
-        )],
+        messages=[
+            Message(
+                id=str(time.time_ns() // 1000),
+                role=GlobalMessageRole.USER,
+                content="必须调用 read_file 读取 hello.txt，path 参数使用 hello.txt，不要直接回答。",
+            )
+        ],
     )
 
     client_id = "client-" + uuid4().hex
@@ -304,16 +289,8 @@ async def test_claude_tool_call_message(client, settings, tmp_path):
             await response.aclose()
 
         assert all(not payload.get("error") for _, payload in events), "对话执行失败"
-        messages = [
-            message
-            for _, payload in events
-            for message in payload.get("messages") or []
-            if isinstance(message, dict)
-        ]
-        tool_messages = [
-            message for message in messages
-            if message.get("status") == "tool_calling" and message.get("tool_calls")
-        ]
+        messages = [message for _, payload in events for message in payload.get("messages") or [] if isinstance(message, dict)]
+        tool_messages = [message for message in messages if message.get("status") == "tool_calling" and message.get("tool_calls")]
         assert tool_messages, "没有收到工具调用消息"
         calls = [call for message in tool_messages for call in (message.get("tool_calls") or [])]
         assert any(call.get("name") == "read_file" for call in calls)
@@ -357,11 +334,13 @@ async def test_claude_tool_execution(client, settings, tmp_path):
             api_key=key,
         ),
         tools=tools,
-        messages=[Message(
-            id=str(time.time_ns() // 1000),
-            role=GlobalMessageRole.USER,
-            content="必须调用 read_file 读取 hello.txt，path 参数使用 hello.txt；收到结果后原样返回文件内容中的标记。",
-        )],
+        messages=[
+            Message(
+                id=str(time.time_ns() // 1000),
+                role=GlobalMessageRole.USER,
+                content="必须调用 read_file 读取 hello.txt，path 参数使用 hello.txt；收到结果后原样返回文件内容中的标记。",
+            )
+        ],
     )
 
     client_id = "client-" + uuid4().hex
@@ -402,13 +381,15 @@ async def test_claude_tool_execution(client, settings, tmp_path):
             assert call.name == "read_file"
             assert call.arguments.get("path") == "hello.txt"
 
-            body.messages = [Message(
-                id=str(time.time_ns() // 1000 + 1),
-                role=GlobalMessageRole.TOOL,
-                status=GlobalMessageStatus.TOOL_CALLED,
-                tool_call_id=call.id,
-                content=tool_result,
-            )]
+            body.messages = [
+                Message(
+                    id=str(time.time_ns() // 1000 + 1),
+                    role=GlobalMessageRole.TOOL,
+                    status=GlobalMessageStatus.TOOL_CALLED,
+                    tool_call_id=call.id,
+                    content=tool_result,
+                )
+            ]
             submitted = await cloud.events.submit(client_id, session_id, body)
             assert submitted.code == 200
 
@@ -469,11 +450,13 @@ async def test_claude_multiple_turn_execution(client, settings, tmp_path):
             api_key=key,
         ),
         tools=tools,
-        messages=[Message(
-            id=str(time.time_ns() // 1000),
-            role=GlobalMessageRole.USER,
-            content="必须调用 read_file 读取 hello.txt，path 参数使用 hello.txt；收到结果后原样返回文件内容中的标记。",
-        )],
+        messages=[
+            Message(
+                id=str(time.time_ns() // 1000),
+                role=GlobalMessageRole.USER,
+                content="必须调用 read_file 读取 hello.txt，path 参数使用 hello.txt；收到结果后原样返回文件内容中的标记。",
+            )
+        ],
     )
 
     client_id = "client-" + uuid4().hex
@@ -514,13 +497,15 @@ async def test_claude_multiple_turn_execution(client, settings, tmp_path):
             assert call.name == "read_file"
             assert call.arguments.get("path") == "hello.txt"
 
-            body.messages = [Message(
-                id=str(time.time_ns() // 1000 + 1),
-                role=GlobalMessageRole.TOOL,
-                status=GlobalMessageStatus.TOOL_CALLED,
-                tool_call_id=call.id,
-                content=tool_result,
-            )]
+            body.messages = [
+                Message(
+                    id=str(time.time_ns() // 1000 + 1),
+                    role=GlobalMessageRole.TOOL,
+                    status=GlobalMessageStatus.TOOL_CALLED,
+                    tool_call_id=call.id,
+                    content=tool_result,
+                )
+            ]
             submitted = await cloud.events.submit(client_id, session_id, body)
             assert submitted.code == 200
 
@@ -540,12 +525,14 @@ async def test_claude_multiple_turn_execution(client, settings, tmp_path):
 
             assert "CLAUDE_TOOL_EXECUTED_OK" in final_content
 
-            body.messages = [Message(
-                id=str(time.time_ns() // 1000 + 1),
-                role=GlobalMessageRole.USER,
-                status=GlobalMessageStatus.START,
-                content="你好厉害啊",
-            )]
+            body.messages = [
+                Message(
+                    id=str(time.time_ns() // 1000 + 1),
+                    role=GlobalMessageRole.USER,
+                    status=GlobalMessageStatus.START,
+                    content="你好厉害啊",
+                )
+            ]
             submitted = await cloud.events.submit(client_id, session_id, body)
             assert submitted.code == 200
 
@@ -562,6 +549,7 @@ async def test_claude_multiple_turn_execution(client, settings, tmp_path):
 
         finally:
             await response.aclose()
+
 
 async def test_claude_two_tools_execution(client, settings, tmp_path):
     """同一轮工具调用中并行调用两个工具，提交两条结果后返回最终回答。"""
@@ -611,16 +599,18 @@ async def test_claude_two_tools_execution(client, settings, tmp_path):
             api_key=key,
         ),
         tools=tools,
-        messages=[Message(
-            id=str(time.time_ns() // 1000),
-            role=GlobalMessageRole.USER,
-            content=(
-                "必须同时调用 read_file 和 get_client_info 两个工具："
-                "read_file 的 path 使用 hello.txt；get_client_info 无参数。"
-                "两个工具必须在同一轮调用，不要分轮，不要只调用其中一个。"
-                "收到两个结果后原样返回两个标记，不要省略。"
-            ),
-        )],
+        messages=[
+            Message(
+                id=str(time.time_ns() // 1000),
+                role=GlobalMessageRole.USER,
+                content=(
+                    "必须同时调用 read_file 和 get_client_info 两个工具："
+                    "read_file 的 path 使用 hello.txt；get_client_info 无参数。"
+                    "两个工具必须在同一轮调用，不要分轮，不要只调用其中一个。"
+                    "收到两个结果后原样返回两个标记，不要省略。"
+                ),
+            )
+        ],
     )
 
     client_id = "client-" + uuid4().hex

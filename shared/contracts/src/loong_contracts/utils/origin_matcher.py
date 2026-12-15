@@ -1,7 +1,6 @@
 import re
 from collections.abc import Iterable
 
-
 _ALLOW_ALL_ORIGIN_TOKENS = frozenset({"*"})
 
 

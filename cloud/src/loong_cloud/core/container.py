@@ -83,13 +83,14 @@ class ApplicationContainer(containers.DynamicContainer):
         先注册各实例独立的基础设施 Provider，再注册业务服务，最后执行 wiring。
         动态服务使用 Provide["注册名"]；不通过 ApplicationContainer 类属性引用。
     """
+
     def __init__(
-            self,
-            cache_proxy: CacheProxy,
-            db_proxy: AsyncDatabaseProxy,
-            global_config: GlobalConfig,
-            service_targets: Sequence[str | tuple[str, str]] | None = None,
-            wire_targets: Sequence[str] | None = None,
+        self,
+        cache_proxy: CacheProxy,
+        db_proxy: AsyncDatabaseProxy,
+        global_config: GlobalConfig,
+        service_targets: Sequence[str | tuple[str, str]] | None = None,
+        wire_targets: Sequence[str] | None = None,
     ):
         super().__init__()
 
@@ -204,11 +205,11 @@ class ApplicationContainer(containers.DynamicContainer):
         return extracted
 
     def _bind_single_class(
-            self,
-            service_name: str,
-            class_path: str,
-            cls: type,
-            available_resources: dict,
+        self,
+        service_name: str,
+        class_path: str,
+        cls: type,
+        available_resources: dict,
     ) -> None:
         """精确类型匹配优先，其次参数名，最后保留默认值；不提前实例化 Provider。"""
         sig = inspect.signature(cls.__init__)
@@ -233,7 +234,8 @@ class ApplicationContainer(containers.DynamicContainer):
         inject_kwargs = {}
         for param_name, param in sig.parameters.items():
             if param_name == "self" or param.kind in (
-                inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD,
+                inspect.Parameter.VAR_POSITIONAL,
+                inspect.Parameter.VAR_KEYWORD,
             ):
                 continue
             annotation = type_hints.get(param_name)
@@ -241,10 +243,7 @@ class ApplicationContainer(containers.DynamicContainer):
                 annotation = get_args(annotation)[0]
             matches = resources_by_type.get(annotation, [])
             if len(matches) > 1:
-                raise ValueError(
-                    f"组件 {class_path} 参数 '{param_name}' 的类型匹配多个资源："
-                    f"{[name for name, _ in matches]}"
-                )
+                raise ValueError(f"组件 {class_path} 参数 '{param_name}' 的类型匹配多个资源：{[name for name, _ in matches]}")
             if matches:
                 resource = matches[0][1]
             elif param_name in available_resources:
@@ -252,10 +251,7 @@ class ApplicationContainer(containers.DynamicContainer):
             elif param.default is not inspect.Parameter.empty:
                 continue
             else:
-                raise ValueError(
-                    f"组件 {class_path} 缺少必填依赖参数 '{param_name}'，"
-                    f"类型：{annotation}，当前可用资源: {list(available_resources.keys())}"
-                )
+                raise ValueError(f"组件 {class_path} 缺少必填依赖参数 '{param_name}'，类型：{annotation}，当前可用资源: {list(available_resources.keys())}")
             if param.kind is inspect.Parameter.POSITIONAL_ONLY:
                 raise TypeError(f"组件 {class_path} 参数 '{param_name}' 不支持关键字注入")
             inject_kwargs[param_name] = resource

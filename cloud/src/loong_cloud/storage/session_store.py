@@ -43,10 +43,11 @@ class SessionStore:
             created_at=row["created_at"],
         )
 
-    async def _ensure_workspace(self, session, tenant_id: int, user_id: int,
-                                workspace_id: int) -> None:
+    async def _ensure_workspace(self, session, tenant_id: int, user_id: int, workspace_id: int) -> None:
         total = await session.scalar(
-            select(func.count()).select_from(self.workspace_table).where(
+            select(func.count())
+            .select_from(self.workspace_table)
+            .where(
                 self.workspace_table.c.tenant_id == tenant_id,
                 self.workspace_table.c.user_id == user_id,
                 self.workspace_table.c.id == workspace_id,
@@ -58,7 +59,9 @@ class SessionStore:
 
     async def _ensure_session(self, session, tenant_id: int, user_id: int, session_id: str) -> None:
         total = await session.scalar(
-            select(func.count()).select_from(self.table).where(
+            select(func.count())
+            .select_from(self.table)
+            .where(
                 self.table.c.tenant_id == tenant_id,
                 self.table.c.user_id == user_id,
                 self.table.c.session_id == session_id,
@@ -102,7 +105,7 @@ class SessionStore:
             except IntegrityError as exc:
                 raise StorageError("会话已存在") from exc
 
-        result = await self.get(tenant_id, user_id, session_id,workspace_id)
+        result = await self.get(tenant_id, user_id, session_id, workspace_id)
         if result is None:
             raise StorageError("创建会话失败")
         return result
@@ -117,7 +120,7 @@ class SessionStore:
     ) -> SessionSimpleResponse:
         """编辑会话标题或所属工作目录。"""
 
-        result = await self.get(tenant_id, user_id, session_id,workspace_id)
+        result = await self.get(tenant_id, user_id, session_id, workspace_id)
         if result is None:
             raise StorageError("会话不存在")
 
@@ -130,12 +133,14 @@ class SessionStore:
 
             if values:
                 await session.execute(
-                    update(self.table).where(
+                    update(self.table)
+                    .where(
                         self.table.c.tenant_id == tenant_id,
                         self.table.c.user_id == user_id,
                         self.table.c.session_id == session_id,
                         self.table.c.is_deleted == 0,
-                    ).values(**values)
+                    )
+                    .values(**values)
                 )
 
         result = await self.get(tenant_id, user_id, session_id, workspace_id)
@@ -143,39 +148,48 @@ class SessionStore:
             raise StorageError("创建会话失败")
         return result
 
-    async def get(self, tenant_id: int, user_id: int,
-                  session_id: str, workspace_id: int) -> SessionSimpleResponse | None:
+    async def get(self, tenant_id: int, user_id: int, session_id: str, workspace_id: int) -> SessionSimpleResponse | None:
         """查看会话详情，不查询 context_summary 字段。"""
         async with self.db.session() as session:
-            row = (await session.execute(
-                self._simple_select().where(
-                    self.table.c.tenant_id == tenant_id,
-                    self.table.c.user_id == user_id,
-                    self.table.c.workspace_id == workspace_id,
-                    self.table.c.session_id == session_id,
-                    self.table.c.is_deleted == 0,
+            row = (
+                (
+                    await session.execute(
+                        self._simple_select().where(
+                            self.table.c.tenant_id == tenant_id,
+                            self.table.c.user_id == user_id,
+                            self.table.c.workspace_id == workspace_id,
+                            self.table.c.session_id == session_id,
+                            self.table.c.is_deleted == 0,
+                        )
+                    )
                 )
-            )).mappings().first()
+                .mappings()
+                .first()
+            )
 
         return self._to_response(row) if row else None
 
-    async def get_by_session_id(self, tenant_id: int, user_id: int,
-                  session_id: str | None) -> SessionSimpleResponse | None:
+    async def get_by_session_id(self, tenant_id: int, user_id: int, session_id: str | None) -> SessionSimpleResponse | None:
         """查看会话详情，不查询 context_summary 字段。"""
         async with self.db.session() as session:
-            row = (await session.execute(
-                self._simple_select().where(
-                    self.table.c.tenant_id == tenant_id,
-                    self.table.c.user_id == user_id,
-                    self.table.c.session_id == session_id,
-                    self.table.c.is_deleted == 0,
+            row = (
+                (
+                    await session.execute(
+                        self._simple_select().where(
+                            self.table.c.tenant_id == tenant_id,
+                            self.table.c.user_id == user_id,
+                            self.table.c.session_id == session_id,
+                            self.table.c.is_deleted == 0,
+                        )
+                    )
                 )
-            )).mappings().first()
+                .mappings()
+                .first()
+            )
 
         return self._to_response(row) if row else None
 
-    async def detail(self, tenant_id: int, user_id: int,
-                     session_id: str) -> SessionSimpleResponse | None:
+    async def detail(self, tenant_id: int, user_id: int, session_id: str) -> SessionSimpleResponse | None:
         """查看会话详情（get 的语义化别名）。"""
         return await self.get(tenant_id, user_id, session_id)
 
@@ -200,12 +214,8 @@ class SessionStore:
             conditions.append(self.table.c.workspace_id == workspace_id)
 
         async with self.db.session() as session:
-            total = await session.scalar(
-                select(func.count()).select_from(self.table).where(*conditions))
-            rows = (await session.execute(
-                self._simple_select().where(*conditions).order_by(self.table.c.id.desc())
-                .offset((page - 1) * page_size).limit(page_size)
-            )).mappings().all()
+            total = await session.scalar(select(func.count()).select_from(self.table).where(*conditions))
+            rows = (await session.execute(self._simple_select().where(*conditions).order_by(self.table.c.id.desc()).offset((page - 1) * page_size).limit(page_size))).mappings().all()
 
         return BasePageResponse(
             rows=[self._to_response(row) for row in rows],

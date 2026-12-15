@@ -3,9 +3,9 @@ import re
 import time
 from typing import Any
 
-from agent.adapters import OpenAIAdapter, ClaudeCodeAdapter
+from agent.adapters import ClaudeCodeAdapter
 from config.config_model import ModelConfig
-from loong_contracts.agent.models import ModelRequest, Message, ToolDefinition
+from loong_contracts.agent.models import ModelRequest, ToolDefinition
 from loong_contracts.utils.uuid_util import uuid_str
 
 
@@ -27,7 +27,7 @@ def parse_sse_multiline(raw_text: str) -> list[dict[str, Any]]:
             continue
 
         # 2. 原样截取第一个 { 到最后一个 }，不做任何字符替换
-        json_str = frame[start: end + 1]
+        json_str = frame[start : end + 1]
 
         # 3. 直接用标准库解析（strict=False 允许存在未转义的换行符）
         parsed = json.loads(json_str, strict=False)
@@ -196,15 +196,17 @@ data: {"type":"message_stop"            }
     first_created = int(time.time())
 
     for data in event_data:
-        messages = ClaudeCodeAdapter._handler_event(data=data,
-                                        text=text_parts,
-                                        active_blocks=active_blocks,
-                                        completed_tool_uses=completed_tool_uses,
-                                        completed_thinking_blocks=completed_thinking_blocks,
-                                        model=config_model,
-                                        request=request,
-                                        response_id=response_id,
-                                        first_created=first_created)
+        messages = ClaudeCodeAdapter._handler_event(
+            data=data,
+            text=text_parts,
+            active_blocks=active_blocks,
+            completed_tool_uses=completed_tool_uses,
+            completed_thinking_blocks=completed_thinking_blocks,
+            model=config_model,
+            request=request,
+            response_id=response_id,
+            first_created=first_created,
+        )
 
         if messages:
             for message in messages:
@@ -348,22 +350,24 @@ data: {"type":"message_stop"         }
     first_created = int(time.time())
 
     for data in event_data:
-        messages = ClaudeCodeAdapter._handler_event(data=data,
-                                        text=text_parts,
-                                        active_blocks=active_blocks,
-                                        completed_tool_uses=completed_tool_uses,
-                                        completed_thinking_blocks=completed_thinking_blocks,
-                                        model=config_model,
-                                        request=request,
-                                        response_id=response_id,
-                                        first_created=first_created)
+        messages = ClaudeCodeAdapter._handler_event(
+            data=data,
+            text=text_parts,
+            active_blocks=active_blocks,
+            completed_tool_uses=completed_tool_uses,
+            completed_thinking_blocks=completed_thinking_blocks,
+            model=config_model,
+            request=request,
+            response_id=response_id,
+            first_created=first_created,
+        )
         if messages:
             for message in messages:
                 print(f"\nevent:{message.status}\n{message.model_dump_json(ensure_ascii=False)}")
 
 
 def test_anthropic_tools_message():
-    origin_data = r'''
+    origin_data = r"""
     event: message_start
 data: {"type":"message_start","message":{"model":"claude-opus-5-5","id":"msg_011Cha7HR7bwnr9Tl8P6a1p1","type":"message","role":"assistant","content":[],"stop_reason":null,"stop_sequence":null,"stop_details":null,"usage":{"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"input_tokens":383,"output_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0},"service_tier":"standard","inference_geo":"global"}}}
 
@@ -418,7 +422,7 @@ data: {"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":
 event: message_stop
 data: {"type":"message_stop"         }
 
-'''
+"""
 
     event_data = parse_sse_multiline(origin_data)
     config = ModelConfig(provider="anthropic", model="test")
@@ -434,7 +438,8 @@ data: {"type":"message_stop"         }
                     "required": ["path"],
                 },
             ),
-        ])
+        ]
+    )
 
     config_model = config.model
     text_parts: list[str] = []
@@ -446,16 +451,17 @@ data: {"type":"message_stop"         }
     first_created = int(time.time())
 
     for data in event_data:
-        messages = ClaudeCodeAdapter._handler_event(data=data,
-                                        text=text_parts,
-                                        active_blocks=active_blocks,
-                                        completed_tool_uses=completed_tool_uses,
-                                        completed_thinking_blocks=completed_thinking_blocks,
-                                        model=config_model,
-                                        request=request,
-                                        response_id=response_id,
-                                        first_created=first_created)
+        messages = ClaudeCodeAdapter._handler_event(
+            data=data,
+            text=text_parts,
+            active_blocks=active_blocks,
+            completed_tool_uses=completed_tool_uses,
+            completed_thinking_blocks=completed_thinking_blocks,
+            model=config_model,
+            request=request,
+            response_id=response_id,
+            first_created=first_created,
+        )
         if messages:
             for message in messages:
                 print(f"\nevent:{message.status}\n{message.model_dump_json(ensure_ascii=False)}")
-

@@ -3,19 +3,15 @@
 from contextlib import aclosing
 
 import httpx
-
 from loong_contracts.agent.models import Message, ModelRequest
 
-from loong_cloud.agent.adapters import ClaudeCodeAdapter, DeepSeekAdapter, ModelAdapter, OpenAIAdapter, \
-    GeminiAdapter
+from loong_cloud.agent.adapters import ClaudeCodeAdapter, DeepSeekAdapter, GeminiAdapter, ModelAdapter, OpenAIAdapter
 from loong_cloud.agent.adapters.connection import ProviderConnection
 from loong_cloud.agent.supply.supplier import ModelSupplier
 from loong_cloud.config.config_model import ModelConfig
 
 
-def create_adapter(config: ModelConfig, client: httpx.AsyncClient | None = None,
-                   provider_config: ProviderConnection | None = None, *,
-                   adapter: str | None = None) -> ModelAdapter:
+def create_adapter(config: ModelConfig, client: httpx.AsyncClient | None = None, provider_config: ProviderConnection | None = None, *, adapter: str | None = None) -> ModelAdapter:
     adapters = {
         "openai": OpenAIAdapter,
         "deepseek": DeepSeekAdapter,
@@ -68,15 +64,13 @@ class ModelExecutor:
         if self._client is None:
             self._client = httpx.AsyncClient()
         if key not in self._adapters:
-
             new_config = config.model_copy(deep=True, update={"api_key": None})
             # anthropic version set
-            if key == 'anthropic':
+            if key == "anthropic":
                 config.anthropic_version = provider.version
                 new_config.anthropic_version = provider.version
 
-            self._adapters[key] = create_adapter(new_config, self._client, connection,
-                                                 adapter=provider.adapter)
+            self._adapters[key] = create_adapter(new_config, self._client, connection, adapter=provider.adapter)
 
         return self._adapters[key]
 

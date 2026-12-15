@@ -20,7 +20,6 @@ from loong_cloud.schema import GLOBAL_TABLE_METADATA
 
 
 class AsyncSqliteDb(BaseDB):
-
     def __init__(self, config: SqliteConfig, pool_config: PoolConfig) -> None:
         self.config = config
         self.pool_config = pool_config

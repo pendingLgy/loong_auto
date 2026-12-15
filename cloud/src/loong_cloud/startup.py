@@ -1,4 +1,5 @@
 """云端服务启动入口，不提供用户交互 CLI。"""
+
 import argparse
 import json
 from typing import Any
@@ -11,9 +12,10 @@ DEFAULT_PORT = 9527
 DEFAULT_WORKERS = 1
 DEFAULT_LOG_LEVEL = "info"
 
+
 class CloudApplication:
     """
-     uv run app, support uvicorn args
+    uv run app, support uvicorn args
     """
 
     def __init__(self, uvicorn_args: list[str] | None = None) -> None:
@@ -25,11 +27,7 @@ class CloudApplication:
         self.port: int = parsed_cli.get("port", DEFAULT_PORT)
         self.workers: int = parsed_cli.get("workers", DEFAULT_WORKERS)
         self.log_level: str = parsed_cli.get("log_level", DEFAULT_LOG_LEVEL)
-        self._extra_uvicorn_kwargs: dict[str, Any] = {
-            k: v
-            for k, v in parsed_cli.items()
-            if k not in {"app", "host", "port", "workers", "log_level", "reload", "factory"}
-        }
+        self._extra_uvicorn_kwargs: dict[str, Any] = {k: v for k, v in parsed_cli.items() if k not in {"app", "host", "port", "workers", "log_level", "reload", "factory"}}
 
     def _parse_uvicorn_cli_options(self) -> dict[str, Any]:
         from uvicorn.main import main as uvicorn_cli  # noqa: F401
@@ -72,6 +70,7 @@ class CloudApplication:
             factory=False,
             **base_kwargs,
         )
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(add_help=False)

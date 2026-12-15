@@ -32,13 +32,13 @@ class RequestContextMiddleware:
             await send(message)
 
         # 直接透传响应体，避免缓冲 SSE 流。
-        with logger.contextualize(request_id=state["request_id"],
-                                  request_date=state["request_date"].isoformat()):
+        with logger.contextualize(request_id=state["request_id"], request_date=state["request_date"].isoformat()):
             try:
                 await self.app(scope, receive, send_with_context)
             finally:
                 logger.info(
                     "请求结束 method={} path={} elapsed_ms={:.3f}",
-                    scope["method"], scope["path"],
+                    scope["method"],
+                    scope["path"],
                     (monotonic() - started_at) * 1000,
                 )

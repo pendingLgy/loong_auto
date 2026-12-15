@@ -16,7 +16,8 @@ from sqlalchemy import (
 
 def message_table(metadata: MetaData, prefix: str = "") -> Table:
     return Table(
-        f"{prefix}message", metadata,
+        f"{prefix}message",
+        metadata,
         Column("id", BigInteger, primary_key=True),
         Column("tenant_id", BigInteger, nullable=False),
         Column("user_id", String(64), nullable=False),

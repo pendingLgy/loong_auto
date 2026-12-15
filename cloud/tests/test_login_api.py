@@ -3,6 +3,7 @@
 运行：python -m pytest cloud/tests/test_login_api.py -v -s
 测试会创建唯一命名的测试账号并保留登录日志。
 """
+
 from uuid import uuid4
 
 import httpx
@@ -26,9 +27,7 @@ async def test_register_login_me_logout(settings):
     async with _new_client(settings) as http:
         cloud = CloudClient(http)
 
-        registered = await cloud.auth.register(
-            RegisterRequest(username=username, password=password, name="登录接口测试")
-        )
+        registered = await cloud.auth.register(RegisterRequest(username=username, password=password, name="登录接口测试"))
         assert registered.code == 200
         assert isinstance(registered.data, UserInfoResponse)
         assert registered.data.username == username
@@ -60,14 +59,10 @@ async def test_login_wrong_password(settings):
 
     async with _new_client(settings) as http:
         cloud = CloudClient(http)
-        await cloud.auth.register(
-            RegisterRequest(username=username, password=password, name="密码错误测试")
-        )
+        await cloud.auth.register(RegisterRequest(username=username, password=password, name="密码错误测试"))
 
         with pytest.raises(httpx.HTTPStatusError) as error:
-            await cloud.auth.login(
-                LoginRequest(username=username, password="wrong-" + uuid4().hex, platform="web")
-            )
+            await cloud.auth.login(LoginRequest(username=username, password="wrong-" + uuid4().hex, platform="web"))
         assert error.value.response.status_code == 400
 
 
@@ -77,15 +72,11 @@ async def test_register_duplicate_username(settings):
 
     async with _new_client(settings) as http:
         cloud = CloudClient(http)
-        first = await cloud.auth.register(
-            RegisterRequest(username=username, password=password, name="重复注册测试")
-        )
+        first = await cloud.auth.register(RegisterRequest(username=username, password=password, name="重复注册测试"))
         assert first.code == 200
 
         with pytest.raises(httpx.HTTPStatusError) as error:
-            await cloud.auth.register(
-                RegisterRequest(username=username, password=uuid4().hex, name="重复注册测试")
-            )
+            await cloud.auth.register(RegisterRequest(username=username, password=uuid4().hex, name="重复注册测试"))
         assert error.value.response.status_code == 409
 
 
@@ -103,17 +94,11 @@ async def test_refresh_access_token(settings):
 
     async with _new_client(settings) as http:
         cloud = CloudClient(http)
-        await cloud.auth.register(
-            RegisterRequest(username=username, password=password, name="刷新令牌测试")
-        )
-        logged_in = await cloud.auth.login(
-            LoginRequest(username=username, password=password, platform="web")
-        )
+        await cloud.auth.register(RegisterRequest(username=username, password=password, name="刷新令牌测试"))
+        logged_in = await cloud.auth.login(LoginRequest(username=username, password=password, platform="web"))
         assert logged_in.data.refresh_token
 
-        refreshed = await cloud.auth.refresh_token(
-            RefreshTokenRequest(refresh_token=logged_in.data.refresh_token)
-        )
+        refreshed = await cloud.auth.refresh_token(RefreshTokenRequest(refresh_token=logged_in.data.refresh_token))
         assert refreshed.code == 200
         assert isinstance(refreshed.data, str)
         assert refreshed.data
@@ -130,7 +115,5 @@ async def test_refresh_token_invalid(settings):
     async with _new_client(settings) as http:
         cloud = CloudClient(http)
         with pytest.raises(httpx.HTTPStatusError) as error:
-            await cloud.auth.refresh_token(
-                RefreshTokenRequest(refresh_token="invalid-refresh-token")
-            )
+            await cloud.auth.refresh_token(RefreshTokenRequest(refresh_token="invalid-refresh-token"))
         assert error.value.response.status_code == 401

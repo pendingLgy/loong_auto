@@ -1,4 +1,5 @@
 """本地接口测试公共配置；不污染进程环境变量。"""
+
 import os
 from datetime import datetime
 from pathlib import Path
@@ -24,12 +25,9 @@ def _cloud(http) -> CloudClient:
 async def init_login(http: AsyncClient, settings: Callable[..., str], token) -> Any:
     username, password = settings("MESSAGE_API_USERNAME"), settings("MESSAGE_API_PASSWORD")
     if not username or not password:
-        pytest.fail(
-            "请配置 MESSAGE_API_ACCESS_TOKEN 或 MESSAGE_API_USERNAME / MESSAGE_API_PASSWORD，并启动 cloud 服务")
+        pytest.fail("请配置 MESSAGE_API_ACCESS_TOKEN 或 MESSAGE_API_USERNAME / MESSAGE_API_PASSWORD，并启动 cloud 服务")
     try:
-
-        response: BaseResponse = await AuthAPI(_cloud(http)).login(
-            LoginRequest(username=username, password=password, platform="web"))
+        response: BaseResponse = await AuthAPI(_cloud(http)).login(LoginRequest(username=username, password=password, platform="web"))
 
     except httpx.ConnectError:
         pytest.fail("无法连接 cloud 服务，请先启动服务并检查 MESSAGE_API_BASE_URL")
@@ -45,9 +43,7 @@ async def init_login(http: AsyncClient, settings: Callable[..., str], token) -> 
     lines = CONFIG_PATH.read_text(encoding="utf-8").splitlines()
     lines = [line for line in lines if not line.startswith("# MESSAGE_API_ACCESS_TOKEN 更新时间：")]
     index = next(i for i, line in enumerate(lines) if line.startswith("MESSAGE_API_ACCESS_TOKEN="))
-    lines.insert(index,
-                 "# MESSAGE_API_ACCESS_TOKEN 更新时间：" + datetime.now().astimezone().isoformat(
-                     timespec="seconds"))
+    lines.insert(index, "# MESSAGE_API_ACCESS_TOKEN 更新时间：" + datetime.now().astimezone().isoformat(timespec="seconds"))
     CONFIG_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return token
 
@@ -64,11 +60,9 @@ def settings():
 
 @pytest.fixture
 async def client(settings):
-    async with httpx.AsyncClient(base_url=settings("MESSAGE_API_BASE_URL", "http://127.0.0.1:9527"),
-                                 timeout=180) as http:
+    async with httpx.AsyncClient(base_url=settings("MESSAGE_API_BASE_URL", "http://127.0.0.1:9527"), timeout=180) as http:
         # 每次重新读取文件，复用前一个测试登录后保存的令牌。
-        token = (dotenv_values(CONFIG_PATH, interpolate=False).get(
-            "MESSAGE_API_ACCESS_TOKEN") or "").strip()
+        token = (dotenv_values(CONFIG_PATH, interpolate=False).get("MESSAGE_API_ACCESS_TOKEN") or "").strip()
         if not token:
             token = await init_login(http, settings, token)
         else:
