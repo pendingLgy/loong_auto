@@ -169,6 +169,8 @@ async def submit_message(
 ):
     """保存消息后启动对话任务，结果通过已建立的 SSE 连接推送。"""
     supplier = request.app.state.supplier
+    if not body.llm:
+        return Response.fail(request, msg="请求模型未配置")
 
     channel = _sessions(request).get(_session_key(request, client_id))
     if channel is None or not channel.connected:
@@ -176,20 +178,21 @@ async def submit_message(
     if channel.session_busy.get(session_id, False):
         raise HTTPException(status_code=409, detail="当前会话正在执行，请等待完成后再提交")
 
+    llm: LLMParamRequest = body.llm
+
     # 在首次 await 前占用会话并注册队列与上下文，避免并发请求重复启动任务。
     channel.session_busy[session_id] = True
     channel.get_or_create_queue(session_id, maxsize=128)
     channel.session_contexts[session_id] = MessageSaveContext(
         session_title=body.session_title or "",
-        provider=body.llm.provider,
-        model=body.llm.model,
+        provider=llm.provider,
+        model=llm.model,
     )
 
     try:
         body.tenant_id = request.state.identity.tenant_id
         body.user_id = request.state.identity.id
 
-        llm: LLMParamRequest = body.llm
         config = ModelConfig(
             provider=llm.provider,
             model=llm.model,

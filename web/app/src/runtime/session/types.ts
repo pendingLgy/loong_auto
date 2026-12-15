@@ -4,25 +4,24 @@ import {AddMessageRequest, ToolCall, ToolInfoResponse} from "@loong/web-api";
 
 /** 本地聊天消息。 */
 export interface LocalChatMessage {
-  id: string | null;
+  id?: string | null;
   message_id?: string | null;
   parent_message_id?: string | null;
-  chunk_id?: string | null;
-  session_id: string;
+  session_id?: string | null;
   model: string | null;
   created: number | null;
-  role: string;
-  finish_reason: string | null;
+  role: string | null;
+  finish_reason?: string | null;
   status: string;
   content: string;
   /** thinking_end 合并出的推理内容。 */
   reasoning?: string | null;
   /** thinking 子消息，按 created 与工具一起展示。 */
   thinking_messages?: LocalChatMessage[] | null;
-  tool_calls: ToolCall[] | null;
+  tool_calls?: ToolCall[] | null;
   tool_call_messages?: LocalChatMessage[] | null;
   remote_tool_calls?: ToolCall[] | null;
-  tool_call_id: string | null;
+  tool_call_id?: string | null;
   history: boolean;
   streaming: boolean;
 }

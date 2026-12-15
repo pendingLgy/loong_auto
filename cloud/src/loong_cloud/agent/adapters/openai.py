@@ -90,7 +90,7 @@ class OpenAIAdapter(ModelAdapter):
 
                         messages.append(
                             {
-                                "id": first_text_item.get("id") or message.id,
+                                "id": first_text_item.get("id") if first_text_item else message.id,
                                 "role": message.role,
                                 "type": "message",
                                 "content": [
@@ -378,21 +378,22 @@ class OpenAIAdapter(ModelAdapter):
             category = block_state.get("category")
 
             if category == "reasoning":
-                completed_thinking_blocks.append(
-                    {
-                        "type": item.get("type"),
-                        "id": item.get("id"),
-                        "summary": item.get("summary", []),  # key: type and text
-                        "content": item.get("content", []),
-                        "encrypted_content": item.get("encrypted_content"),
-                    }
-                )
+
+                thinking_blocks = {
+                    "type": item.get("type"),
+                    "id": item.get("id"),
+                    "summary": item.get("summary", []),  # key: type and text
+                    "content": item.get("content", []),
+                    "encrypted_content": item.get("encrypted_content"),
+                }
+
+                # include all thinking data
+                completed_thinking_blocks.append(thinking_blocks)
 
                 content = ""
-                for reasoning in completed_thinking_blocks:
-                    summary = reasoning.get("summary", [])
-                    for summary_item in summary:
-                        content += "\n" + summary_item.get("text", "")
+                summary = item.get("summary", [])
+                for summary_item in summary:
+                    content += "\n" + summary_item.get("text", "")
 
                 return Message(
                     id=item_id,

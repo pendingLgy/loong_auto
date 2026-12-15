@@ -57,25 +57,6 @@ export interface MessagePageResponse {
   child?: MessageResponse[] | null;
 }
 
-/** 云端原始消息字段。 */
-export interface RawMessageResponse {
-  id?: unknown;
-  tenant_id?: unknown;
-  user_id?: unknown;
-  session_id?: unknown;
-  model?: unknown;
-  message_id?: unknown;
-  parent_message_id?: unknown;
-  created?: unknown;
-  role?: unknown;
-  content?: unknown;
-  status?: unknown;
-  finish_reason?: unknown;
-  tool_calls?: unknown;
-  tool_call_messages?: unknown;
-  remote_tool_calls?: unknown;
-  tool_call_id?: unknown;
-}
 
 export enum MessageRoles {
     SYSTEM = "system",
@@ -89,12 +70,22 @@ export enum MessageStatus {
     HEARTBEAT = "heartbeat",
 
     START = "start",
-    RUNNING = "running",
-    TOOL_CALLING = "tool_calling",
+
+    MESSAGE_START = "message.start",
+    MESSAGE_DELTA = "message.delta",
+    MESSAGE_END = "message.end",
+
+    THINKING_START = "thinking.start",
+    THINKING_ITEM_START = "thinking.item.start",
+    THINKING_ITEM_DELTA = "thinking.item.delta",
+    THINKING_ITEM_END = "thinking.item.end", //return content is \n
+    THINKING_END = "thinking.end", // return completed thinking content
+
+    TOOL_CALLING = "tool_calling",  // return completed tool data
     TOOL_CALLED = "tool_called",
-    STOP = "stop",
-    THINKING = "thinking",
-    THINKING_END = "thinking_end",
-    ALL_MESSAGES = "all_messages",
+
+    STOP = "stop", // return usage data
+    ALL_MESSAGES = "all_messages",  // return all message, not include usage data
+    ERROR = "error",
 }
 

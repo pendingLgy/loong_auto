@@ -167,7 +167,10 @@ export function assembleMessagesByParent(
       // 先合并更深层的子消息，保证最终 assistant 已带上工具结果/thinking。
       mergeChildren(child);
 
-      if (child.status === MessageStatus.THINKING
+      if (child.status === MessageStatus.THINKING_START
+        || child.status === MessageStatus.THINKING_ITEM_START
+        || child.status === MessageStatus.THINKING_ITEM_DELTA
+        || child.status === MessageStatus.THINKING_ITEM_END
         || child.status === MessageStatus.THINKING_END) {
         parent.reasoning = [parent.reasoning, child.content]
           .filter((value): value is string => Boolean(value && value.trim()))
@@ -183,9 +186,9 @@ export function assembleMessagesByParent(
         continue;
       }
 
-      if (child.role === "tool") {
+      if (child.role === MessageRoles.TOOL) {
         appendToolResult(parent, child);
-      } else if (child.role === "assistant") {
+      } else if (child.role === MessageRoles.ASSISTANT) {
         if (!child.tool_calls?.length) {
           if (child.content) parent.content = child.content;
           if (child.reasoning) parent.reasoning = child.reasoning;

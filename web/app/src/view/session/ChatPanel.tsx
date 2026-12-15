@@ -11,11 +11,9 @@ import {
 } from "solid-js";
 
 import {MessageResponse, MessageRoles, MessageStatus, WorkspaceResponse} from "@loong/web-api";
-import {ChatAssistantMessage, type ChatPermission, type ChatTool, ChatUserMessage} from "@loong/ui";
+import { type ChatPermission, type ChatTool, ChatUserMessage} from "@loong/ui";
 
-import {useLocaleContext} from "../../context/LocaleContext";
 import {useLayoutContext} from "../../context/LayoutContext";
-import {useLoginContext} from "../../context/LoginContext";
 import {useServerContext} from "../../context/ServerContext";
 import {useSessionContext} from "../../context/SessionContext";
 import {ComposePromptEdit} from "./ComposePromptEdit";
@@ -27,7 +25,6 @@ import {
   messageTime,
   messageDate,
   fromServerMessage,
-  toChatTools,
   mergeIncrementalMessage
 } from "../../runtime/session";
 import {createVirtualList} from "@solid-primitives/virtual";
@@ -140,9 +137,10 @@ export function ChatPanel(props: ChatPanelProps) {
     chatExecutor: sessionChatExecutor,
     sessionId: () => props.conversationId,
     workspaceId: () => workspace().id,
-    sessionTitle: () =>
-      messages().find((message) => message.role === "user")
-        ?.content.slice(0, 10) || "New chat",
+    sessionTitle: () => {
+      const exist = messages().find((message) => message && message.role === "user")
+      return exist && exist.content ? exist.content.slice(0, 10) : "New chat"
+    },
     onToolExecuted: (message, _toolId, result) => {
       sessionChatExecutor.saveToolResult(
         props.conversationId,
@@ -300,24 +298,11 @@ export function ChatPanel(props: ChatPanelProps) {
 
       const status = inc.status;
       if (
-        status !== MessageStatus.START &&
-        status !== MessageStatus.RUNNING &&
-        status !== MessageStatus.STOP &&
-        status !== MessageStatus.TOOL_CALLING &&
-        status !== MessageStatus.THINKING &&
-        status !== MessageStatus.THINKING_END
-      ) {
-        continue;
-      }
-
-      // maybe return null content
-      const thinking = status === MessageStatus.THINKING
-        || status === MessageStatus.THINKING_END;
-      if (
-        (inc.content == null || inc.content == "") &&
-        !thinking &&
-        status != MessageStatus.STOP &&
-        status !== MessageStatus.TOOL_CALLING
+        status == MessageStatus.START ||
+        status == MessageStatus.CONNECTED ||
+        status == MessageStatus.HEARTBEAT ||
+        status == MessageStatus.STOP ||
+        status == MessageStatus.ALL_MESSAGES
       ) {
         continue;
       }
@@ -363,7 +348,6 @@ export function ChatPanel(props: ChatPanelProps) {
         if (
           message.role === MessageRoles.ASSISTANT
           && message.status === MessageStatus.TOOL_CALLING
-          && message.finish_reason === "tool_calls"
           && message.streaming === false
           && message.tool_calls?.length
         ) {

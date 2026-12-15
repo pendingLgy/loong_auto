@@ -88,7 +88,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       created: Math.floor(Date.now() / 1000),
       role: MessageRoles.USER,
       finish_reason: null,
-      status: "start",
+      status: MessageStatus.MESSAGE_END,
       content: pending.content,
       tool_calls: null,
       tool_call_id: null,
@@ -98,175 +98,6 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     saveMessages(pending.session_id);
   };
 
-  const appendThinking = (
-    sessionId: string,
-    message: LoopChatMessage,
-  ) => {
-    const id = message.id;
-    if (!id) return;
-
-    const content = message.content ?? "";
-    const status = message.status ?? MessageStatus.THINKING;
-    const list = getMessages(sessionId);
-    const existing = list.find((item) => item.id === id);
-
-    // thinking 子消息先到达时，为 parent assistant 建占位，保证增量思考立即可见。
-    if (message.parent_message_id
-      && message.parent_message_id !== id
-      && !list.some((item) => item.id === message.parent_message_id)) {
-      list.push({
-        id: message.parent_message_id,
-        message_id: message.parent_message_id,
-        parent_message_id: null,
-        session_id: sessionId,
-        model: message.model ?? null,
-        created: message.created ?? Math.floor(Date.now() / 1000),
-        role: MessageRoles.ASSISTANT,
-        finish_reason: null,
-        status: MessageStatus.THINKING,
-        content: "",
-        tool_calls: null,
-        tool_call_messages: null,
-        remote_tool_calls: null,
-        tool_call_id: null,
-        history: false,
-        streaming: true,
-      });
-    }
-
-    if (existing) {
-      // thinking 增量追加；thinking_end 使用结束消息中的完整内容收束。
-      existing.content = status === MessageStatus.THINKING
-        ? existing.content + content
-        : content || existing.content;
-      existing.status = status;
-      existing.parent_message_id = message.parent_message_id
-        ?? existing.parent_message_id;
-      existing.streaming = status !== MessageStatus.THINKING_END;
-      existing.history = status === MessageStatus.THINKING_END;
-      existing.finish_reason = message.finish_reason ?? existing.finish_reason;
-    } else if (content) {
-      list.push({
-        id,
-        message_id: id,
-        parent_message_id: message.parent_message_id ?? null,
-        session_id: sessionId,
-        model: message.model ?? null,
-        created: message.created ?? Math.floor(Date.now() / 1000),
-        role: MessageRoles.ASSISTANT,
-        finish_reason: message.finish_reason ?? null,
-        status,
-        content,
-        tool_calls: null,
-        tool_call_messages: null,
-        remote_tool_calls: null,
-        tool_call_id: null,
-        history: status === MessageStatus.THINKING_END,
-        streaming: status !== MessageStatus.THINKING_END,
-      });
-    }
-
-    // find parent message and hook parent message node
-    const parent = message.parent_message_id
-      && message.parent_message_id !== id
-      ? list.find((item) => item.id === message.parent_message_id)
-      : null;
-    const target = existing ?? list.find((item) => item.id === id);
-    if (!parent && target && status === MessageStatus.THINKING_END && target.content) {
-      // thinking_end 到达后把 reasoning 作为 thinking_messages 保留，
-      // 同一 message.id 转为最终 assistant，后续 content 继续追加。
-      const thinking = {
-        ...target,
-        id: `${target.id}:thinking`,
-        message_id: `${target.id}:thinking`,
-        parent_message_id: target.id,
-        status: MessageStatus.THINKING_END,
-        history: true,
-        streaming: false,
-      };
-      const thinkingById = new Map<string, LocalChatMessage>();
-      for (const item of [...(target.thinking_messages ?? []), thinking]) {
-        thinkingById.set(
-          String(item.message_id ?? item.id ?? ""),
-          item,
-        );
-      }
-      target.thinking_messages = [...thinkingById.values()];
-      target.content = "";
-      target.status = MessageStatus.RUNNING;
-      target.streaming = true;
-      target.history = false;
-    }
-
-    saveMessages(sessionId);
-  };
-
-  const appendAssistant = (
-    sessionId: string,
-    message: LoopChatMessage,
-  ) => {
-    const id = message.id || newId(null);
-    const content = message.content ? message.content : "";
-
-    const status = message.status || MessageStatus.STOP;
-
-    const list = getMessages(sessionId);
-    const existing = list.find((item) => item.id === id);
-
-    if (status === MessageStatus.THINKING || status === MessageStatus.THINKING_END) {
-      appendThinking(sessionId, message);
-      return;
-    }
-
-    if (status === MessageStatus.START || status === MessageStatus.RUNNING) {
-
-      // skip empty chunking data
-      if(content === ""){
-        return
-      }
-
-      const fields = {
-        model: message.model ?? null,
-        created: message.created ?? Math.floor(Date.now() / 1000),
-        finish_reason: message.finish_reason ?? null,
-        status: MessageStatus.RUNNING,
-        tool_calls: message.tool_calls ?? null,
-        tool_call_id: message.tool_call_id ?? null,
-      };
-
-      if (existing) {
-        existing.content += content;
-        Object.assign(existing, fields);
-      } else {
-        list.push({
-          id:id,
-          message_id:message.id,
-          parent_message_id: message.parent_message_id ?? null,
-          chunk_id: message.id,
-          session_id: sessionId,
-          ...fields,
-          role: MessageRoles.ASSISTANT,
-          content,
-          status,
-          history: false,
-          streaming: true,
-        });
-      }
-    }
-    else if(status === MessageStatus.STOP) {
-      const fields = {
-        history: true,
-        streaming: false,
-        status: MessageStatus.STOP,
-      }
-      const target = existing ?? list.find((item) =>
-        item.role === MessageRoles.ASSISTANT
-        && item.status !== MessageStatus.THINKING
-        && item.status !== MessageStatus.THINKING_END);
-      if (target) Object.assign(target, fields);
-    }
-    saveMessages(sessionId);
-  };
 
   /** 保存工具调用事件：一个事件只落一行消息，原样保存三个工具字段。 */
   const saveToolCallMessages = (sessionId: string, event: LoopEvent) => {
@@ -312,21 +143,6 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     saveMessages(sessionId);
   };
 
-  const saveToolResultMessage = (
-    sessionId: string,
-    message: LoopChatMessage,
-  ) => {
-    appendAssistant(sessionId,message)
-  };
-
-  const applyMessages = (sessionId: string, messages: LoopChatMessage[] | undefined) => {
-    if (!Array.isArray(messages)) return;
-    messages.forEach((message, index) => {
-      if (message.role !== MessageRoles.ASSISTANT) return;
-      appendAssistant(sessionId, message);
-    });
-  };
-
   const hasWork = () => queues.size > 0 || busySessions.size > 0;
 
   const clearIdleTimer = (current: Connection) => {
@@ -370,7 +186,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
           role: MessageRoles.USER,
           raw: null,
           finish_reason: null,
-          status: MessageStatus.START,
+          status: MessageStatus.MESSAGE_END,
           input_tokens: 0,
           output_tokens: 0,
           total_tokens: 0,
@@ -468,6 +284,241 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     connection = current;
   };
 
+  const appendErrorEvent= (payload: LoopEvent) => {
+     if (!Array.isArray(payload.messages)) return;
+     if (!payload.session_id) return;
+
+    const sessionId = payload.session_id;
+    const message: LoopChatMessage = payload.messages[0]
+    const list = getMessages(sessionId);
+
+    list.push({
+      id: message.id,
+      message_id: message.id,
+      parent_message_id: message.parent_message_id,
+      session_id: sessionId,
+      model: message.model ?? null,
+      created: message.created ?? Math.floor(Date.now() / 1000),
+      status: MessageStatus.ERROR,
+      role: MessageRoles.ASSISTANT,
+      content: message.content ?? "",
+      history: false,
+      streaming: true,
+    });
+
+    saveMessages(sessionId);
+  }
+
+  const appendStartEvent= (payload: LoopEvent) => {
+    if (!Array.isArray(payload.messages)) return;
+    if (!payload.session_id) return;
+
+    const sessionId = payload.session_id;
+    const message: LoopChatMessage = payload.messages[0]
+
+    const list = getMessages(sessionId);
+
+    list.push({
+      id: message.id,
+      message_id: message.id,
+      parent_message_id: message.parent_message_id,
+      session_id: sessionId,
+      model: message.model ?? null,
+      created: message.created ?? Math.floor(Date.now() / 1000),
+      finish_reason: message.finish_reason,
+      status: MessageStatus.START,
+      tool_calls: message.tool_calls,
+      tool_call_id: message.tool_call_id,
+      role: MessageRoles.ASSISTANT,
+      content: "",
+      history: false,
+      streaming: true,
+    });
+
+    saveMessages(sessionId);
+  }
+
+
+  const appendThinkingEvent= (payload: LoopEvent) => {
+    if (!Array.isArray(payload.messages)) return;
+    if (!payload.session_id) return;
+
+    const sessionId = payload.session_id;
+    const type = payload.last_message_event;
+    const message: LoopChatMessage = payload.messages[0]
+
+    const list = getMessages(sessionId);
+    // must be have parent_message_id
+    const parent_msg = list.find((item) => item.id === message.parent_message_id);
+    if (!parent_msg) {
+      console.error("Not find parent message. thinking_id:" + message.id)
+      return;
+    }
+
+    const end_flag = type === MessageStatus.THINKING_END
+
+    const fields = {
+      model: message.model ?? null,
+      created: message.created ?? Math.floor(Date.now() / 1000),
+      finish_reason: message.finish_reason ?? null,
+      status: type,
+      tool_calls: message.tool_calls ?? null,
+      tool_call_id: message.tool_call_id ?? null,
+      history: end_flag,
+      streaming: !end_flag,
+    }
+
+    const content = message.content ?? "";
+
+    const existing = list.find((item) => item.id === message.id);
+    if (existing) {
+      existing.content = end_flag ? content : existing.content + content;
+      Object.assign(existing, fields);
+    } else {
+      list.push({
+        id: message.id,
+        message_id: message.id,
+        parent_message_id: message.parent_message_id ?? null,
+        session_id: sessionId,
+        ...fields,
+        role: MessageRoles.ASSISTANT,
+        content,
+      } as LocalChatMessage);
+    }
+
+    saveMessages(sessionId);
+
+  }
+
+
+  const appendMessageEvent= (payload: LoopEvent) => {
+    if (!Array.isArray(payload.messages)) return;
+    if (!payload.session_id) return;
+
+    const sessionId = payload.session_id;
+    const type = payload.last_message_event;
+    const message: LoopChatMessage = payload.messages[0]
+
+    const end_flag = type === MessageStatus.MESSAGE_END
+
+    const fields = {
+      model: message.model ?? null,
+      created: message.created ?? Math.floor(Date.now() / 1000),
+      finish_reason: message.finish_reason ?? null,
+      status: type,
+      tool_calls: message.tool_calls ?? null,
+      tool_call_id: message.tool_call_id ?? null,
+      history: end_flag,
+      streaming: !end_flag,
+    }
+
+    const content = message.content ?? "";
+
+    const list = getMessages(sessionId);
+    const existing = list.find((item) => item.id === message.id);
+
+    if (existing) {
+      existing.content = end_flag ? content : existing.content + content;
+      Object.assign(existing, fields);
+    } else {
+      list.push({
+        id: message.id,
+        message_id: message.id,
+        parent_message_id: message.parent_message_id ?? null,
+        session_id: sessionId,
+        ...fields,
+        role: MessageRoles.ASSISTANT,
+        content,
+      } as LocalChatMessage);
+    }
+
+    saveMessages(sessionId);
+  }
+
+  const appendToolCallingEvent = (payload: LoopEvent) => {
+    if (!Array.isArray(payload.messages)) return;
+    if (!payload.session_id) return;
+
+    const sessionId = payload.session_id;
+    const message: LoopChatMessage = payload.messages[0]
+
+    const fields = {
+      message_id: message.id,
+      session_id: payload.session_id,
+      role: message.role,
+      parent_message_id: message.parent_message_id ?? null,
+      model: message.model ?? null,
+      created: message.created ?? Math.floor(Date.now() / 1000),
+      finish_reason: message.finish_reason ?? "tool_calls",
+      status: message.status ?? MessageStatus.TOOL_CALLING,
+      content: message.content ?? "",
+      tool_calls: (payload.tool_calls ?? null) as ToolCall[] | null,
+      tool_call_messages: (payload.tool_call_messages ?? null) as LocalChatMessage[] | null,
+      remote_tool_calls: (payload.remote_tool_calls ?? null) as ToolCall[] | null,
+      tool_call_id: message.tool_call_id ?? null,
+      history: true,
+      streaming: false,
+    } as LocalChatMessage;
+
+    const list = getMessages(sessionId);
+    const existing = list.find((item) => item.message_id === message.id);
+    if (existing) {
+      Object.assign(existing, fields);
+    } else {
+      list.push(fields);
+    }
+
+    saveMessages(sessionId);
+  }
+
+
+  const appendToolCalledEvent = (payload: LoopEvent) => {
+    if (!Array.isArray(payload.messages)) return;
+    if (!payload.session_id) return;
+
+    const sessionId = payload.session_id;
+    const message: LoopChatMessage = payload.messages[0]
+    const type = payload.last_message_event;
+
+    const list = getMessages(sessionId);
+    // must be have parent_message_id
+    const parent_msg = list.find((item) => item.id === message.parent_message_id);
+    if (!parent_msg) {
+      console.error("Not find parent message. tool_called_id:" + message.id)
+      return;
+    }
+
+    const fields = {
+      model: message.model ?? null,
+      created: message.created ?? Math.floor(Date.now() / 1000),
+      status: type,
+      history: true,
+      streaming: false,
+    }
+
+    const content = message.content ?? "";
+
+    const existing = list.find((item) => item.id === message.id);
+    if (existing) {
+      existing.content = content
+      Object.assign(existing, fields);
+    } else {
+      list.push({
+        id: message.id,
+        message_id: message.id,
+        parent_message_id: message.parent_message_id ?? null,
+        session_id: sessionId,
+        ...fields,
+        role: MessageRoles.TOOL,
+        content,
+      } as LocalChatMessage);
+    }
+
+    saveMessages(sessionId);
+
+  }
+
+
   const handleEvent = (current: Connection, event: SseEvent) => {
     drain()
     if (connection !== current) return;
@@ -479,7 +530,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     }
 
     const type = payload.last_message_event;
-    if (type === MessageStatus.ALL_MESSAGES) return;
+
     if (type === MessageStatus.HEARTBEAT) {
       scheduleIdleClose(current);
       return;
@@ -491,23 +542,47 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       current.connected = true;
     }
 
-    const sessionId = typeof payload.session_id === "string" ? payload.session_id : "";
-    if (!sessionId) return;
+    const sessionId = payload.session_id;
+    if (!type || !sessionId || type === MessageStatus.ALL_MESSAGES){
+      return;
+    }
 
     try {
-      if (type === MessageStatus.TOOL_CALLING) {
-        saveToolCallMessages(sessionId, payload);
+
+      if (type === MessageStatus.ERROR) {
+        appendErrorEvent(payload)
+
+      }
+      // receive empty content message
+      else if (type === MessageStatus.START) {
+        appendStartEvent(payload)
+
+      } else if (type === MessageStatus.THINKING_START
+        || type === MessageStatus.THINKING_ITEM_START
+        || type === MessageStatus.THINKING_ITEM_DELTA
+        || type === MessageStatus.THINKING_ITEM_END
+        || type === MessageStatus.THINKING_END
+      ) {
+        appendThinkingEvent(payload)
+
+      }
+      else if (type === MessageStatus.MESSAGE_START
+        || type === MessageStatus.MESSAGE_DELTA
+        || type === MessageStatus.MESSAGE_END
+      ) {
+        appendMessageEvent(payload)
+
+      }
+      else if (type === MessageStatus.TOOL_CALLING) {
+        appendToolCallingEvent(payload)
+
       }
       else if(type === MessageStatus.TOOL_CALLED) {
-         for (const message of [ ...(payload.messages ?? [])]) {
-          saveToolResultMessage(sessionId, message);
-         }
-      } else {
-        applyMessages(sessionId, payload.messages)
+        appendToolCalledEvent(payload)
       }
 
     } catch (e) {
-      console.log(e)
+      console.error(e)
     } finally {
       publish_listener(sessionId)
     }

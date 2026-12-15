@@ -114,8 +114,8 @@ class DeepSeekAdapter(ModelAdapter):
             node_status["start"] = True
 
             start_msg = Message(
-                id=thinking_msg_id,
-                parent_message_id=parent_message_id or response_id,
+                id=response_id,
+                parent_message_id=parent_message_id,
                 created=first_created,
                 provider=provider,
                 model=model,

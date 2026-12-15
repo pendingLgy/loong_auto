@@ -185,7 +185,6 @@ class MessageStore:
             ),
             self.message_table.c.status.notin_(
                 [
-                    GlobalMessageStatus.THINKING.value,
                     GlobalMessageStatus.THINKING_END.value,
                 ]
             ),
