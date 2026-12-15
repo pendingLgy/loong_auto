@@ -31,6 +31,7 @@ from loong_cloud.agent.tools import DEFAULT_LOCAL_TOOLS
 from loong_cloud.config.config_model import ModelConfig
 from loong_cloud.core.exceptions import StorageError
 from loong_cloud.core.logging import log_exception
+from loong_cloud.prompt.sys_prompt import file_markdown_prompt
 from loong_cloud.storage.message_store import MessageStore
 from loong_cloud.storage.session_store import SessionStore
 
@@ -188,7 +189,7 @@ async def submit_message(
         body.tenant_id = request.state.identity.tenant_id
         body.user_id = request.state.identity.id
 
-        llm:LLMParamRequest = body.llm
+        llm: LLMParamRequest = body.llm
         config = ModelConfig(
             provider=llm.provider,
             model=llm.model,
@@ -270,7 +271,7 @@ async def _run_dialogue(
     except Exception as e:
         log_exception(e, f"对话 SSE 执行失败，session_id={session_id}")
 
-        error_content = str(e) if isinstance(e,ModelError) else "system error"
+        error_content = str(e) if isinstance(e, ModelError) else "system error"
 
         if channel.connected:
             await channel.put_frame(
@@ -280,13 +281,15 @@ async def _run_dialogue(
                     client_id=client_id,
                     session_id=session_id,
                     error=False,
-                    messages=[Message(
-                        id=uuid_str(),
-                        parent_message_id=parent_message_id,
-                        status=GlobalMessageStatus.ERROR,
-                        role=GlobalMessageRole.ASSISTANT,
-                        content=error_content,
-                    )],
+                    messages=[
+                        Message(
+                            id=uuid_str(),
+                            parent_message_id=parent_message_id,
+                            status=GlobalMessageStatus.ERROR,
+                            role=GlobalMessageRole.ASSISTANT,
+                            content=error_content,
+                        )
+                    ],
                 ).to_sse(),
             )
 
@@ -297,13 +300,15 @@ async def _run_dialogue(
                     client_id=client_id,
                     session_id=session_id,
                     error=True,
-                    messages=[Message(
-                        id=uuid_str(),
-                        parent_message_id=parent_message_id,
-                        status=GlobalMessageStatus.STOP,
-                        role=GlobalMessageRole.ASSISTANT,
-                        content=error_content,
-                    )],
+                    messages=[
+                        Message(
+                            id=uuid_str(),
+                            parent_message_id=parent_message_id,
+                            status=GlobalMessageStatus.STOP,
+                            role=GlobalMessageRole.ASSISTANT,
+                            content=error_content,
+                        )
+                    ],
                 ).to_sse(),
             )
     finally:
