@@ -22,9 +22,9 @@ Loong Auto 采用 Monorepo 组织云端服务、本地网关与用户界面。�
 | 基础设施 | 异步数据库、SQLite 缓存、依赖注入、请求上下文日志 |
 | 本地网关 | HTTP / SSE 代理、工具审批、本地工具执行、SQLite 状态存储 |
 | 工具 Loop | Web 端自动/人工审批、结果保存、父子消息合并、云端续跑 |
-| Web | SolidJS 2 界面、登录、会话列表、SSE 聊天、工具执行块 |
+| Web | SolidJS 2 界面、登录、会话列表、SSE 聊天、thinking/工具执行、右侧插件面板、工作区目录与文件浏览 |
 | TUI / Electron | 工程骨架，持续建设中 |
-| LLM 与任务编排 | 基础链路可用，复杂编排持续完善 |
+| LLM 与任务编排 | OpenAI Responses、DeepSeek reasoning、Claude Messages 适配器；thinking 与工具调用链路持续完善 |
 
 ## 整体架构
 
@@ -57,6 +57,43 @@ Cloud SSE tool_calling
 ```
 
 所有用户端业务请求经过本地网关访问云端。云端不直接操作用户工作区，本地保留工具执行的最终授权权力。通信采用 HTTP / HTTPS 与 SSE。
+
+## Web 插件与右侧栏
+
+Web 右侧栏默认显示插件面板，不自动打开目录或文件。当前提供工作区目录浏览插件：
+
+```text
+插件面板
+  -> 选择工作区
+  -> 打开工作区目录 Tab
+  -> 浏览目录并打开文件 Tab
+```
+
+- 支持同时打开多个工作区 Tab；
+- 每个工作区独立加载目录树；
+- 文件内容在右侧文件 Tab 中查看，支持行号、语法高亮、复制与刷新；
+- 插件动作通过应用内事件总线传递，右侧栏状态由 `RightPanelContext` 管理；
+- 已打开的工作区与文件 Tab 持久化到浏览器本地存储，退出登录或退出客户端时清空。
+
+## 模型与 SSE
+
+云端模型适配层当前支持：
+
+- OpenAI Responses API；
+- DeepSeek Chat Completions，支持 `thinking_level` 与 reasoning；
+- Claude Messages API，支持 thinking 与工具调用。
+
+SSE 流使用 `LoopEvent.last_message_event` 表示事件类型，包含：
+
+```text
+start
+message.start / message.delta / message.end
+thinking.start / thinking.item.* / thinking.end
+tool_calling / tool_called
+stop / all_messages / error
+```
+
+详见 [LLM SSE 事件状态流转](cloud/LLM_SSE_EVENT_FLOW.md)。
 
 ## 技术栈
 
@@ -164,6 +201,16 @@ uv run --package loong-cloud python -m pytest cloud/tests -v
 
 本地网关部分测试仍依赖旧消息契约，需要先完成迁移；真实云端、本地网关和工具联调需要启动服务并配置测试环境。
 
+模型 API 集成测试位于：
+
+```text
+cloud/tests/test_openai_api.py
+cloud/tests/test_deepseek_api.py
+cloud/tests/test_claude_api.py
+```
+
+运行前需启动 cloud 服务，并在 `cloud/.env.api_key` 中配置对应供应商密钥。
+
 ## 配置
 
 云端配置入口为 `GlobalConfig`，支持 `.env`、`.yaml` 和 `.yml`。环境变量使用 `LOONG_` 前缀，双下划线 `__` 表示嵌套层级。
@@ -214,6 +261,7 @@ Python 使用 uv workspace 管理，根 `pyproject.toml` 统一约束版本，�
 - [Web 消息加载与增量同步](web/message-sync.md)
 - [Web 工具调用 Loop](web/tool-loop.md)
 - [Web UI 规范](web/UI_Spec.md)
+- [LLM SSE 事件状态流转](cloud/LLM_SSE_EVENT_FLOW.md)
 - [项目协作规范](AGENTS.md)
 - [Web 协作规范](web/AGENTS.md)
 
