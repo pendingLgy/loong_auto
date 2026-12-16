@@ -505,7 +505,7 @@ class OpenAIAdapter(ModelAdapter):
         completed_tool_uses: list[dict[str, Any]] = []
 
         response_id = uuid_str()
-        first_created = int(time.time())
+        first_created = time.time_ns() // 1_000_000
 
         # print(f"openai_msg:\n{json.dumps(body,ensure_ascii=False)}")
 
@@ -518,7 +518,6 @@ class OpenAIAdapter(ModelAdapter):
                     if event_type == OpenAIResponseEvent.RESPONSE_CREATED.value:
                         response = data.get("response") or {}
                         response_id = response.get("id", response_id)
-                        first_created = response.get("created_at", first_created)
 
                     message = self._handler_event(
                         data=data,

@@ -43,7 +43,8 @@ class DeepSeekAdapter(ModelAdapter):
             if provider == "deepseek":
                 if message.role == GlobalMessageRole.ASSISTANT:
                     if message.status == GlobalMessageStatus.TOOL_CALLING and message.tool_calls:
-                        item = {"role": "assistant", "content": message.content}
+                        item = {"role": "assistant", "content": message.content,
+                                "reasoning_content": ""}
 
                         thinking_msg = request.messages[index - 1]
                         if thinking_msg.status == GlobalMessageStatus.THINKING_END:
@@ -64,7 +65,7 @@ class DeepSeekAdapter(ModelAdapter):
                         messages.append(item)
 
                     elif message.status == GlobalMessageStatus.STOP:
-                        item = {"role": "assistant", "content": message.content}
+                        item = {"role": "assistant", "content": message.content, "reasoning_content": ""}
                         thinking_msg = request.messages[index - 1]
                         if thinking_msg.status == GlobalMessageStatus.THINKING_END:
                             item["reasoning_content"] = thinking_msg.content
@@ -306,7 +307,7 @@ class DeepSeekAdapter(ModelAdapter):
 
         response_id = uuid_str()
         thinking_msg_id = uuid_str()
-        first_created = int(time.time())
+        first_created = time.time_ns() // 1_000_000
 
         node_status = {
             "start": False,
@@ -325,7 +326,6 @@ class DeepSeekAdapter(ModelAdapter):
                     # init
                     if response_id is None:
                         response_id = data.get("id")
-                        first_created = data.get("created", first_created)
 
                     first_created += 1
                     messages = self._handler_event(

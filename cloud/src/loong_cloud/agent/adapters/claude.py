@@ -458,7 +458,7 @@ class ClaudeCodeAdapter(ModelAdapter):
         completed_tool_uses: list[dict[str, Any]] = []
 
         response_id = uuid_str()
-        first_created = int(time.time())
+        first_created = time.time_ns() // 1_000_000
 
         # print(f"anthropic_msg:\n{json.dumps(body, ensure_ascii=False)}")
 

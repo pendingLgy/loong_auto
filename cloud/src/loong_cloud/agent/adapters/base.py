@@ -85,6 +85,11 @@ class ModelAdapter(ABC):
                 headers=headers,
                 timeout=self.connection.timeout,
             ) as response:
+
+                if response.is_error:
+                    raw_bytes = await response.aread()
+                    error_text = raw_bytes.decode("utf-8", errors="replace")
+
                 response.raise_for_status()
                 lines = []
                 async for line in response.aiter_lines():
@@ -103,7 +108,7 @@ class ModelAdapter(ABC):
                     raise ValueError("SSE 帧未完整结束")
         except httpx.HTTPError as exc:
             error = ModelError(f"http request error（{self.config.provider}，{type(exc).__name__}）{str(exc)}")
-            logger.exception("模型流式调用失败, body:{} error:{}", json.dumps(body), str(exc))
+            logger.exception("模型流式调用失败, error:{} \nresponse:{} \nbody:{}", str(exc), error_text, json.dumps(body))
             raise error from None
         except (ValueError, KeyError, IndexError, TypeError) as exc:
             error = ModelError(f"model error（{self.config.provider}，{type(exc).__name__}）{str(exc)}")
