@@ -1,9 +1,9 @@
-import {ToolInfoResponse} from "@loong/web-api";
+import {AddMessageRequest, MessageRoles, MessageStatus, ToolInfoResponse} from "@loong/web-api";
 import type {ApiClient} from "../http";
 
-import type {ChatExecutor, LocalChatMessage} from "./types";
-import {MessageRoles, MessageStatus} from "@loong/web-api";
-import {findWaitingExecuteToolCalls, newId} from "./sse-message-util";
+import {LocalChatMessage} from "./types";
+import {findWaitingExecuteToolCalls} from "./sse-message-util";
+import {ChatExecutor, ChatIdentity} from "./executor";
 
 export interface ToolExecutionLoopOptions {
   client: () => ApiClient;
@@ -11,6 +11,7 @@ export interface ToolExecutionLoopOptions {
   sessionId: () => string;
   workspaceId: () => string;
   sessionTitle: () => string;
+  identity: () => ChatIdentity;
 }
 
 export interface ToolExecutionLoop {
@@ -30,6 +31,14 @@ export interface ToolExecutionLoop {
     provider: string,
     model: string,
     thinking_level?: string | null
+  ) => Promise<void>;
+  /** 清除当前消息的工具去重记录后重新执行（重试按钮使用）。 */
+  retry: (
+    message: LocalChatMessage,
+    permission: "read" | "edit" | "full",
+    provider: string,
+    model: string,
+    thinking_level?: string | null,
   ) => Promise<void>;
 }
 
@@ -91,9 +100,6 @@ export function createToolExecutionLoop(
     message: LocalChatMessage,
     toolId: string,
     approved: boolean,
-    provider: string,
-    model: string,
-    thinking_level?: string | null,
   ) => {
     const sessionId = options.sessionId();
     if (!sessionId) return;
@@ -110,7 +116,6 @@ export function createToolExecutionLoop(
       response,
     );
 
-    await submitAllTollDoneMsg(message.session_id ?? "", message.id ?? "", provider, model, thinking_level);
   };
 
   const resolve = async (
@@ -121,7 +126,8 @@ export function createToolExecutionLoop(
     model: string,
     thinking_level?: string | null
   ) => {
-   await runTool(message, toolId, approved, provider, model, thinking_level);
+   await runTool(message, toolId, approved);
+   await submitAllTollDoneMsg(message.session_id ?? "", message.id ?? "", provider, model, thinking_level);
   }
 
   const autoExecute = async (
@@ -132,17 +138,11 @@ export function createToolExecutionLoop(
     thinking_level?: string | null,
   ) => {
     const key = messageKey(message);
-    const resolvedIds = new Set(
-      (message.tool_call_messages ?? [])
-        .map((toolMessage) => toolMessage.tool_call_id)
-        .filter((id): id is string => typeof id === "string"),
-    );
 
     const waiting_execute_remote_calls = findWaitingExecuteToolCalls(message);
     for (const call of waiting_execute_remote_calls) {
       const toolId = String(call.id ?? "");
       if (!toolId) continue;
-      if (resolvedIds.has(toolId)) continue;
       if (attempted.has(`${key}:${toolId}`)) continue;
 
       const dangerous = Boolean(
@@ -151,9 +151,53 @@ export function createToolExecutionLoop(
       if (permission === "edit" && dangerous) continue;
 
       attempted.add(`${key}:${toolId}`);
-      await runTool(message, toolId, true, provider, model, thinking_level);
+      await runTool(message, toolId, true);
+    }
+
+    if (waiting_execute_remote_calls && waiting_execute_remote_calls.length > 0){
+      for (const call of waiting_execute_remote_calls) {
+        const dangerous = Boolean(
+          (call.arguments as Record<string, unknown> | undefined)?.dangerous,
+        );
+        if (permission === "edit" && dangerous) return;
+      }
+
+      await submitAllTollDoneMsg(message.session_id ?? "", message.id ?? "", provider, model, thinking_level);
     }
   };
 
-  return {resolve, autoExecute};
+  const retry = async (
+    message: LocalChatMessage,
+    permission: "read" | "edit" | "full",
+    provider: string,
+    model: string,
+    thinking_level?: string | null,
+  ) => {
+    const waiting_execute_remote_calls = findWaitingExecuteToolCalls(message);
+    if(waiting_execute_remote_calls && waiting_execute_remote_calls.length > 0){
+      await autoExecute(message, permission, provider, model, thinking_level);
+    } else {
+      if (!message.session_id) {
+        return
+      }
+
+      const {tenant_id, user_id} = options.identity();
+      const request: AddMessageRequest = {
+        tenant_id,
+        user_id,
+        workspace_id: options.workspaceId(),
+        session_id: options.sessionId(),
+        session_title: options.sessionTitle(),
+        tools:[],
+        messages:[],
+        parent_message_id: message.id ?? null,
+        llm: {provider: provider, model: model, thinking_level: thinking_level},
+      };
+
+      void options.chatExecutor.start()
+      await options.client()?.events.retry({sessionId: options.sessionId(), request: request})
+    }
+  };
+
+  return {resolve, autoExecute, retry};
 }

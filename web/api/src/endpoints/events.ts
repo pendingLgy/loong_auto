@@ -20,6 +20,17 @@ export const EVENT_ENDPOINTS = {
     "POST",
     "/api/cloud/session/{sessionId}/message",
   ),
+  retry: defineEndpoint<
+    {
+      sessionId: string;
+      request: AddMessageRequest;
+      headers?: EventSubmitHeadersRequest;
+    },
+    void
+  >(
+    "POST",
+    "/api/cloud/session/{sessionId}/message/retry",
+  ),
 } as const;
 
 /** 事件接口。 */

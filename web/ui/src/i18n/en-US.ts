@@ -11,6 +11,7 @@ export const enUS = {
   "chat.pendingApproval": "Pending approval",
   "chat.removeAttachment": "Remove {name}",
   "chat.copyMessage": "Copy message",
+  "chat.retry": "Retry",
   "chat.copyCode": "Copy code",
   "chat.fileApproval": "File operation approval required",
   "chat.currentTool": "Current tool",

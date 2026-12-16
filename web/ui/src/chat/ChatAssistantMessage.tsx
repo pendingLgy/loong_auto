@@ -1,7 +1,7 @@
 import {For, Show, createSignal, onCleanup} from "solid-js";
 import type {JSX} from "@solidjs/web";
 
-import {CheckIcon, CopyIcon} from "../assets/icons";
+import {CheckIcon, CopyIcon, RetryIcon} from "../assets/icons";
 import {useUiI18n} from "../i18n";
 import {ChatMarkdown} from "./ChatMarkdown";
 import {copyText} from "./copy";
@@ -32,6 +32,7 @@ export interface ChatAssistantMessageProps {
   onRejectFile?: (file: ChatApprovalFile) => void;
   onFileOpen?: (path: string) => void;
   onCopy?: () => void;
+  onRetry?: () => undefined | void | Promise<void>;
 }
 
 /** 助手消息：工具执行内容、Markdown 内容与复制操作，整体左对齐。 */
@@ -71,6 +72,17 @@ export function ChatAssistantMessage(props: ChatAssistantMessageProps) {
               ? <CheckIcon class="h-3.5 w-3.5 text-emerald-500" />
               : <CopyIcon class="h-3.5 w-3.5" />}
           </button>
+          <Show when={props.onRetry}>
+            <button
+              type="button"
+              onClick={() => props.onRetry?.()}
+              aria-label={t("chat.retry", "重试")}
+              title={t("chat.retry", "重试")}
+              class="grid h-6 w-6 place-items-center rounded text-slate-400 outline-none transition hover:bg-slate-100 hover:text-slate-600 focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-300"
+            >
+              <RetryIcon class="h-3.5 w-3.5"/>
+            </button>
+          </Show>
           <time datetime={dateTimeValue(props.createdAt)}>
             {formatMessageTime(props.createdAt)}
           </time>

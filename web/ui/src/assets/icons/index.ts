@@ -5,5 +5,6 @@ export {ChevronRightIcon} from "./ChevronRightIcon";
 export {CopyIcon} from "./CopyIcon";
 export {PauseIcon} from "./PauseIcon";
 export {PlusIcon} from "./PlusIcon";
+export {RetryIcon} from "./RetryIcon";
 export {SendIcon} from "./SendIcon";
 export {TrashIcon} from "./TrashIcon";

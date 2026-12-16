@@ -1,5 +1,4 @@
-import type {ApiClient} from "../http";
-import {AddMessageRequest, ToolCall, ToolInfoResponse} from "@loong/web-api";
+import {AddMessageRequest, ToolCall} from "@loong/web-api";
 
 
 /** 本地聊天消息。 */
@@ -18,6 +17,7 @@ export interface LocalChatMessage {
   reasoning?: string | null;
   /** thinking 子消息，按 created 与工具一起展示。 */
   thinking_messages?: LocalChatMessage[] | null;
+  stop_messages?: LocalChatMessage[] | null;
   tool_calls?: ToolCall[] | null;
   tool_call_messages?: LocalChatMessage[] | null;
   remote_tool_calls?: ToolCall[] | null;
@@ -85,28 +85,4 @@ export interface LoopEvent {
   remote_tool_calls?: ToolCall[];
 }
 
-export interface ChatIdentity {
-  tenant_id: string;
-  user_id: string;
-}
-
-export interface ChatExecutorOptions {
-  apiClient: () => ApiClient;
-  headers?: () => HeadersInit;
-  identity: () => ChatIdentity;
-  onError?: (message: string) => void;
-}
-
-export interface ChatExecutor {
-  enqueue: (message: EnqueueChatMessage) => void;
-  new_chat: (message: EnqueueChatMessage) => Promise<boolean>;
-  start: () => void;
-  stop: () => void;
-  pendingCount: () => number;
-  messages: (sessionId: string) => LocalChatMessage[];
-  saveToolResult: (sessionId: string, parentMessageId: string, result: ToolInfoResponse) => void;
-  remove_session:(sessionId: string) => void;
-  clearAll: () => void;
-  subscribe: (sessionId: string, listener: () => void) => () => void;
-}
 

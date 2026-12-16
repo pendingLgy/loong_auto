@@ -1,10 +1,8 @@
-import {AddMessageRequest, MessageRoles, MessageStatus, ToolCall} from "@loong/web-api";
-
+import {AddMessageRequest, MessageRoles, MessageStatus, ToolCall, ToolInfoResponse} from "@loong/web-api";
+import type {ApiClient} from "../http";
 import {createSseEventConnection, type SseEvent, type SseEventConnection} from "./sse";
 import {type ChatStorage, createChatStorage} from "./storage";
 import {
-  ChatExecutor,
-  ChatExecutorOptions,
   EnqueueChatMessage,
   LocalChatMessage,
   LoopChatMessage,
@@ -26,6 +24,32 @@ const MAX_SUBMIT_ATTEMPTS = 3;
 
 const errorMessage = (reason: unknown) =>
   reason instanceof Error ? reason.message : String(reason);
+
+
+export interface ChatIdentity {
+  tenant_id: string;
+  user_id: string;
+}
+
+export interface ChatExecutorOptions {
+  apiClient: () => ApiClient;
+  headers?: () => HeadersInit;
+  identity: () => ChatIdentity;
+  onError?: (message: string) => void;
+}
+
+export interface ChatExecutor {
+  enqueue: (message: EnqueueChatMessage) => void;
+  new_chat: (message: EnqueueChatMessage) => Promise<boolean>;
+  start: () => void;
+  stop: () => void;
+  pendingCount: () => number;
+  messages: (sessionId: string) => LocalChatMessage[];
+  saveToolResult: (sessionId: string, parentMessageId: string, result: ToolInfoResponse) => void;
+  remove_session:(sessionId: string) => void;
+  clearAll: () => void;
+  subscribe: (sessionId: string, listener: () => void) => () => void;
+}
 
 interface Connection {
   sse: SseEventConnection;
@@ -143,7 +167,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
         messages: pending.messages?.length ? pending.messages : [{
           id: pending.message_id,
           model: pending.model,
-          created: Math.floor(Date.now() / 1000),
+          // created: Date.now(),
           role: MessageRoles.USER,
           raw: null,
           finish_reason: null,
@@ -505,6 +529,37 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
 
   }
 
+  const appendParentStopMessage = (payload: LoopEvent) => {
+    if (!Array.isArray(payload.messages)) return;
+    if (!payload.session_id) return;
+
+    const sessionId = payload.session_id;
+    const message: LoopChatMessage = payload.messages[0]
+
+    const list = getMessages(sessionId);
+    const existing = list.find((item) => item.message_id === message.id);
+    if (!existing) {
+      console.error("Not find message.", {
+        message_id: message.id,
+        payload,
+      });
+      return;
+    }
+    // must be have parent_message_id
+    const parent_msg = list.find((item) => item.id === message.parent_message_id || item.id === message.id);
+    if (!parent_msg) {
+      console.error("Not find parent message.", {
+        message_id: message.id,
+        payload,
+      });
+      return;
+    }
+
+    parent_msg.stop_messages = [...(parent_msg.stop_messages ?? []), existing]
+
+  }
+
+
   const mergeParentToolsData = (payload:LoopEvent) => {
     if (!Array.isArray(payload.messages)) return;
     if (!payload.session_id) return;
@@ -610,7 +665,9 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
         appendToolCalledEvent(payload)
         mergeParentToolsData(payload)
       }
-
+      else if(type === MessageStatus.STOP) {
+        appendParentStopMessage(payload)
+      }
     } catch (e) {
       console.error(e)
     } finally {

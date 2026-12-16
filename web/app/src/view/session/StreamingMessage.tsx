@@ -18,6 +18,7 @@ interface StreamingAssistantMessageProps {
   onApproveTool?: (tool: ChatTool) => void | Promise<void>;
   onRejectTool?: (tool: ChatTool) => void | Promise<void>;
   onFileOpen?: (path: string) => void;
+  onRetry?: () => undefined | void | Promise<void>;
   onTick?: () => void;
 }
 
@@ -139,6 +140,7 @@ export function StreamingAssistantMessage(props: StreamingAssistantMessageProps)
       />
       <ChatAssistantMessage
         content={shown()}
+        onRetry={props.onRetry}
         createdAt={props.createdAt}
         onFileOpen={props.onFileOpen}
       />

@@ -31,6 +31,7 @@ import {createVirtualList} from "@solid-primitives/virtual";
 import {ThreeDotsLoadingIcon} from "../../assets/icons/ThreeDotsLoadingIcon";
 import {StreamingAssistantMessage} from "./StreamingMessage";
 import {emitOpenFile} from "../../event-bus";
+import {useLoginContext} from "../../context/LoginContext";
 
 const measuredHeightCache = new Map<string, number>();
 
@@ -94,6 +95,9 @@ export function ChatPanel(props: ChatPanelProps) {
   const [historyLoading, setHistoryLoading] = createSignal(false);
   const [sseMsgCount, setSseMsgCount] = createSignal(0);
   const [waitingSse, setWaitingSse] = createSignal(false);
+  const [retry,setRetry] = createSignal<string>()
+
+  const {loginUser} = useLoginContext();
 
   let scrollRef: HTMLDivElement | undefined;
   let bottomRafId: number | undefined;
@@ -134,6 +138,10 @@ export function ChatPanel(props: ChatPanelProps) {
 
   const toolExecutionLoop = createToolExecutionLoop({
     client: () => serverApiClient(),
+    identity: () => {
+      const user = loginUser();
+      return {tenant_id: user?.tenant_id ?? "", user_id: user?.id ?? ""};
+    },
     chatExecutor: sessionChatExecutor,
     sessionId: () => props.conversationId,
     workspaceId: () => workspace().id,
@@ -198,6 +206,32 @@ export function ChatPanel(props: ChatPanelProps) {
     });
   };
 
+  const canRetryMessage = (msg:LocalChatMessage):boolean => {
+    return Boolean(
+      permission() &&
+      provider() !== "" &&
+      model() !== "" &&
+      retry() &&
+      retry() === msg.id &&
+      !msg.stop_messages
+    );
+  }
+
+  const retrySubmitMessage = async (msg: LocalChatMessage) => {
+    try {
+      await toolExecutionLoop.retry(
+        msg,
+        permission(),
+        provider(),
+        model(),
+        thinkingLevel(),
+      );
+    } catch (err) {
+      console.error("Retry submit message failed:", {messageId: msg.id, err});
+    }
+  };
+
+
   const loadingHistoryList = async (targetSessionId: string, page = 1) => {
     if (historyLoading()) return;
     if (page == 1){
@@ -229,7 +263,7 @@ export function ChatPanel(props: ChatPanelProps) {
       const processed = assembleMessagesByParent([...tmpMessages,...serverMessagesRaw,...localMessagesRaw])
         .sort((left, right) =>
           messageTime(left.created) - messageTime(right.created));
-      // console.log(processed)
+      console.log(processed)
 
       setMessages(processed.map((message) => ({...message})));
       if (page == 1){
@@ -237,10 +271,9 @@ export function ChatPanel(props: ChatPanelProps) {
         if (last_msg.role == MessageRoles.USER){
           setWaitingSse(true)
         }
-        // TODO
         else if(last_msg.role == MessageRoles.ASSISTANT){
           if(last_msg.status == MessageStatus.TOOL_CALLING){
-            toolExecutionLoop.autoExecute(last_msg,permission(),provider(),model(),thinkingLevel())
+            setRetry(last_msg.id ?? "")
           }
         }
       }
@@ -525,6 +558,13 @@ export function ChatPanel(props: ChatPanelProps) {
                             onApproveTool={(tool) => approveTool(current(), tool, true)}
                             onRejectTool={(tool) => approveTool(current(), tool, false)}
                             onFileOpen={openChatFile}
+                            onRetry={
+                              canRetryMessage(current())
+                                ? () => {
+                                  void retrySubmitMessage(current());
+                                }
+                                : undefined
+                            }
                           />
                         </Match>
                       </Switch>

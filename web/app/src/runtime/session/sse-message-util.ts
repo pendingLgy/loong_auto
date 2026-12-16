@@ -204,6 +204,9 @@ export function assembleMessagesByParent(
       }
       else if (child.role === MessageRoles.ASSISTANT) {
         if (!child.tool_calls?.length) {
+          if(child.status == MessageStatus.STOP){
+            parent.stop_messages = [...(parent.stop_messages ?? []), child]
+          }
           if (child.content) parent.content = child.content;
           if (child.reasoning) parent.reasoning = child.reasoning;
           if (child.thinking_messages?.length) {
