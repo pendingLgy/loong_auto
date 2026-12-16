@@ -53,7 +53,7 @@ class OpenAIAdapter(ModelAdapter):
             thinking_level = None
 
         messages: list[dict[str, Any]] = []
-        for message in request.messages:
+        for index, message in enumerate(request.messages):
             if message.role == GlobalMessageRole.SYSTEM.value:
                 messages.append(
                     {
@@ -117,22 +117,29 @@ class OpenAIAdapter(ModelAdapter):
                             messages.extend(item_tools)
 
                     elif message.status == GlobalMessageStatus.THINKING_END:
-                        item = raw_data.get("item")
-                        if item and item.get("id"):
-                            reason = {
-                                "id": item.get("id"),
-                                "type": "reasoning",
-                                "summary": [
-                                    {
-                                        "text": sm.get("text"),
-                                        "type": "summary_text",
-                                    }
-                                    for sm in item.get("summary", [])
-                                ],
-                                "encrypted_content": item.get("encrypted_content"),
-                            }
 
-                            messages.append(reason)
+                        # 检查当前消息之后是否还有新的 USER 消息（工具结果回传不属于新 USER 消息）
+                        has_subsequent_user_msg = any(msg.role == GlobalMessageRole.USER for msg in
+                                                      request.messages[index + 1:])
+
+                        # 仅在当前助手轮次属于最新交互链（尚未开启下一轮用户提问）时，保留思考块并置于最前
+                        if not has_subsequent_user_msg:
+                            item = raw_data.get("item")
+                            if item and item.get("id"):
+                                reason = {
+                                    "id": item.get("id"),
+                                    "type": "reasoning",
+                                    "summary": [
+                                        {
+                                            "text": sm.get("text"),
+                                            "type": "summary_text",
+                                        }
+                                        for sm in item.get("summary", [])
+                                    ],
+                                    "encrypted_content": item.get("encrypted_content"),
+                                }
+
+                                messages.append(reason)
 
                 elif message.role == GlobalMessageRole.TOOL.value:
                     output_str = message.content if isinstance(message.content, str) else json.dumps(message.content, ensure_ascii=False)
@@ -150,7 +157,7 @@ class OpenAIAdapter(ModelAdapter):
                         {
                             "role": GlobalMessageRole.ASSISTANT,
                             "type": "message",
-                            "content": [{"type": "input_text", "text": message.content}],
+                            "content": [{"type": "output_text", "text": message.content}],
                         }
                     )
 

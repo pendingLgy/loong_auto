@@ -140,14 +140,7 @@ export function ChatPanel(props: ChatPanelProps) {
     sessionTitle: () => {
       const exist = messages().find((message) => message && message.role === "user")
       return exist && exist.content ? exist.content.slice(0, 10) : "New chat"
-    },
-    onToolExecuted: (message, _toolId, result) => {
-      sessionChatExecutor.saveToolResult(
-        props.conversationId,
-        message.id ?? message.message_id ?? "",
-        result,
-      );
-    },
+    }
   });
 
   const approveTool = async (
@@ -237,11 +230,18 @@ export function ChatPanel(props: ChatPanelProps) {
         .sort((left, right) =>
           messageTime(left.created) - messageTime(right.created));
       // console.log(processed)
+
       setMessages(processed.map((message) => ({...message})));
       if (page == 1){
         const last_msg = processed[processed.length -1]
         if (last_msg.role == MessageRoles.USER){
           setWaitingSse(true)
+        }
+        // TODO
+        else if(last_msg.role == MessageRoles.ASSISTANT){
+          if(last_msg.status == MessageStatus.TOOL_CALLING){
+            toolExecutionLoop.autoExecute(last_msg,permission(),provider(),model(),thinkingLevel())
+          }
         }
       }
 
@@ -304,7 +304,6 @@ export function ChatPanel(props: ChatPanelProps) {
 
       const status = inc.status;
       if (
-        status == MessageStatus.START ||
         status == MessageStatus.CONNECTED ||
         status == MessageStatus.HEARTBEAT ||
         status == MessageStatus.STOP ||
@@ -349,21 +348,20 @@ export function ChatPanel(props: ChatPanelProps) {
       setFollowBottom(true);
     }
 
+    const processed = assembleMessagesByParent(nextList)
+      .sort((left, right) =>messageTime(left.created) - messageTime(right.created));
+
     if (permissionReady()) {
-      for (const message of nextList) {
+      for (const message of processed) {
         if (
           message.role === MessageRoles.ASSISTANT
           && message.status === MessageStatus.TOOL_CALLING
-          && message.streaming === false
           && message.tool_calls?.length
         ) {
           void toolExecutionLoop.autoExecute(message, permission(), provider(), model(), thinkingLevel());
         }
       }
     }
-
-    const processed = assembleMessagesByParent(nextList)
-      .sort((left, right) =>messageTime(left.created) - messageTime(right.created));
 
     // console.log(processed)
     setMessages(processed);

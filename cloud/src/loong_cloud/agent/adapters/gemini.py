@@ -53,13 +53,19 @@ class GeminiAdapter(ModelAdapter):
             if message.provider == "gemini":
                 if message.role == GlobalMessageRole.ASSISTANT.value:
                     if message.status == GlobalMessageStatus.THINKING_END:
-                        raw_data = message.raw if isinstance(message.raw, dict) else {}
-                        thinking_blocks = raw_data.get("thinking_blocks", [])
 
-                        for block in thinking_blocks:
-                            raw_parts = block.get("parts", [])
-                            signature = block.get("signature", None)
-                            contents.append({"type": "thought", "signature": signature, "summary": [{"type": "text", "text": part.get("text", "")} for part in raw_parts]})
+                        # 检查当前消息之后是否还有新的 USER 消息（工具结果回传不属于新 USER 消息）
+                        has_subsequent_user_msg = any(msg.role == GlobalMessageRole.USER for msg in
+                                                      request.messages[index + 1:])
+                        # 仅在当前助手轮次属于最新交互链（尚未开启下一轮用户提问）时，保留思考块并置于最前
+                        if not has_subsequent_user_msg:
+                            raw_data = message.raw if isinstance(message.raw, dict) else {}
+                            thinking_blocks = raw_data.get("thinking_blocks", [])
+
+                            for block in thinking_blocks:
+                                raw_parts = block.get("parts", [])
+                                signature = block.get("signature", None)
+                                contents.append({"type": "thought", "signature": signature, "summary": [{"type": "text", "text": part.get("text", "")} for part in raw_parts]})
 
                     elif message.status == GlobalMessageStatus.STOP:
                         contents.append({"type": "model_output", "content": [{"type": "text", "text": message.content or ""}]})
@@ -473,7 +479,7 @@ class GeminiAdapter(ModelAdapter):
                             yield message
 
         except ModelError as e:
-            logger.exception("gemini sse error:")
+            logger.exception("gemini sse error",e)
             raise e
         except Exception as e:
             logger.exception("gemini stream unexpected error: {}", e)

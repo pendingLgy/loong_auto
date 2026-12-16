@@ -304,7 +304,7 @@ class DeepSeekAdapter(ModelAdapter):
         config_model = config.model
         text, completed_tool_uses, reasonings = [], {}, []
 
-        response_id = None
+        response_id = uuid_str()
         thinking_msg_id = uuid_str()
         first_created = int(time.time())
 
@@ -327,6 +327,7 @@ class DeepSeekAdapter(ModelAdapter):
                         response_id = data.get("id")
                         first_created = data.get("created", first_created)
 
+                    first_created += 1
                     messages = self._handler_event(
                         data=data,
                         text=text,

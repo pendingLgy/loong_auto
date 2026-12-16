@@ -191,8 +191,11 @@ class MessageStore:
         )
 
         async with self.db.session() as session:
-            total = await session.scalar(select(func.count()).select_from(self.message_table).where(*where))
-            rows = (await session.execute(select(self.message_table).where(*where).order_by(self.message_table.c.id.desc()).offset((page - 1) * page_size).limit(page_size))).mappings().all()
+            total = await session.scalar(
+                select(func.count()).select_from(self.message_table).where(*where))
+            rows = (await session.execute(select(self.message_table).where(*where).order_by(
+                self.message_table.c.id.desc()).offset((page - 1) * page_size).limit(
+                page_size))).mappings().all()
 
             parent_message_ids = [row["message_id"] for row in rows if row["message_id"]]
             child_rows = []

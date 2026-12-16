@@ -103,9 +103,9 @@ class ModelAdapter(ABC):
                     raise ValueError("SSE 帧未完整结束")
         except httpx.HTTPError as exc:
             error = ModelError(f"http request error（{self.config.provider}，{type(exc).__name__}）{str(exc)}")
-            logger.exception("模型流式调用失败 {}", str(exc))
+            logger.exception("模型流式调用失败, body:{} error:{}", json.dumps(body), str(exc))
             raise error from None
         except (ValueError, KeyError, IndexError, TypeError) as exc:
             error = ModelError(f"model error（{self.config.provider}，{type(exc).__name__}）{str(exc)}")
-            logger.exception("模型流式调用失败 {}", str(exc))
+            logger.exception("模型流式调用失败, body:{} error:{}",json.dumps(body),str(exc))
             raise error from None

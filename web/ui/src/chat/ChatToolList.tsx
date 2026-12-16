@@ -14,6 +14,7 @@ export interface ChatTool {
   content: string;
   result?: string;
   dangerous?: boolean;
+  executed?: boolean;
   status?: ChatToolStatus;
   toolCallStatus?: ChatToolCallStatus;
   created?: number | string | null;

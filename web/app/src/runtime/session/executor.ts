@@ -1,4 +1,4 @@
-import {AddMessageRequest, ToolCall, MessageRoles, MessageStatus} from "@loong/web-api";
+import {AddMessageRequest, MessageRoles, MessageStatus, ToolCall} from "@loong/web-api";
 
 import {createSseEventConnection, type SseEvent, type SseEventConnection} from "./sse";
 import {type ChatStorage, createChatStorage} from "./storage";
@@ -11,9 +11,14 @@ import {
   LoopEvent,
   PendingChatMessage,
 } from "./types";
-import {newId} from "./sse-message-util";
+import {
+  markExecutedToolCalls,
+  mergeToolCallsByKey,
+  mergeToolMessageArray,
+  newId, toLocalToolResult
+} from "./sse-message-util";
 
-const IDLE_CLOSE_MS = 10_000;
+const IDLE_CLOSE_MS = 60_000;
 const RECONNECT_MS = 1_000;
 const COMPENSATION_MS = 3_000;
 const CONNECT_TIMEOUT_MS = 5_000;
@@ -476,8 +481,8 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       status: type,
       history: true,
       streaming: false,
+      tool_call_id: message.tool_call_id
     }
-
     const content = message.content ?? "";
 
     const existing = list.find((item) => item.id === message.id);
@@ -500,6 +505,48 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
 
   }
 
+  const mergeParentToolsData = (payload:LoopEvent) => {
+    if (!Array.isArray(payload.messages)) return;
+    if (!payload.session_id) return;
+
+    const sessionId = payload.session_id;
+    const message: LoopChatMessage = payload.messages[0]
+
+    const list = getMessages(sessionId);
+    const existing = list.find((item) => item.message_id === message.id);
+    if (!existing) {
+      console.error("Not find message.", {
+        message_id: message.id,
+        payload,
+      });
+      return;
+    }
+    // must be have parent_message_id
+    const parent_msg = list.find((item) => item.id === message.parent_message_id || item.id === message.id);
+    if (!parent_msg) {
+      console.error("Not find parent message.", {
+        message_id: message.id,
+        payload,
+      });
+      return;
+    }
+
+    const tool_call_messages: LocalChatMessage[] = [];
+
+    if (existing.role === MessageRoles.TOOL) {
+      tool_call_messages.push(toLocalToolResult(existing));
+    } else if (existing.tool_call_messages?.length) {
+      tool_call_messages.push(...existing.tool_call_messages);
+    }
+
+    parent_msg.tool_calls = mergeToolCallsByKey(parent_msg.tool_calls, existing.tool_calls);
+    parent_msg.remote_tool_calls = mergeToolCallsByKey(parent_msg.remote_tool_calls, existing.remote_tool_calls);
+    parent_msg.tool_call_messages = mergeToolMessageArray(parent_msg.tool_call_messages, tool_call_messages);
+
+    markExecutedToolCalls(parent_msg)
+
+    saveMessages(sessionId);
+  }
 
   const handleEvent = (current: Connection, event: SseEvent) => {
     drain()
@@ -557,10 +604,11 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       }
       else if (type === MessageStatus.TOOL_CALLING) {
         appendToolCallingEvent(payload)
-
+        mergeParentToolsData(payload)
       }
       else if(type === MessageStatus.TOOL_CALLED) {
         appendToolCalledEvent(payload)
+        mergeParentToolsData(payload)
       }
 
     } catch (e) {
@@ -610,6 +658,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     queues.set(pending.message_id, pending);
     persistQueue();
     connect();
+    void drain();
   }
 
 
@@ -635,50 +684,29 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     pendingCount: () => storage.loadQueue().length,
     messages: (sessionId) => getMessages(sessionId),
     saveToolResult: (sessionId, parentMessageId, result) => {
-      const list = getMessages(sessionId);
-      const parent = list.find((item) =>
-        item.message_id === parentMessageId || item.id === parentMessageId);
-      if (!parent) return;
 
-      const toolMessage: LocalChatMessage = {
-        id: result.message_id ?? result.id,
-        message_id: result.message_id ?? result.id,
-        parent_message_id: result.parent_message_id || parentMessageId,
-        session_id: sessionId,
-        model: null,
+      const toolMessage: LoopChatMessage = {
+        id: result.id,
+        parent_message_id: parentMessageId,
+        model: result.model ?? "",
         created: Math.floor(Date.now() / 1000),
         role: result.role ?? MessageRoles.TOOL,
-        finish_reason: null,
-        status: result.status ?? MessageStatus.TOOL_CALLED,
+        finish_reason: result.finish_reason ?? "",
+        status: MessageStatus.TOOL_CALLED,
         content: result.content ?? "",
-        tool_calls: null,
-        tool_call_messages: null,
-        remote_tool_calls: null,
-        tool_call_id: result.tool_call_id,
-        history: true,
-        streaming: false,
+        tool_call_id: result.tool_call_id ?? "",
       };
-      const results = [...(parent.tool_call_messages ?? [])];
-      const index = results.findIndex((item) =>
-        (result.id && String(item.id ?? "") === String(result.id))
-        || (result.tool_call_id
-          && String(item.tool_call_id ?? "") === String(result.tool_call_id)));
-      if (index >= 0) results[index] = toolMessage;
-      else results.push(toolMessage);
-      parent.tool_call_messages = results;
 
-      const markExecuted = (calls: ToolCall[] | null | undefined) =>
-        calls?.map((call) => (
-          call.id === result.tool_call_id
-            ? {...call, executed: true}
-            : call
-        )) as LocalChatMessage["tool_calls"];
+      const payload: LoopEvent = {
+        session_id: sessionId,
+        error: false,
+        last_message_event: MessageStatus.TOOL_CALLED,
+        messages: [toolMessage],
+      }
 
-      parent.tool_calls = markExecuted(parent.tool_calls);
-      parent.remote_tool_calls = markExecuted(parent.remote_tool_calls);
+      appendToolCalledEvent(payload)
+      mergeParentToolsData(payload)
 
-      saveMessages(sessionId);
-      publish_listener(sessionId);
     },
     clearAll: () => {
       stop();

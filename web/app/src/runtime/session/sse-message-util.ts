@@ -1,12 +1,12 @@
 import {LocalChatMessage} from "./types";
-import {MessageResponse, type ToolCall, MessageRoles, MessageStatus} from "@loong/web-api";
+import {MessageResponse, MessageRoles, MessageStatus, type ToolCall} from "@loong/web-api";
 import type {ChatTool} from "@loong/ui";
 
 
 const callKey = (call: ToolCall, index: number) =>
   String(call.id ?? `tool-${index}`);
 
-const mergeArrayByKey = (
+export const mergeToolCallsByKey = (
   parent: ToolCall[] | null | undefined,
   child: ToolCall[] | null | undefined,
 ) => {
@@ -42,14 +42,13 @@ export function groupMessagesByParent(
   return groups;
 }
 
-const toLocalToolResult = (
-  parent: LocalChatMessage,
+export const toLocalToolResult = (
   child: LocalChatMessage,
 ): LocalChatMessage => ({
   id: child.id,
   message_id: child.id,
-  parent_message_id: child.parent_message_id ?? parent.message_id ?? null,
-  session_id: parent.session_id,
+  parent_message_id: child.parent_message_id,
+  session_id: child.session_id,
   model: null,
   created: child.created,
   role: MessageRoles.TOOL,
@@ -64,14 +63,14 @@ const toLocalToolResult = (
   streaming: false,
 });
 
-const markExecutedToolCalls = (message: LocalChatMessage) => {
+export const markExecutedToolCalls = (message: LocalChatMessage) => {
   const resultIds = new Set(
     (message.tool_call_messages ?? [])
       .map((result) => result.tool_call_id)
       .filter((id): id is string => typeof id === "string"),
   );
 
-  const mark = (calls: LocalChatMessage["tool_calls"] | undefined) =>
+  const mark = (calls: ToolCall[] | null | undefined) =>
     calls?.map((call) => (
       resultIds.has(String(call.id ?? ""))
         ? {...call, executed: true}
@@ -82,11 +81,24 @@ const markExecutedToolCalls = (message: LocalChatMessage) => {
   message.remote_tool_calls = mark(message.remote_tool_calls);
 };
 
+
+export const findWaitingExecuteToolCalls = (toolMsg: LocalChatMessage): ToolCall[] => {
+  const resultIds = new Set(
+    (toolMsg.tool_call_messages ?? [])
+      .map((result) => result.tool_call_id)
+      .filter((id): id is string => typeof id === "string"),
+  );
+
+  return (toolMsg.remote_tool_calls ?? []).filter(
+    (tool) => typeof tool.id === "string" && !resultIds.has(tool.id),
+  )
+};
+
 const appendToolResult = (
   parent: LocalChatMessage,
   child: LocalChatMessage,
 ) => {
-  const result = toLocalToolResult(parent, child);
+  const result = toLocalToolResult(child);
   const results = [...(parent.tool_call_messages ?? [])];
   const index = results.findIndex((item) =>
     (child.id && String(item.id ?? "") === String(child.id))
@@ -95,10 +107,11 @@ const appendToolResult = (
 
   if (index >= 0) results[index] = result;
   else results.push(result);
+
   parent.tool_call_messages = results;
 };
 
-const mergeToolMessageArray = (
+export const mergeToolMessageArray = (
   parent: LocalChatMessage[] | null | undefined,
   child: LocalChatMessage[] | null | undefined,
 ) => {
@@ -188,7 +201,8 @@ export function assembleMessagesByParent(
 
       if (child.role === MessageRoles.TOOL) {
         appendToolResult(parent, child);
-      } else if (child.role === MessageRoles.ASSISTANT) {
+      }
+      else if (child.role === MessageRoles.ASSISTANT) {
         if (!child.tool_calls?.length) {
           if (child.content) parent.content = child.content;
           if (child.reasoning) parent.reasoning = child.reasoning;
@@ -196,8 +210,8 @@ export function assembleMessagesByParent(
             parent.thinking_messages = [...(parent.thinking_messages ?? []), ...child.thinking_messages];
           }
         } else {
-          parent.tool_calls = mergeArrayByKey(parent.tool_calls, child.tool_calls);
-          parent.remote_tool_calls = mergeArrayByKey(parent.remote_tool_calls,child.remote_tool_calls);
+          parent.tool_calls = mergeToolCallsByKey(parent.tool_calls, child.tool_calls);
+          parent.remote_tool_calls = mergeToolCallsByKey(parent.remote_tool_calls,child.remote_tool_calls);
           parent.tool_call_messages = mergeToolMessageArray(parent.tool_call_messages,child.tool_call_messages);
           if (child.reasoning) parent.reasoning = child.reasoning;
           if (child.thinking_messages?.length) {
@@ -270,38 +284,6 @@ export const mergeIncrementalMessage = (
   ),
 });
 
-/** 将 tool 子消息结果挂到 parent_message_id 对应消息的 tool_call_messages。 */
-export const collectParentToolResults = (list: LocalChatMessage[]) => {
-  const nested = new Set<LocalChatMessage>();
-  const byId = new Map<string, LocalChatMessage>();
-
-  for (const message of list) {
-    const id = message.message_id ?? message.id;
-    if (id) byId.set(id, message);
-  }
-
-  for (const message of list) {
-    if (message.role !== "tool" || !message.parent_message_id) continue;
-
-    const parent = byId.get(message.parent_message_id);
-    if (!parent) continue;
-
-    const result = toLocalToolResult(parent, message);
-    const results = [...(parent.tool_call_messages ?? [])];
-    const index = results.findIndex((item) =>
-      (message.id && String(item.id ?? "") === String(message.id))
-      || (message.tool_call_id
-        && String(item.tool_call_id ?? "") === String(message.tool_call_id)));
-
-    if (index >= 0) results[index] = result;
-    else results.push(result);
-    parent.tool_call_messages = results;
-    nested.add(message);
-  }
-
-  return nested;
-};
-
 
 export const formatToolArguments = (value: unknown): string => {
   if (typeof value === "string") return value;
@@ -342,6 +324,7 @@ export const toChatTools = (
       result: resultMessages.get(String(call.id ?? ""))?.content,
       created: resultMessages.get(String(call.id ?? ""))?.created ?? null,
       dangerous: args?.dangerous === true,
+      executed: raw.executed,
       status: raw.executed ? "approved" : undefined,
     };
   });

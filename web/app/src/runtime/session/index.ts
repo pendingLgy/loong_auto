@@ -24,8 +24,12 @@ export {
 export {
   assembleMessagesByParent,
   mergeIncrementalMessage,
+  mergeToolCallsByKey,
+  mergeToolMessageArray,
+  markExecutedToolCalls,
+  toLocalToolResult,
+  findWaitingExecuteToolCalls,
   groupMessagesByParent,
-  collectParentToolResults,
   messageTime,
   messageDate,
   fromServerMessage,

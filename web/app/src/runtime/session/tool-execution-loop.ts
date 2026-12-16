@@ -3,7 +3,7 @@ import type {ApiClient} from "../http";
 
 import type {ChatExecutor, LocalChatMessage} from "./types";
 import {MessageRoles, MessageStatus} from "@loong/web-api";
-import {newId} from "./sse-message-util";
+import {findWaitingExecuteToolCalls, newId} from "./sse-message-util";
 
 export interface ToolExecutionLoopOptions {
   client: () => ApiClient;
@@ -11,11 +11,6 @@ export interface ToolExecutionLoopOptions {
   sessionId: () => string;
   workspaceId: () => string;
   sessionTitle: () => string;
-  onToolExecuted?: (
-    message: LocalChatMessage,
-    toolId: string,
-    result: ToolInfoResponse,
-  ) => void;
 }
 
 export interface ToolExecutionLoop {
@@ -41,18 +36,6 @@ export interface ToolExecutionLoop {
 const messageKey = (message: LocalChatMessage) =>
   message.message_id ?? message.id ?? `${message.role}-${message.created}`;
 
-const remoteCallsOf = (message: LocalChatMessage) =>
-  (message.remote_tool_calls?.length
-    ? message.remote_tool_calls
-    : message.tool_calls ?? []);
-
-/** 移除仅用于前端渲染的字段，避免提交给云端时触发额外字段校验。 */
-const toApiToolCalls = (
-  calls: Array<Record<string, unknown>> | null | undefined,
-) => calls?.map((call) => {
-  const {executed: _executed, ...apiCall} = call;
-  return apiCall;
-}) ?? null;
 
 /** 用户审批后执行工具，并把 assistant + tool 消息重新提交给云端继续 Loop。 */
 export function createToolExecutionLoop(
@@ -61,28 +44,14 @@ export function createToolExecutionLoop(
 
   const attempted = new Set<string>();
 
-  const runTool = async (
-    message: LocalChatMessage,
-    toolId: string,
-    approved: boolean,
-    provider: string,
+  const submitAllTollDoneMsg = async (
+    sessionId: string, messageId: string, provider: string,
     model: string,
-    thinking_level?: string | null,
+    thinking_level?: string | null
   ) => {
-    const sessionId = options.sessionId();
-    if (!sessionId) return;
-
-    const response = await options.client().tools.approve({
-      sessionId,
-      toolId,
-      request: {approved},
-    });
-
-    options.onToolExecuted?.(message, toolId, response);
-
     const toolInfoList: ToolInfoResponse[] = await options.client().tools.results({
       sessionId,
-      parent_message_id: message.id ?? message.message_id ?? "",
+      parent_message_id: messageId,
     });
 
     const allToolCount = toolInfoList.length
@@ -90,7 +59,7 @@ export function createToolExecutionLoop(
       (count, toolInfo) => count + (toolInfo.status !== "pending" ? 1 : 0),
       0,
     );
-    if (allToolCount < 1 || allToolCount > doneToolCount){
+    if (allToolCount < 1 || allToolCount > doneToolCount) {
       return
     }
 
@@ -113,19 +82,47 @@ export function createToolExecutionLoop(
       model,
       thinking_level,
       content: "",
-      parent_message_id: message.id ?? message.message_id ?? "",
+      parent_message_id: messageId,
       messages: toolMessages,
     });
+  }
+
+  const runTool = async (
+    message: LocalChatMessage,
+    toolId: string,
+    approved: boolean,
+    provider: string,
+    model: string,
+    thinking_level?: string | null,
+  ) => {
+    const sessionId = options.sessionId();
+    if (!sessionId) return;
+
+    const response = await options.client().tools.approve({
+      sessionId,
+      toolId,
+      request: {approved},
+    });
+
+    options.chatExecutor.saveToolResult(
+      message.session_id ?? "",
+      message.id ?? "",
+      response,
+    );
+
+    await submitAllTollDoneMsg(message.session_id ?? "", message.id ?? "", provider, model, thinking_level);
   };
 
-  const resolve = (
+  const resolve = async (
     message: LocalChatMessage,
     toolId: string,
     approved: boolean,
     provider: string,
     model: string,
     thinking_level?: string | null
-  ) => runTool(message, toolId, approved, provider, model, thinking_level);
+  ) => {
+   await runTool(message, toolId, approved, provider, model, thinking_level);
+  }
 
   const autoExecute = async (
     message: LocalChatMessage,
@@ -141,9 +138,11 @@ export function createToolExecutionLoop(
         .filter((id): id is string => typeof id === "string"),
     );
 
-    for (const call of remoteCallsOf(message)) {
+    const waiting_execute_remote_calls = findWaitingExecuteToolCalls(message);
+    for (const call of waiting_execute_remote_calls) {
       const toolId = String(call.id ?? "");
-      if (!toolId || resolvedIds.has(toolId)) continue;
+      if (!toolId) continue;
+      if (resolvedIds.has(toolId)) continue;
       if (attempted.has(`${key}:${toolId}`)) continue;
 
       const dangerous = Boolean(
