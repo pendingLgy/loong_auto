@@ -174,9 +174,9 @@ async def submit_message(
 
     channel = _sessions(request).get(_session_key(request, client_id))
     if channel is None or not channel.connected:
-        raise HTTPException(status_code=409, detail="请先建立当前会话的 SSE 连接")
+        return Response.fail(request, msg="请先建立当前会话的 SSE 连接")
     if channel.session_busy.get(session_id, False):
-        raise HTTPException(status_code=409, detail="当前会话正在执行，请等待完成后再提交")
+        raise Response.fail(request, msg="当前会话正在执行，请等待完成后再提交")
 
     llm: LLMParamRequest = body.llm
 
@@ -205,6 +205,94 @@ async def submit_message(
         if messages is None:
             channel.session_busy[session_id] = False
             return Response.fail(request, code=409, msg="not new message")
+
+        messages.insert(
+            0,
+            Message(
+                id=f"cloud_sys_{uuid_str()}",
+                role=GlobalMessageRole.SYSTEM,
+                content=file_markdown_prompt(),
+            ),
+        )
+
+        model_request = ModelRequest(
+            client_id=client_id,
+            session_id=session_id,
+            parent_message_id=body.parent_message_id,
+            messages=messages,
+            tools=tools,
+            enable_summary=body.enable_summary,
+            thinking_level=body.llm.thinking_level,
+        )
+
+        task = asyncio.create_task(
+            _run_dialogue(
+                channel=channel,
+                supplier=supplier,
+                config=config,
+                request=model_request,
+            ),
+            name=f"dialogue:{client_id}:{session_id}",
+        )
+        channel.session_tasks[session_id] = task
+    except BaseException:
+        raise
+    finally:
+        channel.session_busy[session_id] = False
+
+    return Response.ok(request, msg="消息已提交")
+
+
+@router.post("/chat/{client_id}/messages/{session_id}/retry")
+@inject
+async def retry_message(
+    request: Request,
+    client_id: str,
+    session_id: str,
+    body: AddMessageRequest,
+    message_store: MessageStore = Depends(Provide["MessageStore"]),
+):
+    """保存消息后启动对话任务，结果通过已建立的 SSE 连接推送。"""
+    supplier = request.app.state.supplier
+    if not body.llm:
+        return Response.fail(request, msg="请求模型未配置")
+
+    channel = _sessions(request).get(_session_key(request, client_id))
+    if channel is None or not channel.connected:
+        return Response.fail(request, msg="请先建立当前会话的 SSE 连接")
+    if channel.session_busy.get(session_id, False):
+        raise Response.fail(request, msg="当前会话正在执行，请等待完成后再提交")
+
+    llm: LLMParamRequest = body.llm
+
+    # 在首次 await 前占用会话并注册队列与上下文，避免并发请求重复启动任务。
+    channel.session_busy[session_id] = True
+    channel.get_or_create_queue(session_id, maxsize=128)
+    channel.session_contexts[session_id] = MessageSaveContext(
+        session_title=body.session_title or "",
+        provider=llm.provider,
+        model=llm.model,
+    )
+
+    try:
+        body.tenant_id = request.state.identity.tenant_id
+        body.user_id = request.state.identity.id
+
+        config = ModelConfig(
+            provider=llm.provider,
+            model=llm.model,
+            temperature=llm.temperature,
+            url=llm.url,
+            api_key=llm.api_key,
+        )
+        tools = body.tools
+        messages = await message_store.load_history_message(session_id=session_id,
+                                                            tenant_id=body.tenant_id,
+                                                            user_id=body.user_id,
+                                                            workspace_id=body.workspace_id)
+        if messages is None:
+            channel.session_busy[session_id] = False
+            return Response.fail(request, msg="Not Messages")
 
         messages.insert(
             0,

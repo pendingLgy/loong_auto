@@ -118,7 +118,7 @@ class MessageStore:
 
                 message = message_request.model_copy(deep=True)
                 message.provider = message.provider or llm.provider
-                message.created = message_request.created or int(time.time())
+                message.created = message_request.created or (time.time_ns() // 1_000_000)
 
                 add_session_message.append(message)
 
@@ -165,6 +165,30 @@ class MessageStore:
         async with self.db.session() as session:
             await session.execute(insert(self.message_table), values_list)
             return await self._upsert_session_message(session, session_id, tenant_id, user_id, add_session_message, workspace_id)
+
+    async def load_history_message(self,session_id:str, tenant_id:int, user_id:int, workspace_id:int) -> list[Message] | None:
+
+        async with self.db.session() as db_session:
+            history = (
+                (
+                    await db_session.execute(
+                        select(self.session_message_table).where(
+                            self.session_message_table.c.tenant_id == tenant_id,
+                            self.session_message_table.c.user_id == user_id,
+                            self.session_message_table.c.session_id == session_id,
+                            self.session_message_table.c.workspace_id == workspace_id,
+                            self.session_message_table.c.is_deleted == 0,
+                        )
+                    )
+                )
+                .mappings()
+                .first()
+            )
+
+            history_messages = [Message.model_validate(item) for item in
+                                (history["messages"] or [])] if history else []
+
+            return history_messages
 
     async def list_messages(self, tenant_id: int, user_id: int, session_id: str, page: int = 1, page_size: int = 20) -> BasePageResponse[RawMessageResponse]:
         page = max(page, 1)

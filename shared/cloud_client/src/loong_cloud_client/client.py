@@ -169,6 +169,23 @@ class EventsAPI:
             headers=headers,
         )
 
+    async def retry(
+        self,
+        client_id: str,
+        session_id: str,
+        body: AddMessageRequest,
+        *,
+        headers: httpx.Headers | dict[str, str] | list[tuple[str, str]] | None = None,
+    ) -> BaseResponse[None]:
+        """向已订阅的连接提交一轮消息。"""
+        return await self.client.request(
+            "POST",
+            f"{self.prefix}/api/events/chat/{_segment(client_id)}/messages/{_segment(session_id)}/retry",
+            BaseResponse[None],
+            body=body,
+            headers=headers,
+        )
+
 
 class WorkspacesAPI:
     def __init__(self, client, prefix: str = ""):

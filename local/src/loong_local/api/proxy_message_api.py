@@ -19,7 +19,7 @@ from loong_local.tools import GLOBAL_TOOL_REGISTRY
 router = APIRouter(prefix="/session", tags=["消息提交接口转发"])
 
 
-@router.api_route("/{session_id}/message", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
+@router.post("/{session_id}/message")
 @inject
 async def submit_message(request: Request, session_id: str, body: AddMessageRequest,
                          supplier_config_service: SupplierConfigService = Depends(Provide["SupplierConfigService"])):
@@ -56,6 +56,53 @@ async def submit_message(request: Request, session_id: str, body: AddMessageRequ
     body.enable_summary = request.app.state.global_config.enable_summary
     try:
         result: BaseResponse = await cloud_client.events.submit(
+            context.client_id, session_id, body=body, headers=headers
+        )
+        logger.info("path={} status={}", request.url.path, result.code,
+                    request_id=result.request_id,
+                    request_date=result.request_date)
+
+    except httpx.HTTPStatusError as e:
+        raise CloudHttpError(status=e.response.status_code, message=e.response.text,headers=e.response.headers)
+
+    return result
+
+@router.post("/{session_id}/message/retry")
+@inject
+async def retry_message(request: Request, session_id: str, body: AddMessageRequest,
+                         supplier_config_service: SupplierConfigService = Depends(Provide["SupplierConfigService"])):
+    context: SSEContext = request.state.sse_context
+
+    cloud_client = context.cloud_client
+
+    if not body.llm:
+        return Response.fail(request,msg="请求选择模型")
+
+    # 请求体会被重新序列化（SecretStr 脱敏字段还原、字段补全），长度与原请求不同，
+    # 不能透传 content-length，否则云端按旧长度截断请求体，报 "There was an error parsing the body"。
+    headers = httpx.Headers(request.headers)
+    rebuild_cloud_request_header(headers, context.headers())
+
+    llm:LLMParamRequest = body.llm
+
+    provider_config = await supplier_config_service.get_config(llm.provider, user_token=request.state.user_token)
+    if provider_config is None or not provider_config.api_key:
+        return Response.fail(request,msg="未配置供应商")
+
+    if not provider_config.api_key:
+        return Response.fail(request, msg="未配置api_key")
+
+    llm.api_key = SecretStr(provider_config.api_key)
+
+    if provider_config.base_url and len(provider_config.base_url.strip()):
+        llm.url = provider_config.base_url.strip()
+
+    all_tools:list[ToolDefinition] = GLOBAL_TOOL_REGISTRY.get_all_definitions()
+
+    body.tools = all_tools
+    body.enable_summary = request.app.state.global_config.enable_summary
+    try:
+        result: BaseResponse = await cloud_client.events.retry(
             context.client_id, session_id, body=body, headers=headers
         )
         logger.info("path={} status={}", request.url.path, result.code,
