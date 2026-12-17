@@ -1,4 +1,4 @@
-import { defineEndpoint } from "../core";
+import {defineEndpoint} from "../core";
 import type {
   SupplierConfigApiKeyRequest,
   SupplierConfigDeleteRequest,
@@ -25,19 +25,19 @@ export const SUPPLIER_CONFIG_ENDPOINTS = {
     "GET",
     "/api/supplier-configs/models",
   ),
-  save: defineEndpoint<SupplierConfigSaveRequest, SupplierConfigResponse>(
+  save: defineEndpoint<{ body: SupplierConfigSaveRequest }, SupplierConfigResponse>(
     "PUT",
     "/api/supplier-configs",
   ),
-  updateApiKey: defineEndpoint<SupplierConfigApiKeyRequest, SupplierConfigResponse>(
+  updateApiKey: defineEndpoint<{ body: SupplierConfigApiKeyRequest }, SupplierConfigResponse>(
     "PUT",
     "/api/supplier-configs/api-key",
   ),
-  rename: defineEndpoint<SupplierConfigRenameRequest, SupplierConfigResponse>(
+  rename: defineEndpoint<{ body: SupplierConfigRenameRequest }, SupplierConfigResponse>(
     "PUT",
     "/api/supplier-configs/alias",
   ),
-  remove: defineEndpoint<SupplierConfigDeleteRequest, void>(
+  remove: defineEndpoint<{ body: SupplierConfigDeleteRequest }, void>(
     "DELETE",
     "/api/supplier-configs",
   ),
@@ -45,7 +45,7 @@ export const SUPPLIER_CONFIG_ENDPOINTS = {
     "GET",
     "/api/supplier-configs/options",
   ),
-  saveOption: defineEndpoint<SupplierModelOptionSaveRequest, SupplierModelOptionResponse>(
+  saveOption: defineEndpoint<{ body: SupplierModelOptionSaveRequest }, SupplierModelOptionResponse>(
     "PUT",
     "/api/supplier-configs/options",
   ),
@@ -55,16 +55,3 @@ export const SUPPLIER_CONFIG_ENDPOINTS = {
   ),
 } as const;
 
-/** 供应商配置接口。 */
-export interface SupplierConfigApi {
-  list: typeof SUPPLIER_CONFIG_ENDPOINTS.list;
-  listConfigured: typeof SUPPLIER_CONFIG_ENDPOINTS.listConfigured;
-  listModels: typeof SUPPLIER_CONFIG_ENDPOINTS.listModels;
-  save: typeof SUPPLIER_CONFIG_ENDPOINTS.save;
-  updateApiKey: typeof SUPPLIER_CONFIG_ENDPOINTS.updateApiKey;
-  rename: typeof SUPPLIER_CONFIG_ENDPOINTS.rename;
-  remove: typeof SUPPLIER_CONFIG_ENDPOINTS.remove;
-  listOptions: typeof SUPPLIER_CONFIG_ENDPOINTS.listOptions;
-  saveOption: typeof SUPPLIER_CONFIG_ENDPOINTS.saveOption;
-  removeOption: typeof SUPPLIER_CONFIG_ENDPOINTS.removeOption;
-}

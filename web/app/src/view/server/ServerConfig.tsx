@@ -1,7 +1,7 @@
 import {Accessor, createEffect, createSignal, Match, ParentProps, Show, Switch} from "solid-js";
 import {useLocaleContext} from "../../context/LocaleContext";
 import {useServerContext} from "../../context/ServerContext";
-import {toErrorMessage} from "../../runtime/http_client_wrap";
+import {toErrorMessage} from "../../runtime/http/http-client";
 import {Dialog} from "@kobalte/core/dialog";
 import {Button} from "@kobalte/core/button";
 import {SessionExpiredDialog} from "./SessionExpiredModal";

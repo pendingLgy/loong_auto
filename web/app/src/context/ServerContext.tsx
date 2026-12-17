@@ -1,18 +1,20 @@
-import {type Accessor, createMemo, createSignal, onCleanup, onSettled, Setter} from "solid-js";
-import {type ApiConfig, DEFAULT_API_CONFIG} from "../runtime/http";
-
-import {createWrappedApiClient} from "../runtime/http_client_wrap";
+import {type Accessor, createSignal, onCleanup, onSettled, Setter} from "solid-js";
 
 import {useLocaleContext} from "./LocaleContext";
-import {clearAuthSession} from "../store/auth";
+import {clearAuthSession, readAuthSession, saveAuthSession} from "../store/auth";
 
-import {
-  clearServerConfig,
-  readServerConfig,
-  saveServerConfig,
-} from "../store/server";
+
+import {clearServerConfig, readServerConfig, saveServerConfig,} from "../store/server";
 import {createSimpleContext} from "./ContextHelper";
-import {EVENT_NAMES, appEvents} from "../event-bus";
+import {appEvents, EVENT_NAMES} from "../event-bus";
+import {
+  createDefaultExecutor,
+  createServerApiClient,
+  ServerApiClient
+} from "../runtime/http/http-executor";
+import {ApiConfig} from "../runtime/http/http-client";
+import {HttpRefreshTokenExpiredError} from "@loong/web-api";
+import {TokenManager} from "../runtime/http/refresh-token";
 
 
 export interface ServerContextValue {
@@ -29,9 +31,10 @@ export interface ServerContextValue {
   saveAndConnectFunc: (token: string) => Promise<boolean>;
   disconnectServerFunc: () => void;
   serverSessionExpired: Accessor<boolean>;
-  serverApiClient: Accessor<ReturnType<typeof createWrappedApiClient>>;
+  serverApiClient: ServerApiClient;
   openSeverConfig: Accessor<boolean>;
   setOpenSeverConfig: Setter<boolean>;
+  tokenManager: TokenManager;
 }
 
 const serverCtx = createSimpleContext<ServerContextValue>({
@@ -44,14 +47,23 @@ const serverCtx = createSimpleContext<ServerContextValue>({
     const [ready, setReady] = createSignal(false);
     const serverUrl = () => window.location.origin;
     const [serverSecurityToken, setServerSecurityToken] = createSignal(initial?.security_token ?? "");
+
     // 同源部署下服务地址固定为当前页面；是否连通由健康检查决定。
     const [serverConfigured, setServerConfigured] = createSignal(false);
     const [serverConnected, setServerConnected] = createSignal(false);
     const [serverChecking, setServerChecking] = createSignal(false);
     const [serverConnectionFailed, setServerConnectionFailed] = createSignal(false);
     const [serverSessionExpired, setServerSessionExpired] = createSignal(false);
-    const [baseConfig, setBaseConfig] = createSignal<Partial<ApiConfig>>({});
+    const [baseConfig, setBaseConfig] = createSignal<ApiConfig>();
     const [openSeverConfig, setOpenSeverConfig] = createSignal(false);
+
+    const defaultApiConfig: ApiConfig = {
+      baseUrl: "",
+      securityToken: serverSecurityToken(),
+      locale: locale(),
+      translate: t,
+      timeoutMs: 5_000
+    }
 
     const handleSessionExpiredFunc = () => {
       if (serverSessionExpired()) return;
@@ -59,35 +71,80 @@ const serverCtx = createSimpleContext<ServerContextValue>({
       setServerSessionExpired(true);
     };
 
-    const apiConfig = createMemo<ApiConfig>(() => ({
-      ...DEFAULT_API_CONFIG,
-      ...baseConfig(),
-      locale: locale(),
-      translate: t,
-    }));
+    const doRefreshToken = async ():Promise<string> => {
+      const session = readAuthSession();
+      if (!session?.refresh_token) {
+        throw new HttpRefreshTokenExpiredError();
+      }
+      return await serverApiClient.auth.refreshToken({
+        body: {
+          refresh_token: session.refresh_token,
+        }
+      });
+    }
 
-    const serverApiClient = createMemo(() =>
-      createWrappedApiClient({
-        override: apiConfig(),
-        onError: (_msg) => {
-        },
-        onSessionExpired: handleSessionExpiredFunc,
-      }),
-    );
+
+    const tokenManager = new TokenManager({
+      getAuthHeaders: async (): Promise<Headers> => {
+        const authSession = readAuthSession();
+        const authHeader = new Headers();
+        if (authSession?.access_token) {
+          authHeader.set("Authorization", `Bearer ${authSession.access_token}`);
+        }
+        if (authSession?.user_token) {
+          authHeader.set("X-User-Token", authSession.user_token);
+        }
+
+        const securityToken = baseConfig()?.securityToken;
+        if (securityToken) {
+          authHeader.set("X-Security-Token", securityToken);
+        }
+
+        const currentLocale = typeof locale === "function" ? locale() : locale;
+        if (currentLocale) {
+          authHeader.set("Accept-Language", currentLocale);
+        }
+
+        return authHeader;
+      },
+      refreshToken: async () => {
+        const session = readAuthSession();
+        if (!session?.refresh_token) {
+          throw new HttpRefreshTokenExpiredError();
+        }
+        const nextToken = await doRefreshToken();
+        if (!nextToken) {
+          throw new HttpRefreshTokenExpiredError("Login Expired");
+        }
+        saveAuthSession({...session, access_token: nextToken});
+        return nextToken;
+      },
+      onSessionExpired: handleSessionExpiredFunc,
+    });
+
+    const httpExecutor = createDefaultExecutor({
+      baseUrl: "",
+      timeoutMs: baseConfig()?.timeoutMs || 5_000,
+      defaultHeaders: {},
+      tokenManager:tokenManager,
+      onSessionExpired: handleSessionExpiredFunc,
+    });
+
+    const serverApiClient: ServerApiClient = createServerApiClient(httpExecutor);
 
     const testConnectionFunc = async (token: string): Promise<boolean> => {
       const prevConfig = baseConfig();
       setServerChecking(true);
       await setBaseConfig({
-        ...prevConfig,
         baseUrl: "",
         securityToken: token,
         locale: locale(),
         translate: t,
+        timeoutMs: 5000
       });
 
       try {
-        await serverApiClient().health.securityToken();
+        await serverApiClient.health.securityToken()
         setServerConfigured(true);
         setServerConnected(true);
         setServerConnectionFailed(false);
@@ -127,7 +184,7 @@ const serverCtx = createSimpleContext<ServerContextValue>({
       setServerConfigured(false);
       setServerConnected(false);
       setServerConnectionFailed(false);
-      setBaseConfig({locale: locale(), translate: t});
+      setBaseConfig(defaultApiConfig);
     };
 
     const offExitClient = appEvents.on(
@@ -159,6 +216,7 @@ const serverCtx = createSimpleContext<ServerContextValue>({
       serverApiClient,
       openSeverConfig,
       setOpenSeverConfig,
+      tokenManager
     };
   },
 });

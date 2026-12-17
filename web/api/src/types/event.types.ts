@@ -21,6 +21,3 @@ export interface AddMessageRequest {
   messages: Array<Record<string, unknown>>;
 }
 
-export interface EventSubmitHeadersRequest {
-  [name: string]: string;
-}

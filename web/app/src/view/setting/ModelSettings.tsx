@@ -4,8 +4,8 @@ import type {SupplierProviderModelsResponse} from "@loong/web-api";
 import {useLocaleContext} from "../../context/LocaleContext";
 import {useServerContext} from "../../context/ServerContext";
 import {ModelConfigDialog} from "./ModelConfigDialog";
-import {toErrorMessage} from "../../runtime/http_client_wrap";
 import {untrack} from "@solidjs/web";
+import {toErrorMessage} from "../../runtime/http/http-client";
 
 /** 已配置供应商及其支持模型的启用状态。 */
 export function ModelSettings() {
@@ -20,7 +20,7 @@ export function ModelSettings() {
     setLoading(true);
     setError(null);
     try {
-      const result = await serverApiClient().supplierConfig.listModels();
+      const result = await serverApiClient.supplierConfig.listModels();
       setProviders(result);
     } catch (reason) {
       setError(toErrorMessage(reason));

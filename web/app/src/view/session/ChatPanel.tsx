@@ -137,7 +137,7 @@ export function ChatPanel(props: ChatPanelProps) {
   };
 
   const toolExecutionLoop = createToolExecutionLoop({
-    client: () => serverApiClient(),
+    client: () => serverApiClient,
     identity: () => {
       const user = loginUser();
       return {tenant_id: user?.tenant_id ?? "", user_id: user?.id ?? ""};
@@ -165,8 +165,8 @@ export function ChatPanel(props: ChatPanelProps) {
     setPermissionReady(false);
     try {
       const storeSessionConfig = readSessionConfig(targetSessionId);
-      const sessionConfigResponse = await serverApiClient().sessionConfig.get({sessionId: targetSessionId});
-      const workspaceResponse = await serverApiClient().workspace.get({id: sessionConfigResponse.workspace_id});
+      const sessionConfigResponse = await serverApiClient.sessionConfig.get({sessionId: targetSessionId});
+      const workspaceResponse = await serverApiClient.workspace.get({id: sessionConfigResponse.workspace_id});
 
       setPermission(permissionFromMode(sessionConfigResponse.workspace_mode));
       setWorkspace(workspaceResponse);
@@ -242,7 +242,7 @@ export function ChatPanel(props: ChatPanelProps) {
     const previousTop = scrollRef?.scrollTop ?? 0;
 
     try {
-      const messageResponse = await serverApiClient().message.list({
+      const messageResponse = await serverApiClient.message.list({
         session_id: targetSessionId,
         page,
         page_size: pageSize(),

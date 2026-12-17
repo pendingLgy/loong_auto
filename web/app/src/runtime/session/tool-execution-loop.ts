@@ -1,12 +1,12 @@
 import {AddMessageRequest, MessageRoles, MessageStatus, ToolInfoResponse} from "@loong/web-api";
-import type {ApiClient} from "../http";
 
 import {LocalChatMessage} from "./types";
 import {findWaitingExecuteToolCalls} from "./sse-message-util";
 import {ChatExecutor, ChatIdentity} from "./executor";
+import {ServerApiClient} from "../http/http-executor";
 
 export interface ToolExecutionLoopOptions {
-  client: () => ApiClient;
+  client: () => ServerApiClient;
   chatExecutor: ChatExecutor;
   sessionId: () => string;
   workspaceId: () => string;
@@ -107,7 +107,7 @@ export function createToolExecutionLoop(
     const response = await options.client().tools.approve({
       sessionId,
       toolId,
-      request: {approved},
+      body: {approved: approved},
     });
 
     options.chatExecutor.saveToolResult(
@@ -140,6 +140,7 @@ export function createToolExecutionLoop(
     const key = messageKey(message);
 
     const waiting_execute_remote_calls = findWaitingExecuteToolCalls(message);
+    debugger
     for (const call of waiting_execute_remote_calls) {
       const toolId = String(call.id ?? "");
       if (!toolId) continue;
@@ -156,13 +157,17 @@ export function createToolExecutionLoop(
 
     if (waiting_execute_remote_calls && waiting_execute_remote_calls.length > 0){
       for (const call of waiting_execute_remote_calls) {
+        const toolId = String(call.id ?? "");
+        if (attempted.has(`${key}:${toolId}`)) continue;
+
         const dangerous = Boolean(
           (call.arguments as Record<string, unknown> | undefined)?.dangerous,
         );
         if (permission === "edit" && dangerous) return;
+
+        await submitAllTollDoneMsg(message.session_id ?? "", message.id ?? "", provider, model, thinking_level);
       }
 
-      await submitAllTollDoneMsg(message.session_id ?? "", message.id ?? "", provider, model, thinking_level);
     }
   };
 
@@ -195,7 +200,7 @@ export function createToolExecutionLoop(
       };
 
       void options.chatExecutor.start()
-      await options.client()?.events.retry({sessionId: options.sessionId(), request: request})
+      await options.client()?.events.retry({sessionId: options.sessionId(), body: request})
     }
   };
 

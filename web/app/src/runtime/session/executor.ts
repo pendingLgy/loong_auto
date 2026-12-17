@@ -1,5 +1,10 @@
-import {AddMessageRequest, MessageRoles, MessageStatus, ToolCall, ToolInfoResponse} from "@loong/web-api";
-import type {ApiClient} from "../http";
+import {
+  AddMessageRequest,
+  MessageRoles,
+  MessageStatus,
+  ToolCall,
+  ToolInfoResponse
+} from "@loong/web-api";
 import {createSseEventConnection, type SseEvent, type SseEventConnection} from "./sse";
 import {type ChatStorage, createChatStorage} from "./storage";
 import {
@@ -13,8 +18,11 @@ import {
   markExecutedToolCalls,
   mergeToolCallsByKey,
   mergeToolMessageArray,
-  newId, toLocalToolResult
+  newId,
+  toLocalToolResult
 } from "./sse-message-util";
+import {ServerApiClient} from "../http/http-executor";
+import {TokenManager} from "../http/refresh-token";
 
 const IDLE_CLOSE_MS = 60_000;
 const RECONNECT_MS = 1_000;
@@ -32,8 +40,10 @@ export interface ChatIdentity {
 }
 
 export interface ChatExecutorOptions {
-  apiClient: () => ApiClient;
+  apiClient: () => ServerApiClient;
   headers?: () => HeadersInit;
+  tokenManager: TokenManager;
+  onSessionExpired: () => void;
   identity: () => ChatIdentity;
   onError?: (message: string) => void;
 }
@@ -46,7 +56,7 @@ export interface ChatExecutor {
   pendingCount: () => number;
   messages: (sessionId: string) => LocalChatMessage[];
   saveToolResult: (sessionId: string, parentMessageId: string, result: ToolInfoResponse) => void;
-  remove_session:(sessionId: string) => void;
+  remove_session: (sessionId: string) => void;
   clearAll: () => void;
   subscribe: (sessionId: string, listener: () => void) => () => void;
 }
@@ -76,7 +86,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
 
   const publish_listener = (sessionId: string) => {
     try {
-      if (listeners.get(sessionId)){
+      if (listeners.get(sessionId)) {
         const targetListener = listeners.get(sessionId)
         if (targetListener) {
           targetListener();
@@ -162,7 +172,11 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
         session_id: pending.session_id,
         parent_message_id: pending.parent_message_id ?? null,
         session_title: pending.session_title,
-        llm: {provider: pending.provider, model: pending.model, thinking_level: pending.thinking_level},
+        llm: {
+          provider: pending.provider,
+          model: pending.model,
+          thinking_level: pending.thinking_level
+        },
         tools: [],
         messages: pending.messages?.length ? pending.messages : [{
           id: pending.message_id,
@@ -182,7 +196,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       };
       await options.apiClient().events.submit({
         sessionId: pending.session_id,
-        request,
+        body: request,
       });
       queues.delete(pending.message_id);
       attempts.delete(pending.message_id);
@@ -195,7 +209,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
         queues.delete(pending.message_id);
         attempts.delete(pending.message_id);
 
-        const chat_msg:LoopChatMessage = {
+        const chat_msg: LoopChatMessage = {
           id: newId(""),
           model: pending.model,
           created: Math.floor(Date.now() / 1000),
@@ -208,7 +222,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
           session_id: pending.session_id,
           error: true,
           last_message_event: MessageStatus.ERROR,
-          messages:[chat_msg]
+          messages: [chat_msg]
         }
 
         appendErrorEvent(payload)
@@ -225,12 +239,12 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
   };
 
   const loading_queue = () => {
-    if (!storage.loadQueue() || storage.loadQueue().length < 1){
-        return
+    if (!storage.loadQueue() || storage.loadQueue().length < 1) {
+      return
     }
 
     for (const item of storage.loadQueue()) {
-      queues.set(item.message_id,item)
+      queues.set(item.message_id, item)
     }
   }
 
@@ -245,7 +259,11 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
   };
 
   const connect = () => {
-    if (connection) return;
+    if (connection) {
+      drain()
+      return;
+    }
+
     const query = new URLSearchParams({clientId});
     const url = `/api/cloud/sse/subscribe?${query.toString()}`;
 
@@ -260,9 +278,11 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       if (connection === current && !current.connected) current.sse.close();
     }, CONNECT_TIMEOUT_MS);
 
-    const sse = createSseEventConnection({
-      url,
-      headers,
+    current.sse = createSseEventConnection({
+      url: url,
+      headers: headers,
+      tokenManager: options.tokenManager,
+      onSessionExpired: options.onSessionExpired,
       onOpen: () => {
         clearHandshakeTimer(current);
         current.connected = true;
@@ -285,13 +305,12 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       },
     });
 
-    current.sse = sse;
     connection = current;
   };
 
-  const appendErrorEvent= (payload: LoopEvent) => {
-     if (!Array.isArray(payload.messages)) return;
-     if (!payload.session_id) return;
+  const appendErrorEvent = (payload: LoopEvent) => {
+    if (!Array.isArray(payload.messages)) return;
+    if (!payload.session_id) return;
 
     const sessionId = payload.session_id;
     const message: LoopChatMessage = payload.messages[0]
@@ -314,7 +333,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     saveMessages(sessionId);
   }
 
-  const appendStartEvent= (payload: LoopEvent) => {
+  const appendStartEvent = (payload: LoopEvent) => {
     if (!Array.isArray(payload.messages)) return;
     if (!payload.session_id) return;
 
@@ -343,8 +362,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     saveMessages(sessionId);
   }
 
-
-  const appendThinkingEvent= (payload: LoopEvent) => {
+  const appendThinkingEvent = (payload: LoopEvent) => {
     if (!Array.isArray(payload.messages)) return;
     if (!payload.session_id) return;
 
@@ -399,7 +417,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
   }
 
 
-  const appendMessageEvent= (payload: LoopEvent) => {
+  const appendMessageEvent = (payload: LoopEvent) => {
     if (!Array.isArray(payload.messages)) return;
     if (!payload.session_id) return;
 
@@ -560,7 +578,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
   }
 
 
-  const mergeParentToolsData = (payload:LoopEvent) => {
+  const mergeParentToolsData = (payload: LoopEvent) => {
     if (!Array.isArray(payload.messages)) return;
     if (!payload.session_id) return;
 
@@ -615,7 +633,9 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
 
     const type = payload.last_message_event;
 
-    if (type === MessageStatus.HEARTBEAT) {
+    // end flag
+    if (type === MessageStatus.STOP || type === MessageStatus.STOP
+      || type === MessageStatus.ERROR || type === MessageStatus.ALL_MESSAGES) {
       scheduleIdleClose(current);
       return;
     }
@@ -627,7 +647,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     }
 
     const sessionId = payload.session_id;
-    if (!type || !sessionId || type === MessageStatus.ALL_MESSAGES){
+    if (!type || !sessionId || type === MessageStatus.ALL_MESSAGES) {
       return;
     }
 
@@ -649,23 +669,19 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       ) {
         appendThinkingEvent(payload)
 
-      }
-      else if (type === MessageStatus.MESSAGE_START
+      } else if (type === MessageStatus.MESSAGE_START
         || type === MessageStatus.MESSAGE_DELTA
         || type === MessageStatus.MESSAGE_END
       ) {
         appendMessageEvent(payload)
 
-      }
-      else if (type === MessageStatus.TOOL_CALLING) {
+      } else if (type === MessageStatus.TOOL_CALLING) {
         appendToolCallingEvent(payload)
         mergeParentToolsData(payload)
-      }
-      else if(type === MessageStatus.TOOL_CALLED) {
+      } else if (type === MessageStatus.TOOL_CALLED) {
         appendToolCalledEvent(payload)
         mergeParentToolsData(payload)
-      }
-      else if(type === MessageStatus.STOP) {
+      } else if (type === MessageStatus.STOP) {
         appendParentStopMessage(payload)
       }
     } catch (e) {
@@ -714,8 +730,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     publish_listener(pending.session_id)
     queues.set(pending.message_id, pending);
     persistQueue();
-    connect();
-    void drain();
+    start();
   }
 
 
@@ -775,12 +790,12 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       attempts.clear();
       storage.saveQueue([]);
     },
-    remove_session:(sessionId) => {
+    remove_session: (sessionId) => {
       messages.delete(sessionId)
       storage.removeSession(sessionId)
     },
-    subscribe: (sessionId: string,listener: () => void) => {
-      listeners.set(sessionId,listener);
+    subscribe: (sessionId: string, listener: () => void) => {
+      listeners.set(sessionId, listener);
       return () => {
         listeners.delete(sessionId);
       };

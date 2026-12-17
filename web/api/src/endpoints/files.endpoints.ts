@@ -1,4 +1,4 @@
-import { defineEndpoint } from "../core";
+import {defineEndpoint} from "../core";
 import type {
   BrowseFilesRequest,
   DirectoryListing,
@@ -23,9 +23,3 @@ export const FILE_ENDPOINTS = {
   ),
 } as const;
 
-/** 本机目录文件浏览接口。 */
-export interface FileApi {
-  listDirectory: typeof FILE_ENDPOINTS.listDirectory;
-  browseFiles: typeof FILE_ENDPOINTS.browseFiles;
-  readFile: typeof FILE_ENDPOINTS.readFile;
-}

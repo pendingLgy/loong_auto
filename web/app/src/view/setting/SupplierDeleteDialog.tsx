@@ -4,7 +4,7 @@ import {Dialog} from "@kobalte/core/dialog";
 
 import {useLocaleContext} from "../../context/LocaleContext";
 import {useServerContext} from "../../context/ServerContext";
-import {toErrorMessage} from "../../runtime/http_client_wrap";
+import {toErrorMessage} from "../../runtime/http/http-client";
 
 export interface SupplierDeleteDialogProps {
   supplier: SupplierConfigResponse;
@@ -23,7 +23,7 @@ export function SupplierDeleteDialog(props: SupplierDeleteDialogProps) {
     setDeleting(true);
     setError(null);
     try {
-      await serverApiClient().supplierConfig.remove({provider: props.supplier.provider});
+      await serverApiClient.supplierConfig.remove({body:{provider: props.supplier.provider}});
       props.onDeleted();
       props.onClose();
     } catch (reason) {

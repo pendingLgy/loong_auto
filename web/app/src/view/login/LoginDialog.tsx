@@ -4,9 +4,9 @@ import {Dialog} from "@kobalte/core/dialog";
 import {useLocaleContext} from "../../context/LocaleContext";
 import {useServerContext} from "../../context/ServerContext";
 import {type LoginResponse} from "@loong/web-api";
-import {AuthSession, readAuthSession, saveAuthSession} from "../../store/auth";
-import {toErrorMessage} from "../../runtime/http_client_wrap";
+import {AuthSession} from "../../store/auth";
 import {useLoginContext} from "../../context/LoginContext";
+import {toErrorMessage} from "../../runtime/http/http-client";
 
 type LoginSessionInput = Omit<AuthSession, "user_token">;
 
@@ -78,7 +78,6 @@ export function LoginDialog(props:LoginDialogProps) {
   const [fieldErrors, setFieldErrors] = createSignal<LoginFieldErrors>({});
   const [loading, setLoading] = createSignal(false);
 
-  const client = () => serverApiClient();
 
   const switchMode = (next: "login" | "register") => {
     if (next === "register") {
@@ -148,16 +147,15 @@ export function LoginDialog(props:LoginDialogProps) {
 
   const do_login = async (): Promise<boolean> => {
     try {
-      const response = await client().auth.login({
-        username: username().trim(),
-        password: password(),
-        platform: "web",
+      const response = await serverApiClient.auth.login({
+        body: {
+          username: username().trim(),
+          password: password(),
+          platform: "web",
+        }
       });
-
       await props.onComplete(toSession(response));
-
       return true;
-
     } catch (reason) {
       setLocalError(toErrorMessage(reason))
       return false;
@@ -168,10 +166,12 @@ export function LoginDialog(props:LoginDialogProps) {
 
   const register = async (): Promise<boolean> => {
     try {
-      await client().auth.register({
-        username: username().trim(),
-        password: password(),
-        name: name().trim(),
+      await serverApiClient.auth.register({
+        body: {
+          username: username().trim(),
+          password: password(),
+          name: name().trim(),
+        }
       });
     } catch (reason) {
       setLocalError(toErrorMessage(reason));

@@ -11,12 +11,16 @@
 ## 目录
 
 ```text
-src/
-├── core.ts
-├── config.ts
-├── endpoints/
-├── types/
-└── index.ts
+src
+├── core/
+│   ├── errors.ts              # 统一错误类型（HttpRequestError / Timeout / Unauthorized / RefreshExpired）
+│   ├── endpoint.ts            # defineEndpoint、EndpointDef 及类型提取工具（Method / Params / Response）
+│   ├── compiler.ts            # 通用参数编译（路径插值、query、headers、body 提取与 Response 解析）
+│   ├── http-executor.ts            # EndpointExecutor 契约 & bindEndpoints 工厂
+├── endpoints/                 # 业务域接口契约（纯定义，不依赖任何具体客户端，跨服务复用）
+│   ├── events.endpoints.ts    # EVENT_ENDPOINTS
+│   └── auth.endpoints.ts      # AUTH_ENDPOINTS（如 refreshToken）
+└── index.ts                   # 统一导出
 ```
 
 - `core.ts`：`HttpMethod`、`Endpoint`、`defineEndpoint`。

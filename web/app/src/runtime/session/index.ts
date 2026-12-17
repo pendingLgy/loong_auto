@@ -7,15 +7,17 @@ export {
 export {createChatExecutor} from "./executor";
 export {createChatStorage, type ChatStorage} from "./storage";
 export type {
-  ChatExecutor,
-  ChatExecutorOptions,
-  ChatIdentity,
   EnqueueChatMessage,
   LocalChatMessage,
   LoopChatMessage,
   LoopEvent,
   PendingChatMessage,
 } from "./types";
+export type {
+  ChatExecutor,
+  ChatExecutorOptions,
+  ChatIdentity,
+} from "./executor";
 export {
   createToolExecutionLoop,
   type ToolExecutionLoop,

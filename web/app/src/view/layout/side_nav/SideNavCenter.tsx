@@ -158,7 +158,7 @@ export function SideNavCenter() {
     if (!workspaceId || !loginSession()) return;
 
     try {
-      const result = await serverApiClient().session.list({
+      const result = await serverApiClient.session.list({
         workspace_id: workspaceId,
         page: 1,
         page_size: 100,
@@ -183,7 +183,7 @@ export function SideNavCenter() {
     setWorkspaceLoading(true);
     setWorkspaceError(null);
     try {
-      const result = await serverApiClient().workspace.list({page: 1, page_size: 100});
+      const result = await serverApiClient.workspace.list({page: 1, page_size: 100});
       const rows = result.rows ?? [];
       setWorkspaces(rows);
       const next = rows.some((workspace) => workspace.id === workspaceValue())
@@ -191,7 +191,7 @@ export function SideNavCenter() {
       setWorkspaceValue(next);
 
       const sessionEntries = await Promise.all(rows.map(async (workspace) => {
-        const sessions = await serverApiClient().session.list({
+        const sessions = await serverApiClient.session.list({
           workspace_id: workspace.id,
           page: 1,
           page_size: 100,
@@ -236,7 +236,7 @@ export function SideNavCenter() {
 
   const removeWorkspace = async (workspace: WorkspaceResponse) => {
     try {
-      await serverApiClient().workspace.remove({id: workspace.id});
+      await serverApiClient.workspace.remove({id: workspace.id});
       await loadWorkspaces();
     } catch (reason) {
       setWorkspaceError(reason instanceof Error ? reason.message : String(reason));
@@ -246,13 +246,15 @@ export function SideNavCenter() {
   const saveWorkspace = async (data: WorkspaceSaveData) => {
     const editing = editingWorkspace();
     const saved = editing
-      ? await serverApiClient().workspace.update({
+      ? await serverApiClient.workspace.update({
         id: editing.id,
-        request: {name: data.name, path: data.paths},
+        body: {name: data.name, path: data.paths},
       })
-      : await serverApiClient().workspace.create({
-        name: data.name,
-        path: data.paths,
+      : await serverApiClient.workspace.create({
+        body: {
+          name: data.name,
+          path: data.paths,
+        }
       });
     await loadWorkspaces();
     setWorkspaceValue(saved.id);

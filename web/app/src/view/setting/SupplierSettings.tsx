@@ -7,7 +7,7 @@ import {PopularIcon} from "../../assets/icons/PopularIcon";
 import {SupplierConfigDialog} from "./SupplierConfigDialog";
 import {SupplierDeleteDialog} from "./SupplierDeleteDialog";
 import {TrashIcon} from "../../assets/icons/TrashIcon";
-import {toErrorMessage} from "../../runtime/http_client_wrap";
+import {toErrorMessage} from "../../runtime/http/http-client";
 
 function toSupplierConfig(value: SupplierConfigResponse): SupplierConfigResponse {
   const raw = value as unknown as Record<string, unknown>;
@@ -123,8 +123,8 @@ export function SupplierSettings() {
     try {
 
       const [configuredResult, allResult] = await Promise.all([
-        serverApiClient().supplierConfig.listConfigured(),
-        serverApiClient().supplierConfig.list(),
+        serverApiClient.supplierConfig.listConfigured(),
+        serverApiClient.supplierConfig.list(),
       ]);
       setConfiguredSuppliers(configuredResult.map(toSupplierConfig));
       setUnconfiguredSuppliers(

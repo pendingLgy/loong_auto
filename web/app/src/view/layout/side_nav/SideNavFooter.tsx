@@ -64,7 +64,7 @@ export function SideNavFooter() {
   const logout = async () => {
     try {
       if (loginSession()) {
-        await serverApiClient().auth.logout();
+        await serverApiClient.auth.logout();
       }
     } catch {
       // 网关退出失败不阻塞本地会话清理。

@@ -5,8 +5,8 @@ import type {WorkspaceResponse} from "@loong/web-api";
 import {PlusIcon} from "../../assets/icons/PlusIcon";
 import {useLocaleContext} from "../../context/LocaleContext";
 import {useServerContext} from "../../context/ServerContext";
-import {toErrorMessage} from "../../runtime/http_client_wrap";
 import {ProjectDialog} from "../project/ProjectDialog";
+import {toErrorMessage} from "../../runtime/http/http-client";
 
 export interface WorkspaceSelectorProps {
   workspaces?: WorkspaceResponse[];
@@ -31,7 +31,7 @@ export function WorkspaceSelector(props: WorkspaceSelectorProps) {
     setLoading(true);
     setError(null);
     try {
-      const result = await serverApiClient().workspace.list({page: 1, page_size: 100});
+      const result = await serverApiClient.workspace.list({page: 1, page_size: 100});
       const rows = result.rows ?? [];
       setWorkspaces(rows);
       const match = rows.find((workspace) => workspace.id === props.value);
@@ -200,9 +200,11 @@ export function WorkspaceSelector(props: WorkspaceSelectorProps) {
       open={dialogOpen()}
       onOpenChange={setDialogOpen}
       onSave={async (data) => {
-        const created = await serverApiClient().workspace.create({
-          name: data.name,
-          path: data.paths,
+        const created = await serverApiClient.workspace.create({
+          body: {
+            name: data.name,
+            path: data.paths,
+          }
         });
         await load();
         setSelected(created);

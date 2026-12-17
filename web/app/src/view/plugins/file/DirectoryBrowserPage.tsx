@@ -3,9 +3,9 @@ import type {FileBrowserEntry, WorkspaceResponse} from "@loong/web-api";
 
 import {useLocaleContext} from "../../../context/LocaleContext";
 import {useServerContext} from "../../../context/ServerContext";
-import {toErrorMessage} from "../../../runtime/http_client_wrap";
 import {buildFileTreeData, FileTreeView} from "./FileTreeView";
 import {emitOpenFile} from "../../../event-bus";
+import {toErrorMessage} from "../../../runtime/http/http-client";
 
 function pathLabel(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
@@ -33,7 +33,7 @@ export function DirectoryBrowserPage(props: DirectoryBrowserPageProps) {
     setLoading(true);
     setError("");
     try {
-      const listing = await serverApiClient().files.browseFiles({path});
+      const listing = await serverApiClient.files.browseFiles({path});
       if (token !== loadToken) return;
       setEntries(listing.entries);
     } catch (reason) {

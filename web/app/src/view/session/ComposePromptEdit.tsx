@@ -18,7 +18,7 @@ import {MoreMenu} from "./MoreMenu";
 import {WorkspaceSelector} from "./WorkspaceSelector";
 import {saveSessionConfig} from "../../store/session-config";
 import {emitRefreshWorkspaceSessions} from "../../event-bus";
-import {toErrorMessage} from "../../runtime/http_client_wrap";
+import {toErrorMessage} from "../../runtime/http/http-client";
 
 export interface ComposePromptEditProps {
   conversationId?: string;
@@ -87,9 +87,9 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
     if (sessionCreated) {
       try {
 
-        await serverApiClient().sessionConfig.save({
+        await serverApiClient.sessionConfig.save({
           sessionId: sessionId(),
-          request: {
+          body: {
             workspace_id: currentWorkspace.id,
             workspace_mode: selectedPermission() === "full"
               ? "full"
@@ -98,10 +98,12 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
           },
         });
 
-        await serverApiClient().session.create({
-          session_id: sessionId(),
-          session_title: title,
-          workspace_id: currentWorkspace.id,
+        await serverApiClient.session.create({
+          body: {
+            session_id: sessionId(),
+            session_title: title,
+            workspace_id: currentWorkspace.id,
+          }
         });
         sessionCreated = false;
       } catch (reason) {
@@ -111,9 +113,9 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
     } else {
 
       try {
-        await serverApiClient().sessionConfig.save({
+        await serverApiClient.sessionConfig.save({
           sessionId: sessionId(),
-          request: {
+          body: {
             workspace_id: currentWorkspace.id,
             workspace_mode: selectedPermission() === "full"
               ? "full"
@@ -184,7 +186,7 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
 
   const loadModels = async () => {
     try {
-      const result = await serverApiClient().supplierConfig.listModels();
+      const result = await serverApiClient.supplierConfig.listModels();
       const mapped: ProviderProps[] = result
         .map((item) => ({
           provider: item.provider,
@@ -207,7 +209,7 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
   };
 
   const loadWorkSpaces = async () => {
-    const result = await serverApiClient().workspace.list({page: 1, page_size: 100});
+    const result = await serverApiClient.workspace.list({page: 1, page_size: 100});
     const rows = result.rows ?? [];
     setWorkspaces(rows);
   }

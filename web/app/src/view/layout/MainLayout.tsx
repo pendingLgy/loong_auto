@@ -240,7 +240,7 @@ function MainPanel(props: ParentProps) {
   );
 
   onSettled(() => {
-    void serverApiClient().workspace.list({page: 1, page_size: 100})
+    void serverApiClient.workspace.list({page: 1, page_size: 100})
       .then((result) => setWorkspaces(result.rows ?? []))
       .catch(() => setWorkspaces([]));
   });

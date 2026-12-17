@@ -1,10 +1,10 @@
-import {For, Show, createSignal, onSettled} from "solid-js";
+import {createSignal, For, onSettled, Show} from "solid-js";
 import {Switch} from "@kobalte/core/switch";
 import type {SupplierProviderModelsResponse} from "@loong/web-api";
 
 import {useLocaleContext} from "../../context/LocaleContext";
 import {useServerContext} from "../../context/ServerContext";
-import {toErrorMessage} from "../../runtime/http_client_wrap";
+import {toErrorMessage} from "../../runtime/http/http-client";
 
 export interface ModelManagementPanelProps {
   onBack: () => void;
@@ -30,7 +30,7 @@ export function ModelManagementPanel(props: ModelManagementPanelProps) {
     setLoading(true);
     setError(null);
     try {
-      const result = await serverApiClient().supplierConfig.listModels();
+      const result = await serverApiClient.supplierConfig.listModels();
       setProviders(result);
       const next: Record<string, boolean> = {};
       for (const provider of result) {
@@ -86,8 +86,7 @@ export function ModelManagementPanel(props: ModelManagementPanelProps) {
     setSaving(true);
     setError(null);
     try {
-      const client = serverApiClient();
-      await Promise.all(changed.map((item) => client.supplierConfig.saveOption(item)));
+      await Promise.all(changed.map((item) => serverApiClient.supplierConfig.saveOption({body: item})));
       props.onSaved?.();
       props.onBack();
     } catch (reason) {

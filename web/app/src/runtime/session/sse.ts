@@ -1,4 +1,5 @@
 /** SSE 事件连接。 */
+import {TokenManager} from "../http/refresh-token";
 
 export interface SseEvent {
   event: string;
@@ -10,6 +11,8 @@ export interface SseEvent {
 export interface SseEventConnectionOptions {
   url: string;
   headers?: HeadersInit;
+  tokenManager: TokenManager;
+  onSessionExpired: () => void;
   signal?: AbortSignal;
   onOpen?: () => void;
   onEvent: (event: SseEvent) => void;
@@ -65,17 +68,46 @@ export function createSseEventConnection(
   }
   options.signal?.addEventListener("abort", abortFromOutside, {once: true});
 
-  void (async () => {
+  const buildHeaders = async (): Promise<Headers> => {
+     const headers = new Headers(options.headers);
+    headers.set("Accept", "text/event-stream");
+    headers.set("Cache-Control", "no-cache");
+    return headers;
+  };
+
+  const connect = async (retried = false): Promise<void> => {
     try {
-      const headers = new Headers(options.headers);
-      headers.set("Accept", "text/event-stream");
-      headers.set("Cache-Control", "no-cache");
+      const headers = await buildHeaders();
+      if (closed || controller.signal.aborted) return;
 
       const response = await fetch(options.url, {
         method: "GET",
         headers,
         signal: controller.signal,
       });
+
+      if (response.status === 401) {
+        if (!retried && options.tokenManager) {
+          try {
+             await options.tokenManager.refresh();
+          } catch (refreshError) {
+            if (closed || controller.signal.aborted) return;
+            options.onSessionExpired?.();
+            closed = true;
+            options.onError?.(
+              refreshError instanceof Error ? refreshError : new Error(String(refreshError)),
+            );
+            options.onClose?.();
+            return;
+          }
+
+          if (closed || controller.signal.aborted) return;
+          await connect(true);
+          return;
+        }
+
+        options.onSessionExpired?.();
+      }
 
       if (!response.ok) {
         throw new Error(`SSE connection failed: ${response.status} ${response.statusText}`);
@@ -160,6 +192,12 @@ export function createSseEventConnection(
       }
       options.onError?.(reason instanceof Error ? reason : new Error(String(reason)));
       options.onClose?.();
+    }
+  };
+
+  void (async () => {
+    try {
+      await connect(false);
     } finally {
       options.signal?.removeEventListener("abort", abortFromOutside);
     }

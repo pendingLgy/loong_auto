@@ -4,7 +4,7 @@ import type {WorkspaceResponse} from "@loong/web-api";
 
 import {useLocaleContext} from "../../../context/LocaleContext";
 import {useServerContext} from "../../../context/ServerContext";
-import {toErrorMessage} from "../../../runtime/http_client_wrap";
+import {toErrorMessage} from "../../../runtime/http/http-client";
 
 export interface WorkspacePickerDialogProps {
   open: boolean;
@@ -25,7 +25,7 @@ export function WorkspacePickerDialog(props: WorkspacePickerDialogProps) {
     setLoading(true);
     setError("");
     try {
-      const result = await serverApiClient().workspace.list({page: 1, page_size: 100});
+      const result = await serverApiClient.workspace.list({page: 1, page_size: 100});
       const rows = result.rows ?? [];
       setWorkspaces(rows);
       setSelectedId(rows[0]?.id ?? null);

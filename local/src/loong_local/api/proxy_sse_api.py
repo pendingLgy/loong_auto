@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import httpx
 from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, Request
+from httpx import HTTPStatusError, HTTPError
 from loguru import logger
 from loong_contracts.agent.models import LoopEvent, ToolCall
 from loong_contracts.common.llm_message_constant import GlobalMessageStatus
@@ -55,8 +56,20 @@ async def subscribe(
     # 1. 直接获取上游打开 the response 句柄
     try:
         upstream_response = await cloud_client.events.subscribe(context.client_id)
-    except Exception as e:
-        return Response(content=f"Upstream connect failed: {e!s}", status_code=502)
+    except httpx.HTTPStatusError as e:
+        # 服务端有返回响应状态码（如 401、404、502 等）
+        code = e.response.status_code
+        return Response(
+            content=f"Upstream error ({code})",
+            status_code=code,
+        )
+    except httpx.HTTPError as e:
+        # 连接失败、超时等没有响应体的错误，通常映射为 502 Bad Gateway 或 504 Gateway Timeout
+        fallback_status = 504 if isinstance(e, httpx.TimeoutException) else 502
+        return Response(
+            content=f"Upstream connect failed",
+            status_code=fallback_status,
+        )
 
     # 定义专属的任务队列（容量可以根据需要限制，比如 1000）
     task_queue: asyncio.Queue[PendingToolCall | None] = asyncio.Queue(maxsize=TOOL_QUEUE_MAXSIZE)

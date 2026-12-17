@@ -5,7 +5,7 @@ import { Switch } from "@kobalte/core/switch";
 
 import { useLocaleContext } from "../../context/LocaleContext";
 import { useServerContext } from "../../context/ServerContext";
-import {toErrorMessage} from "../../runtime/http_client_wrap";
+import {toErrorMessage} from "../../runtime/http/http-client";
 
 export interface ModelConfigDialogProps {
   provider: SupplierProviderModelsResponse;
@@ -43,11 +43,12 @@ export function ModelConfigDialog(props: ModelConfigDialogProps) {
     setSaving(true);
     setError(null);
     try {
-      const client = serverApiClient();
-      await Promise.all(changed.map((model) => client.supplierConfig.saveOption({
-        provider: props.provider.provider,
-        model: model.model,
-        enabled: model.enabled,
+      await Promise.all(changed.map((model) => serverApiClient.supplierConfig.saveOption({
+        body: {
+          provider: props.provider.provider,
+          model: model.model,
+          enabled: model.enabled,
+        }
       })));
       props.onSaved();
       props.onClose();

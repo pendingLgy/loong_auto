@@ -5,7 +5,7 @@ import type {DirectoryEntry} from "@loong/web-api";
 import {FolderIcon} from "../../assets/icons/FolderIcon";
 import {useLocaleContext} from "../../context/LocaleContext";
 import {useServerContext} from "../../context/ServerContext";
-import {toErrorMessage} from "../../runtime/http_client_wrap";
+import {toErrorMessage} from "../../runtime/http/http-client";
 
 export interface DirectoryBrowserDialogProps {
   open: boolean;
@@ -48,7 +48,7 @@ function DirectoryNode(props: DirectoryNodeProps) {
     setLoading(true);
     setError("");
     try {
-      const listing = await serverApiClient().files.listDirectory({
+      const listing = await serverApiClient.files.listDirectory({
         path: props.entry.path,
       });
       setChildren(listing.entries);
@@ -137,7 +137,7 @@ export function DirectoryBrowserDialog(props: DirectoryBrowserDialogProps) {
     setSelectedPath("");
     setRoots([]);
     try {
-      const listing = await serverApiClient().files.listDirectory({});
+      const listing = await serverApiClient.files.listDirectory({});
       setRoots(listing.entries);
     } catch (reason) {
       setError(toErrorMessage(reason));

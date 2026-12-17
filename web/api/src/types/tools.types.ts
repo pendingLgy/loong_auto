@@ -1,4 +1,4 @@
-import {MessageResponse} from "./message";
+import {MessageResponse} from "./message.types";
 
 export type ToolCallStatus = "success" | "fail";
 

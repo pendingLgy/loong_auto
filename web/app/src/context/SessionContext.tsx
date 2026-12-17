@@ -4,7 +4,7 @@ import type {SessionResponse} from "@loong/web-api";
 import {createSimpleContext} from "./ContextHelper";
 import {useServerContext} from "./ServerContext";
 import {useLoginContext} from "./LoginContext";
-import {createChatExecutor, type ChatExecutor} from "../runtime/session";
+import {type ChatExecutor, createChatExecutor} from "../runtime/session";
 import {readAuthSession} from "../store/auth";
 import {readServerConfig} from "../store/server";
 import {readSessionTabs, saveSessionTabs} from "../store/session-tabs";
@@ -28,11 +28,13 @@ const sessionCtx = createSimpleContext<SessionContextValue>({
   name: "SessionContext",
   gate: true,
   init: () => {
-    const {serverApiClient} = useServerContext();
-    const {loginUser} = useLoginContext();
+    const {serverApiClient, tokenManager} = useServerContext();
+    const {loginUser, loginSessionExpired} = useLoginContext();
 
     const sessionChatExecutor = createChatExecutor({
-      apiClient: () => serverApiClient(),
+      apiClient: () => serverApiClient,
+      tokenManager: tokenManager,
+      onSessionExpired: loginSessionExpired,
       identity: () => {
         const user = loginUser();
         return {tenant_id: user?.tenant_id ?? "", user_id: user?.id ?? ""};
@@ -132,7 +134,7 @@ const sessionCtx = createSimpleContext<SessionContextValue>({
       setSessionLoading(true);
       setSessionError(null);
       try {
-        const result = await serverApiClient().session.list({
+        const result = await serverApiClient.session.list({
           workspace_id: workspaceId,
           page: 1,
           page_size: 100,
@@ -165,7 +167,7 @@ const sessionCtx = createSimpleContext<SessionContextValue>({
 
     onSettled(() => {
       const queueSize = sessionChatExecutor.pendingCount()
-      if(queueSize > 0){
+      if (queueSize > 0) {
         sessionChatExecutor.start()
       }
     })

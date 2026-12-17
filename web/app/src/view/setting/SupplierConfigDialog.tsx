@@ -4,7 +4,7 @@ import {Dialog} from "@kobalte/core/dialog";
 
 import {useLocaleContext} from "../../context/LocaleContext";
 import {useServerContext} from "../../context/ServerContext";
-import {toErrorMessage} from "../../runtime/http_client_wrap";
+import {toErrorMessage} from "../../runtime/http/http-client";
 
 export interface SupplierConfigDialogProps {
   supplier: SupplierConfigResponse;
@@ -22,7 +22,6 @@ export function SupplierConfigDialog(props: SupplierConfigDialogProps) {
   const [saving, setSaving] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
 
-  const client = serverApiClient();
 
   const save = async (event: SubmitEvent) => {
     event.preventDefault();
@@ -41,15 +40,17 @@ export function SupplierConfigDialog(props: SupplierConfigDialogProps) {
     setSaving(true);
     try {
       if (nextKey || nextUrl !== (props.supplier.base_url ?? "")) {
-        await client.supplierConfig.save({
-          provider,
-          api_key: nextKey,
-          base_url: nextUrl || undefined,
+        await serverApiClient.supplierConfig.save({
+          body: {
+            provider,
+            api_key: nextKey,
+            base_url: nextUrl || undefined,
+          }
         });
       }
       const currentAlias = props.supplier.alias || props.supplier.provider;
       if (nextAlias && nextAlias !== currentAlias) {
-        await client.supplierConfig.rename({provider, alias: nextAlias});
+        await serverApiClient.supplierConfig.rename({body: {provider, alias: nextAlias}});
       }
       props.onSaved();
       props.onClose();

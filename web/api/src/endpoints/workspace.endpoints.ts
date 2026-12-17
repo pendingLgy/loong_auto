@@ -1,9 +1,9 @@
-import { defineEndpoint } from "../core";
+import {defineEndpoint} from "../core";
 import type {
-  WorkspaceResponse,
   WorkspaceCreateRequest,
   WorkspaceListRequest,
   WorkspacePageResponse,
+  WorkspaceResponse,
   WorkspaceUpdateRequest,
 } from "../types";
 
@@ -12,32 +12,23 @@ export const WORKSPACE_ENDPOINTS = {
     "GET",
     "/api/cloud/common/api/workspace",
   ),
-  create: defineEndpoint<WorkspaceCreateRequest, WorkspaceResponse>(
+  create: defineEndpoint<{ body: WorkspaceCreateRequest }, WorkspaceResponse>(
     "POST",
     "/api/cloud/common/api/workspace",
   ),
-  get: defineEndpoint<{id: number | string}, WorkspaceResponse>(
+  get: defineEndpoint<{ id: number | string }, WorkspaceResponse>(
     "GET",
     "/api/cloud/common/api/workspace/{id}",
   ),
   update: defineEndpoint<
-    {id: number | string; request: WorkspaceUpdateRequest},
+    { id: number | string; body: WorkspaceUpdateRequest },
     WorkspaceResponse
   >(
     "PUT",
     "/api/cloud/common/api/workspace/{id}",
   ),
-  remove: defineEndpoint<{id: number | string}, void>(
+  remove: defineEndpoint<{ id: number | string }, void>(
     "DELETE",
     "/api/cloud/common/api/workspace/{id}",
   ),
 } as const;
-
-/** 工作区接口。 */
-export interface WorkspaceApi {
-  list: typeof WORKSPACE_ENDPOINTS.list;
-  create: typeof WORKSPACE_ENDPOINTS.create;
-  get: typeof WORKSPACE_ENDPOINTS.get;
-  update: typeof WORKSPACE_ENDPOINTS.update;
-  remove: typeof WORKSPACE_ENDPOINTS.remove;
-}

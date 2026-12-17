@@ -22,6 +22,7 @@ export interface LoginContextValue {
   loginAuthenticated: Accessor<boolean>;
   clearSessionFunc: () => void;
   completeLoginFunc: (session: Omit<AuthSession, "user_token">) => Promise<void>;
+  loginSessionExpired: () => void;
 }
 
 const loginCtx = createSimpleContext<LoginContextValue>({
@@ -60,6 +61,9 @@ const loginCtx = createSimpleContext<LoginContextValue>({
 
     const loginAuthenticated = () => loginSession() !== null;
 
+    const loginSessionExpired = () => {
+      setLoginSession(null)
+    }
     onSettled(() => {
        setReady(true)
     });
@@ -71,6 +75,7 @@ const loginCtx = createSimpleContext<LoginContextValue>({
       loginAuthenticated,
       clearSessionFunc,
       completeLoginFunc,
+      loginSessionExpired,
     };
   },
 });

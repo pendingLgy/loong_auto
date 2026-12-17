@@ -3,8 +3,8 @@ import type {FileBrowserEntry, FileContent} from "@loong/web-api";
 
 import {useLocaleContext} from "../../../context/LocaleContext";
 import {useServerContext} from "../../../context/ServerContext";
-import {toErrorMessage} from "../../../runtime/http_client_wrap";
 import {FileContentPreview} from "./FileContentPreview";
+import {toErrorMessage} from "../../../runtime/http/http-client";
 
 export interface FileContentBrowserProps {
   file: FileBrowserEntry;
@@ -27,7 +27,7 @@ export function FileContentBrowser(props: FileContentBrowserProps) {
     setError("");
     setContent(null);
     try {
-      const result = await serverApiClient().files.readFile({path: file.path});
+      const result = await serverApiClient.files.readFile({path: file.path});
       if (token !== loadToken) return;
       setContent(result);
     } catch (reason) {
