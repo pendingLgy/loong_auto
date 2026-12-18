@@ -15,7 +15,7 @@ import {
   PendingChatMessage,
 } from "./types";
 import {
-  markExecutedToolCalls,
+  markExecutedToolCalls, markMessageStopFlag,
   mergeToolCallsByKey,
   mergeToolMessageArray,
   newId,
@@ -24,7 +24,7 @@ import {
 import {ServerApiClient} from "../http/http-executor";
 import {TokenManager} from "../http/refresh-token";
 
-const IDLE_CLOSE_MS = 60_000;
+const IDLE_CLOSE_MS = 10_000;
 const RECONNECT_MS = 1_000;
 const COMPENSATION_MS = 3_000;
 const CONNECT_TIMEOUT_MS = 5_000;
@@ -580,6 +580,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     }
 
     existing.stop_flag = true
+    saveMessages(sessionId)
   }
 
 
@@ -591,8 +592,8 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     const message: LoopChatMessage = payload.messages[0]
 
     const list = getMessages(sessionId);
-    const existing = list.find((item) => item.message_id === message.id);
-    if (!existing) {
+    const child = list.find((item) => item.message_id === message.id);
+    if (!child) {
       console.error("Not find message.", {
         message_id: message.id,
         payload,
@@ -611,18 +612,18 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
 
     const tool_call_messages: LocalChatMessage[] = [];
 
-    if (existing.role === MessageRoles.TOOL) {
-      tool_call_messages.push(toLocalToolResult(existing));
-    } else if (existing.tool_call_messages?.length) {
-      tool_call_messages.push(...existing.tool_call_messages);
+    if (child.role === MessageRoles.TOOL) {
+      tool_call_messages.push(toLocalToolResult(child));
+    } else if (child.tool_call_messages?.length) {
+      tool_call_messages.push(...child.tool_call_messages);
     }
 
-    parent_msg.tool_calls = mergeToolCallsByKey(parent_msg.tool_calls, existing.tool_calls);
-    parent_msg.remote_tool_calls = mergeToolCallsByKey(parent_msg.remote_tool_calls, existing.remote_tool_calls);
+    parent_msg.tool_calls = mergeToolCallsByKey(parent_msg.tool_calls, child.tool_calls);
+    parent_msg.remote_tool_calls = mergeToolCallsByKey(parent_msg.remote_tool_calls, child.remote_tool_calls);
     parent_msg.tool_call_messages = mergeToolMessageArray(parent_msg.tool_call_messages, tool_call_messages);
 
     markExecutedToolCalls(parent_msg)
-
+    markMessageStopFlag(parent_msg)
     saveMessages(sessionId);
   }
 
@@ -639,6 +640,9 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     const type = payload.last_message_event;
 
     // end flag
+    if (type === MessageStatus.ALL_MESSAGES){
+      return
+    }
     if (type === MessageStatus.STOP
       || type === MessageStatus.ERROR) {
       appendParentStopMessage(payload)
@@ -646,7 +650,6 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       return;
     }
 
-    clearIdleTimer(current);
     if (type === MessageStatus.CONNECTED) {
       clearHandshakeTimer(current);
       current.connected = true;
@@ -659,12 +662,9 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
 
     try {
 
-      if (type === MessageStatus.ERROR) {
-        appendErrorEvent(payload)
-
-      }
       // receive empty content message
-      else if (type === MessageStatus.START) {
+      if (type === MessageStatus.START) {
+        clearIdleTimer(current);
         appendStartEvent(payload)
 
       } else if (type === MessageStatus.THINKING_START

@@ -31,8 +31,9 @@ export function ChatUserMessage(props: ChatUserMessageProps) {
 
   return (
     <div class="flex w-full justify-end">
-      <div class="flex max-w-[80%] min-w-0 flex-col items-end gap-1">
-        <div class="whitespace-pre-wrap break-words rounded-xl bg-slate-100 px-3 py-2 text-[14px] leading-6 text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+      <div class="flex max-w-[100%] min-w-0 mt-[10px] flex-col items-end gap-1">
+        <div
+          class="min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] rounded-xl bg-slate-100 px-3 py-2 text-[14px] leading-6 text-slate-700 dark:bg-slate-800 dark:text-slate-200">
           {props.content}
         </div>
         <div class="flex items-center gap-2 text-[11px] text-slate-400 dark:text-slate-500">

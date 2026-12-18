@@ -63,6 +63,12 @@ export const toLocalToolResult = (
   streaming: false,
 });
 
+export const markMessageStopFlag = (message: LocalChatMessage) => {
+  if (message.tool_calls?.length === message.tool_call_messages?.length) {
+    message.stop_flag = true
+  }
+}
+
 export const markExecutedToolCalls = (message: LocalChatMessage) => {
   const resultIds = new Set(
     (message.tool_call_messages ?? [])

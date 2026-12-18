@@ -213,7 +213,7 @@ export function ChatPanel(props: ChatPanelProps) {
       model() !== "" &&
       retry() &&
       retry() === msg.id &&
-      !msg.stop_flag
+      msg.stop_flag !== true
     );
   }
 
@@ -262,7 +262,9 @@ export function ChatPanel(props: ChatPanelProps) {
         .sort((left, right) =>
           messageTime(left.created) - messageTime(right.created));
 
-      console.log(processed)
+      if (import.meta.env.VITE_DEBUG === "true") {
+        console.log(processed);
+      }
       setMessages(processed);
 
       if (page == 1){
@@ -386,18 +388,17 @@ export function ChatPanel(props: ChatPanelProps) {
       .sort((left, right) =>messageTime(left.created) - messageTime(right.created));
 
     if (permissionReady()) {
-      for (const message of processed) {
-        if (
-          message.role === MessageRoles.ASSISTANT
-          && message.status === MessageStatus.TOOL_CALLING
-          && !message.stop_flag
-          && message.tool_calls?.length
-        ) {
 
-          const waitRunTools = message.tool_calls.filter(tool => !tool.executed)
-          if (waitRunTools.length > 0) {
-            void toolExecutionLoop.autoExecute(message, permission(), provider(), model(), thinkingLevel());
-          }
+      const lastProcessedMsg = processed.at(-1);
+      if (import.meta.env.VITE_DEBUG === "true") {
+        console.log(processed);
+      }
+
+      if (lastProcessedMsg && lastProcessedMsg.role === MessageRoles.ASSISTANT) {
+        if (lastProcessedMsg.status === MessageStatus.TOOL_CALLING
+          && lastProcessedMsg.stop_flag !== true
+          && lastProcessedMsg.tool_calls?.length) {
+          void toolExecutionLoop.autoExecute(lastProcessedMsg, permission(), provider(), model(), thinkingLevel());
         }
       }
     }
