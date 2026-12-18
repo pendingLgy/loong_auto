@@ -360,7 +360,6 @@ export function MainLayout(props: ParentProps) {
         </SideNavProvider>
 
         <Show when={left_open()}>
-
           <LeftDropView/>
         </Show>
 

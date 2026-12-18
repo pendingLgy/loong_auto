@@ -13,8 +13,8 @@ import {useLoginContext} from "../../../context/LoginContext";
 import {useServerContext} from "../../../context/ServerContext";
 import {useSessionContext} from "../../../context/SessionContext";
 import {ProjectDialog} from "../../project/ProjectDialog";
-import {setPendingNewChatWorkspace} from "../../../store/new-chat";
 import {EVENT_NAMES, appEvents} from "../../../event-bus";
+import {emitWorkspaceCreateChat} from "../../../event-bus/app-events";
 
 /** 左侧导航中间区域：新对话、工作区与扩展内容。 */
 export function SideNavCenter() {
@@ -103,7 +103,7 @@ export function SideNavCenter() {
               title={t("chat.newConversation", "新建对话")}
               onClick={(event) => {
                 event.stopPropagation();
-                setPendingNewChatWorkspace(workspace);
+                emitWorkspaceCreateChat(workspace);
                 navigate("/");
               }}
               onPointerDown={(event) => event.stopPropagation()}
@@ -263,11 +263,11 @@ export function SideNavCenter() {
   };
 
   const off = appEvents.on(
-      EVENT_NAMES.workspace.refreshSessions,
-      ({workspaceId}) => {
-        void refreshWorkspaceSessions(workspaceId);
-      },
-    );
+    EVENT_NAMES.workspace.refreshSessions,
+    ({workspaceId}) => {
+      void refreshWorkspaceSessions(workspaceId);
+    },
+  );
 
   onSettled(() => {
     mounted = true;
@@ -283,7 +283,11 @@ export function SideNavCenter() {
       <div class="flex min-h-0 min-w-[200px] flex-1 flex-col gap-4 overflow-hidden p-4">
         <button
           type="button"
-          onClick={() => navigate("/")}
+          onClick={() => {
+              emitWorkspaceCreateChat(null);
+              navigate("/")
+            }
+          }
           class="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-md border border-indigo-200 bg-indigo-50 px-3 text-[13px] font-medium text-indigo-600 outline-none transition hover:bg-indigo-100 focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300 dark:hover:bg-indigo-500/20"
         >
           <span class="text-base leading-none" aria-hidden="true">+</span>

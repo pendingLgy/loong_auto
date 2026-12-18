@@ -104,11 +104,11 @@ function MenuLevel(props: MenuLevelProps) {
               >
                 <span class="min-w-0 flex-1">{item.slot}</span>
               </Show>
-              <Show when={hasChildren()}>
-                <span class="ml-auto shrink-0 text-[10px] opacity-60" aria-hidden="true">
-                  {open() ? "▾" : "▸"}
-                </span>
-              </Show>
+              {/*<Show when={hasChildren()}>*/}
+              {/*  <span class="ml-auto shrink-0 text-[10px] opacity-60" aria-hidden="true">*/}
+              {/*    {open() ? "▾" : "▸"}*/}
+              {/*  </span>*/}
+              {/*</Show>*/}
             </div>
 
             <Show when={hasChildren() && open()}>
