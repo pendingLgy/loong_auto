@@ -9,7 +9,7 @@ export interface AppEventMap {
     workspaceId: string;
   };
   [EVENT_NAMES.workspace.createChat]: {
-    workspace: WorkspaceResponse
+    workspace: WorkspaceResponse | null;
   };
   [EVENT_NAMES.auth.logout]: Record<string, never>;
   [EVENT_NAMES.auth.exitClient]: Record<string, never>;

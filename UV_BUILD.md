@@ -53,6 +53,8 @@ loong_auto/
 
 ```powershell
 uv sync --all-packages --group dev
+# playwright install
+uv run playwright install chromium
 ```
 
 说明：

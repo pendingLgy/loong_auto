@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import csv
 import io
+import base64
 import logging
 import os
 import string
@@ -404,6 +405,16 @@ _LANG_BY_SUFFIX = {
     ".txt": "text", ".log": "text", ".env": "dotenv",
 }
 
+_IMAGE_MIME = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".bmp": "image/bmp",
+    ".svg": "image/svg+xml",
+}
+
 
 def _docx_text(target: Path) -> str:
     from docx import Document
@@ -436,7 +447,7 @@ def _xlsx_text(target: Path) -> str:
 async def read_file_content(
     request: Request,
     path: str = Query(min_length=1, description="文件绝对路径"),
-    max_bytes: int = Query(default=500_000, ge=1, le=2_000_000, description="最多读取字节数"),
+    max_bytes: int = Query(default=500_000, ge=1, le=10_000_000, description="最多读取字节数"),
 ) -> BaseResponse[FileContent]:
     try:
         target = Path(path).expanduser()
@@ -449,6 +460,20 @@ async def read_file_content(
         size = target.stat().st_size
         suffix = target.suffix.lower()
         language = _LANG_BY_SUFFIX.get(suffix, "text")
+
+        if suffix in _IMAGE_MIME:
+            with target.open("rb") as stream:
+                data = stream.read(max_bytes + 1)
+            truncated = len(data) > max_bytes
+            content = base64.b64encode(data[:max_bytes]).decode("ascii")
+            return Response.ok(request, FileContent(
+                path=str(target),
+                suffix=suffix,
+                content=content,
+                language="image",
+                size=size,
+                truncated=truncated,
+            ))
 
         if suffix == ".docx":
             content = _docx_text(target)

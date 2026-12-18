@@ -23,9 +23,10 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
-    exclude: ["@loong/ui"],
+    exclude: ["@loong/ui","@loong/web-api"],
   },
   resolve: {
+    conditions: ["development", "browser", "module", "import"],
     dedupe: ["solid-js", "@solidjs/web"],
   },
   build: {

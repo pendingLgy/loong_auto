@@ -17,6 +17,7 @@ export interface LocalChatMessage {
   reasoning?: string | null;
   /** thinking 子消息，按 created 与工具一起展示。 */
   thinking_messages?: LocalChatMessage[] | null;
+  stop_messages?: LocalChatMessage[] | null;
   stop_flag?: boolean | null;
   tool_calls?: ToolCall[] | null;
   tool_call_messages?: LocalChatMessage[] | null;

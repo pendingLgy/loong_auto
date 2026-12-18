@@ -4,6 +4,7 @@ import type {FileBrowserEntry, FileContent} from "@loong/web-api";
 import {useLocaleContext} from "../../../context/LocaleContext";
 import {useServerContext} from "../../../context/ServerContext";
 import {FileContentPreview} from "./FileContentPreview";
+import {ImagePreview, isImageSuffix} from "./ImagePreview";
 import {toErrorMessage} from "../../../runtime/http/http-client";
 
 export interface FileContentBrowserProps {
@@ -20,6 +21,7 @@ export function FileContentBrowser(props: FileContentBrowserProps) {
   const [copied, setCopied] = createSignal(false);
   let loadToken = 0;
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
+  const isImage = () => isImageSuffix(props.file.path.slice(props.file.path.lastIndexOf(".")));
 
   const loadFile = async (file: FileBrowserEntry) => {
     const token = ++loadToken;
@@ -27,7 +29,10 @@ export function FileContentBrowser(props: FileContentBrowserProps) {
     setError("");
     setContent(null);
     try {
-      const result = await serverApiClient.files.readFile({path: file.path});
+      const result = await serverApiClient.files.readFile({
+        path: file.path,
+        max_bytes: isImage() ? 10_000_000 : undefined,
+      });
       if (token !== loadToken) return;
       setContent(result);
     } catch (reason) {
@@ -73,14 +78,16 @@ export function FileContentBrowser(props: FileContentBrowserProps) {
   return (
     <div class="relative flex min-h-0 flex-1 flex-col">
       <div class="absolute right-2 top-2 z-10 flex items-center gap-0.5">
-        <button
-          type="button"
-          onClick={() => void copyFile()}
-          disabled={!content() || loading()}
-          class="rounded px-1.5 py-1 text-[11px] text-slate-500 outline-none transition hover:text-slate-700 focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:opacity-50 dark:text-slate-400 dark:hover:text-slate-200"
-        >
-          {copied() ? t("files.page.copied", "已复制") : t("files.page.copy", "复制")}
-        </button>
+        <Show when={!isImage()}>
+          <button
+            type="button"
+            onClick={() => void copyFile()}
+            disabled={!content() || loading()}
+            class="rounded px-1.5 py-1 text-[11px] text-slate-500 outline-none transition hover:text-slate-700 focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:opacity-50 dark:text-slate-400 dark:hover:text-slate-200"
+          >
+            {copied() ? t("files.page.copied", "已复制") : t("files.page.copy", "复制")}
+          </button>
+        </Show>
         <button
           type="button"
           onClick={() => void loadFile(props.file)}
@@ -105,12 +112,21 @@ export function FileContentBrowser(props: FileContentBrowserProps) {
           </p>
         </Show>
         <Show when={content()}>
-          {(value) => (
-            <FileContentPreview
-              content={value().content}
-              language={value().language}
-            />
-          )}
+          {(value) => isImage()
+            ? (
+              <ImagePreview
+                content={value().content}
+                suffix={value().suffix || props.file.path.slice(props.file.path.lastIndexOf("."))}
+                name={props.file.name}
+                truncated={value().truncated}
+              />
+            )
+            : (
+              <FileContentPreview
+                content={value().content}
+                language={value().language}
+              />
+            )}
         </Show>
       </div>
     </div>

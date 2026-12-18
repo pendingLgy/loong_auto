@@ -3,6 +3,7 @@
 不启动服务、不调用模型；只验证统一执行入口在真实文件系统上的行为。
 执行器是应用级单例：策略与工作目录在 inspect/execute 时按会话传入。
 """
+import importlib.util
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +39,7 @@ ALL_TOOLS = [
     ("move_file", {"source": "src/b.txt", "destination": "dst/b.txt"}, True),
     ("copy_file", {"source": "src/a.py", "destination": "dst/a.py"}, True),
     ("shell_command", {"command": READ_ONLY_COMMAND}, True),
+    ("playwright", {"action": "open", "url": "https://example.com"}, True),
 ]
 MUTATIONS = [case for case in ALL_TOOLS if case[2]]
 
@@ -140,6 +142,8 @@ def test_arguments_parsing():
 # --------------------------------------------------------------------- 执行
 @pytest.mark.parametrize("tool_name,arguments,needs_approval", ALL_TOOLS)
 async def test_execute_all_tools(workspace, tool_name, arguments, needs_approval):
+    if tool_name == "playwright" and importlib.util.find_spec("playwright") is None:
+        pytest.skip("未安装 playwright，跳过浏览器执行")
     session = make_session(workspace)
     result = await run_tool(
         make_executor(), session,
@@ -199,6 +203,8 @@ async def test_read_only_denies_mutations(workspace, tool_name, arguments, needs
 
 @pytest.mark.parametrize("tool_name,arguments,needs_approval", MUTATIONS)
 async def test_workspace_write_requires_approval(workspace, tool_name, arguments, needs_approval):
+    if tool_name == "playwright" and importlib.util.find_spec("playwright") is None:
+        pytest.skip("未安装 playwright，跳过浏览器执行")
     executor = make_executor()
     session = make_session(workspace, mode=WorkspaceMode.WORKSPACE_WRITE)
     call = ToolCallRequest(tool_id=f"call-{tool_name}", tool_name=tool_name, arguments=arguments)

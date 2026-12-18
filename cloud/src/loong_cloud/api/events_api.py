@@ -170,13 +170,13 @@ async def submit_message(
     """保存消息后启动对话任务，结果通过已建立的 SSE 连接推送。"""
     supplier = request.app.state.supplier
     if not body.llm:
-        return Response.fail(request, msg="请求模型未配置")
+        return Response.fail(request, msg="Please select model")
 
     channel = _sessions(request).get(_session_key(request, client_id))
     if channel is None or not channel.connected:
-        return Response.fail(request, msg="请先建立当前会话的 SSE 连接")
+        return Response.fail(request, msg="connection fail, Please refresh window")
     if channel.session_busy.get(session_id, False):
-        raise Response.fail(request, msg="当前会话正在执行，请等待完成后再提交")
+        raise Response.fail(request, msg="Chat is running, Please waiting")
 
     llm: LLMParamRequest = body.llm
 

@@ -10,6 +10,7 @@ from loong_local.tools.filesystem import (
     SearchFilesTool,
     WriteFileTool,
 )
+from loong_local.tools.browser import PlaywrightTool
 from loong_local.tools.registry import GLOBAL_TOOL_REGISTRY
 from loong_local.tools.shell import ShellTool
 
@@ -38,6 +39,7 @@ TOOL_CLASSES = (
     CreateDirectoryTool,
     MoveFileTool,
     CopyFileTool,
+    PlaywrightTool,
 )
 
 

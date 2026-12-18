@@ -24,6 +24,11 @@ DEFAULT_TOOL_PERMISSIONS: dict[str, frozenset[PathPermission]] = {
     "copy_file": frozenset({PathPermission.READ, PathPermission.WRITE}),
     "shell_command": frozenset({PathPermission.READ, PathPermission.WRITE,
                                 PathPermission.DELETE, PathPermission.EXECUTE}),
+    "playwright": frozenset({
+        PathPermission.READ,
+        PathPermission.WRITE,
+        PathPermission.EXECUTE,
+    }),
 }
 
 
