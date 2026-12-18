@@ -2,7 +2,6 @@
 export const EVENT_NAMES = {
   workspace: {
     refreshSessions: "workspace:refresh-sessions",
-    createChat: "workspace:create-chat"
   },
   auth: {
     logout: "auth:logout",

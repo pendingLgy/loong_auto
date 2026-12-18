@@ -29,7 +29,7 @@ export {
   mergeToolCallsByKey,
   mergeToolMessageArray,
   markExecutedToolCalls,
-  markMessageStopFlag,
+  markToolSubmitFlag,
   toLocalToolResult,
   dedupeMessagesById,
   findWaitingExecuteToolCalls,

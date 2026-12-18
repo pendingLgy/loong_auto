@@ -15,7 +15,7 @@ import {
   PendingChatMessage,
 } from "./types";
 import {
-  markExecutedToolCalls, markMessageStopFlag,
+  markExecutedToolCalls, markToolSubmitFlag,
   mergeToolCallsByKey,
   mergeToolMessageArray,
   newId,
@@ -23,8 +23,9 @@ import {
 } from "./sse-message-util";
 import {ServerApiClient} from "../http/http-executor";
 import {TokenManager} from "../http/refresh-token";
+import {toErrorMessage} from "../http/http-client";
 
-const IDLE_CLOSE_MS = 10_000;
+const IDLE_CLOSE_MS = 40_000;
 const RECONNECT_MS = 1_000;
 const COMPENSATION_MS = 3_000;
 const CONNECT_TIMEOUT_MS = 5_000;
@@ -51,7 +52,7 @@ export interface ChatExecutorOptions {
 export interface ChatExecutor {
   initLastPageMessages: (session_id: string, messages: LocalChatMessage[]) => void;
   enqueue: (message: EnqueueChatMessage) => void;
-  new_chat: (message: EnqueueChatMessage) => Promise<boolean>;
+  new_chat: (message: EnqueueChatMessage) => Promise<string | undefined>;
   start: () => void;
   stop: () => void;
   pendingCount: () => number;
@@ -199,6 +200,19 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
         sessionId: pending.session_id,
         body: request,
       });
+
+      // remark tool message is submit
+      if(request.messages[0].role === MessageRoles.TOOL){
+        const list = getMessages(pending.session_id)
+        const parent_msg = list.find((item) => item.id === request.parent_message_id);
+        if (!parent_msg) {
+          console.error("Not find parent message.", pending);
+        } else {
+          parent_msg.tool_all_submit_flag = true
+          saveMessages(pending.session_id)
+        }
+      }
+
       queues.delete(pending.message_id);
       attempts.delete(pending.message_id);
       busySessions.delete(pending.session_id);
@@ -261,6 +275,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
 
   const connect = () => {
     if (connection) {
+      clearIdleTimer(connection);
       drain()
       return;
     }
@@ -562,10 +577,49 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
 
   }
 
+  const appendErrorMessage = (payload: LoopEvent) => {
+    if (!Array.isArray(payload.messages)) return;
+    if (!payload.session_id) return;
+
+    const sessionId = payload.session_id;
+    const type = payload.last_message_event;
+    const message: LoopChatMessage = payload.messages[0]
+
+    const list = getMessages(sessionId);
+
+    const existing:LocalChatMessage = {
+      id: message.id,
+      message_id: message.id,
+      parent_message_id: message.parent_message_id ?? null,
+      session_id: sessionId,
+      model: message.model ?? null,
+      created: message.created ?? Math.floor(Date.now() / 1000),
+      finish_reason: message.finish_reason ?? null,
+      status: type ?? MessageStatus.ERROR,
+      tool_calls: message.tool_calls ?? null,
+      tool_call_id: message.tool_call_id ?? null,
+      history: true,
+      streaming: false,
+      role: MessageRoles.ASSISTANT,
+      content: message.content ?? "",
+    }
+
+    list.push(existing);
+
+    const parent_msg = list.find((item) => item.id === message.parent_message_id);
+    if (parent_msg) {
+      parent_msg.content += message.content
+      parent_msg.stop_flag = true
+    }
+
+    saveMessages(sessionId)
+  }
+
   const appendParentStopMessage = (payload: LoopEvent) => {
     if (!Array.isArray(payload.messages)) return;
     if (!payload.session_id) return;
 
+    const type = payload.last_message_event;
     const sessionId = payload.session_id;
     const message: LoopChatMessage = payload.messages[0]
 
@@ -579,7 +633,18 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       return;
     }
 
-    existing.stop_flag = true
+    if (existing && existing.parent_message_id){
+      const parent_msg = list.find((item) => item.id === message.parent_message_id);
+      if (parent_msg) {
+        parent_msg.content += message.content
+        parent_msg.stop_flag = true
+      }
+
+    } else {
+      existing.content += message.content
+      existing.stop_flag = true
+    }
+
     saveMessages(sessionId)
   }
 
@@ -623,12 +688,11 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     parent_msg.tool_call_messages = mergeToolMessageArray(parent_msg.tool_call_messages, tool_call_messages);
 
     markExecutedToolCalls(parent_msg)
-    markMessageStopFlag(parent_msg)
+    markToolSubmitFlag(parent_msg)
     saveMessages(sessionId);
   }
 
   const handleEvent = (current: Connection, event: SseEvent) => {
-    drain()
     if (connection !== current) return;
     let payload: LoopEvent;
     try {
@@ -643,10 +707,19 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     if (type === MessageStatus.ALL_MESSAGES){
       return
     }
-    if (type === MessageStatus.STOP
-      || type === MessageStatus.ERROR) {
+    if (type === MessageStatus.STOP) {
       appendParentStopMessage(payload)
       scheduleIdleClose(current);
+      if (payload.session_id) {
+        publish_listener(payload.session_id)
+      }
+      return;
+    } else if (type === MessageStatus.ERROR) {
+      appendErrorMessage(payload)
+      scheduleIdleClose(current);
+      if (payload.session_id) {
+        publish_listener(payload.session_id)
+      }
       return;
     }
 
@@ -737,6 +810,30 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     start();
   }
 
+  const new_chat = async (message: EnqueueChatMessage):Promise<string | undefined> => {
+    try {
+      const pending: PendingChatMessage = {
+        message_id: newId(null),
+        session_id: message.session_id,
+        workspace_id: message.workspace_id,
+        session_title: message.session_title,
+        provider: message.provider,
+        model: message.model,
+        thinking_level: message.thinking_level,
+        content: message.content,
+        parent_message_id: message.parent_message_id,
+        messages: message.messages,
+      };
+      appendUserMessage(pending);
+      queues.set(pending.message_id, pending);
+      persistQueue();
+
+    } catch (e) {
+      console.error("new chat error",e)
+      return toErrorMessage(e)
+    }
+  }
+
   const initLastPageMessages = (session_id:string, messages: LocalChatMessage[]) => {
     const sortMessages = messages.sort((a, b) => (b.created ?? 0) - (a.created ?? 0));
     const list = getMessages(session_id)
@@ -747,21 +844,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
   return {
     initLastPageMessages,
     enqueue,
-    new_chat: async (message: EnqueueChatMessage): Promise<boolean> => {
-      connect();
-      const pending: PendingChatMessage = {
-        message_id: newId(null),
-        session_id: message.session_id,
-        workspace_id: message.workspace_id,
-        session_title: message.session_title,
-        provider: message.provider,
-        model: message.model,
-        content: message.content,
-      };
-
-      await submitPending(pending)
-      return true
-    },
+    new_chat,
     start,
     stop,
     pendingCount: () => storage.loadQueue().length,
@@ -804,6 +887,15 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     remove_session: (sessionId) => {
       messages.delete(sessionId)
       storage.removeSession(sessionId)
+      listeners.delete(sessionId)
+      busySessions.delete(sessionId)
+      for (const [messageId, pending] of queues) {
+        if (pending.session_id === sessionId) {
+          queues.delete(messageId)
+          attempts.delete(messageId)
+        }
+      }
+      persistQueue()
     },
     subscribe: (sessionId: string, listener: () => void) => {
       listeners.set(sessionId, listener);

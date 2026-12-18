@@ -19,6 +19,7 @@ export interface LocalChatMessage {
   thinking_messages?: LocalChatMessage[] | null;
   stop_messages?: LocalChatMessage[] | null;
   stop_flag?: boolean;
+  tool_all_submit_flag?: boolean;
   tool_calls?: ToolCall[] | null;
   tool_call_messages?: LocalChatMessage[] | null;
   remote_tool_calls?: ToolCall[] | null;

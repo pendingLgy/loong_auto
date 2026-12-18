@@ -151,10 +151,11 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
         content,
       });
 
-      if (!result) {
+      if (result) {
         showSendError(t("chat.send", "发送消息失败，请重试。"));
         return false;
       }
+
       void refreshWorkSpaceFunc(currentWorkspace.id)
       emitRefreshWorkspaceSessions(currentWorkspace.id);
       navigate(`/chat/${sessionId()}`, {replace: !props.conversationId});

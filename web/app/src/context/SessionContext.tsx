@@ -1,5 +1,5 @@
-import {type Accessor, createEffect, createSignal, onCleanup, onSettled} from "solid-js";
-import type {SessionResponse} from "@loong/web-api";
+import {type Accessor, createEffect, createSignal, onCleanup, onSettled, Setter} from "solid-js";
+import type {SessionResponse, WorkspaceResponse} from "@loong/web-api";
 
 import {createSimpleContext} from "./ContextHelper";
 import {useServerContext} from "./ServerContext";
@@ -22,6 +22,8 @@ export interface SessionContextValue {
   sessionClearFunc: () => void;
   sessionChatExecutor: ChatExecutor;
   refreshWorkSpaceFunc: (workspaceId: string) => Promise<void>;
+  setCreateChatSelectWorkspace: Setter<WorkspaceResponse | null>
+  createChatSelectWorkspace: Accessor<WorkspaceResponse | null>
 }
 
 const sessionCtx = createSimpleContext<SessionContextValue>({
@@ -30,6 +32,7 @@ const sessionCtx = createSimpleContext<SessionContextValue>({
   init: () => {
     const {serverApiClient, tokenManager} = useServerContext();
     const {loginUser, loginSessionExpired} = useLoginContext();
+    const [createChatSelectWorkspace, setCreateChatSelectWorkspace] = createSignal<WorkspaceResponse | null>(null);
 
     const sessionChatExecutor = createChatExecutor({
       apiClient: () => serverApiClient,
@@ -185,6 +188,8 @@ const sessionCtx = createSimpleContext<SessionContextValue>({
       sessionClearFunc,
       sessionChatExecutor,
       refreshWorkSpaceFunc: sessionLoadFunc,
+      setCreateChatSelectWorkspace,
+      createChatSelectWorkspace,
     };
   },
 });

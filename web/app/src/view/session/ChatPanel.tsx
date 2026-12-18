@@ -18,7 +18,7 @@ import {useServerContext} from "../../context/ServerContext";
 import {useSessionContext} from "../../context/SessionContext";
 import {ComposePromptEdit} from "./ComposePromptEdit";
 import {readSessionConfig} from "../../store/session-config";
-import {dedupeMessagesById, LocalChatMessage} from "../../runtime/session";
+import {LocalChatMessage} from "../../runtime/session";
 import {
   createToolExecutionLoop,
   assembleMessagesByParent,
@@ -234,9 +234,7 @@ export function ChatPanel(props: ChatPanelProps) {
 
   const loadingHistoryList = async (targetSessionId: string, page = 1) => {
     if (historyLoading()) return;
-    if (page == 1){
-      sessionChatExecutor.remove_session(targetSessionId)
-    }
+
     setHistoryLoading(true);
     const previousHeight = scrollRef?.scrollHeight ?? 0;
     const previousTop = scrollRef?.scrollTop ?? 0;
@@ -247,6 +245,18 @@ export function ChatPanel(props: ChatPanelProps) {
         page,
         page_size: pageSize(),
       });
+
+      // new chat
+      if((messageResponse.total ?? 0) < 1){
+        sessionChatExecutor.start()
+        setHistoryLoading(false);
+        return
+      } else {
+        // not new chat, clean cache
+        if (page == 1) {
+          sessionChatExecutor.remove_session(targetSessionId)
+        }
+      }
 
       const rawServerMessages = new Map<string, MessageResponse>();
       for (const message of [
@@ -267,7 +277,7 @@ export function ChatPanel(props: ChatPanelProps) {
       }
       setMessages(processed);
 
-      if (page == 1){
+      if (page == 1 && (messageResponse.total ?? 0) > 0){
 
         sessionChatExecutor.initLastPageMessages(targetSessionId,serverMessagesRaw)
 
@@ -321,7 +331,6 @@ export function ChatPanel(props: ChatPanelProps) {
   const syncMessages = () => {
     const incomingMsgs = sessionChatExecutor.messages(props.conversationId) ?? [];
     if (incomingMsgs.length === 0) return;
-
     const old = messages();
     const oldIndexById = new Map<string | number, number>();
     for (let i = 0; i < old.length; i++) {
@@ -394,21 +403,20 @@ export function ChatPanel(props: ChatPanelProps) {
         console.log(processed);
       }
 
-      if (lastProcessedMsg && lastProcessedMsg.role === MessageRoles.ASSISTANT) {
-        if (lastProcessedMsg.status === MessageStatus.TOOL_CALLING
-          && lastProcessedMsg.stop_flag !== true
-          && lastProcessedMsg.tool_calls?.length) {
+      if (lastProcessedMsg && lastProcessedMsg.role === MessageRoles.ASSISTANT && lastProcessedMsg.status === MessageStatus.TOOL_CALLING) {
+        if (lastProcessedMsg.tool_all_submit_flag !== true) {
           void toolExecutionLoop.autoExecute(lastProcessedMsg, permission(), provider(), model(), thinkingLevel());
         }
       }
     }
 
-    // console.log(processed)
     setMessages(processed);
     setSseMsgCount((c) => c + 1);
   };
 
-  const unsubscribe = sessionChatExecutor.subscribe(props.conversationId, syncMessages);
+  const unsubscribe = () => {
+    sessionChatExecutor.subscribe(props.conversationId, syncMessages);
+  }
 
   const handleUserScrollInterrupt = () => {
     loadMoreAllowed = true;
@@ -478,6 +486,7 @@ export function ChatPanel(props: ChatPanelProps) {
     ])
       .then(() => {
         setLoading(true);
+        unsubscribe();
         requestAnimationFrame(() => {
           scrollToBottomImmediate();
         });

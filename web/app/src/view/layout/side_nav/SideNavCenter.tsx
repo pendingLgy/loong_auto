@@ -14,14 +14,13 @@ import {useServerContext} from "../../../context/ServerContext";
 import {useSessionContext} from "../../../context/SessionContext";
 import {ProjectDialog} from "../../project/ProjectDialog";
 import {EVENT_NAMES, appEvents} from "../../../event-bus";
-import {emitWorkspaceCreateChat} from "../../../event-bus/app-events";
 
 /** 左侧导航中间区域：新对话、工作区与扩展内容。 */
 export function SideNavCenter() {
   const {t} = useLocaleContext();
   const {serverApiClient} = useServerContext();
   const {loginSession} = useLoginContext();
-  const {sessionLoadFunc, sessionClearFunc, sessionOpenFunc} = useSessionContext();
+  const {sessionLoadFunc, sessionClearFunc, sessionOpenFunc, setCreateChatSelectWorkspace} = useSessionContext();
   const navigate = useNavigate();
   const params = useParams<{conversationId?: string}>();
   const [workspaceValue, setWorkspaceValue] = createSignal("");
@@ -103,7 +102,7 @@ export function SideNavCenter() {
               title={t("chat.newConversation", "新建对话")}
               onClick={(event) => {
                 event.stopPropagation();
-                emitWorkspaceCreateChat(workspace);
+                setCreateChatSelectWorkspace(workspace)
                 navigate("/");
               }}
               onPointerDown={(event) => event.stopPropagation()}
@@ -284,7 +283,7 @@ export function SideNavCenter() {
         <button
           type="button"
           onClick={() => {
-              emitWorkspaceCreateChat(null);
+              setCreateChatSelectWorkspace(null)
               navigate("/")
             }
           }

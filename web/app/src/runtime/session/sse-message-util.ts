@@ -63,9 +63,9 @@ export const toLocalToolResult = (
   streaming: false,
 });
 
-export const markMessageStopFlag = (message: LocalChatMessage) => {
-  if (message.tool_calls?.length === message.tool_call_messages?.length) {
-    message.stop_flag = true
+export const markToolSubmitFlag = (message: LocalChatMessage) => {
+  if (message.tool_call_messages && message.tool_calls) {
+    message.tool_all_submit_flag = message.tool_call_messages?.length >= message.tool_calls?.length
   }
 }
 
@@ -222,6 +222,7 @@ export function assembleMessagesByParent(
         if (!child.tool_calls?.length) {
           if(child.status == MessageStatus.STOP){
             parent.stop_messages = [...(parent.stop_messages ?? []), child]
+            parent.stop_flag = true
           }
           if (child.content) parent.content = child.content;
           if (child.reasoning) parent.reasoning = child.reasoning;

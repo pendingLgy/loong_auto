@@ -8,9 +8,6 @@ export interface AppEventMap {
   [EVENT_NAMES.workspace.refreshSessions]: {
     workspaceId: string;
   };
-  [EVENT_NAMES.workspace.createChat]: {
-    workspace: WorkspaceResponse | null;
-  };
   [EVENT_NAMES.auth.logout]: Record<string, never>;
   [EVENT_NAMES.auth.exitClient]: Record<string, never>;
   [EVENT_NAMES.plugins.openDirectoryBrowser]: {
@@ -29,11 +26,6 @@ export function emitRefreshWorkspaceSessions(workspaceId: string): void {
   if (!workspaceId) return;
   appEvents.emit(EVENT_NAMES.workspace.refreshSessions, {workspaceId});
 }
-
-export function emitWorkspaceCreateChat(workspace: WorkspaceResponse | null): void {
-  appEvents.emit(EVENT_NAMES.workspace.createChat, {workspace});
-}
-
 
 /** 打开工作区目录浏览插件。 */
 /** 通知所有上下文清理用户退出后的状态。 */
