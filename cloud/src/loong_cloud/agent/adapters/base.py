@@ -102,15 +102,15 @@ class ModelAdapter(ABC):
                             return
                         data = json.loads(raw)
                         if not isinstance(data, dict) or "error" in data or data.get("type") == "error":
-                            raise ValueError("上游流式响应异常")
+                            raise ValueError(f"Response Error, Data:{data}")
                         yield data
                 if lines:
                     raise ValueError("SSE 帧未完整结束")
         except httpx.HTTPError as exc:
             error = ModelError(f"http request error（{self.config.provider}，{type(exc).__name__}）{str(exc)}")
-            logger.exception("模型流式调用失败, error:{} \nresponse:{} \nbody:{}", str(exc), error_text, json.dumps(body))
+            logger.exception("模型流式调用失败, error:{} \nresponse:{} \nbody:{}", str(exc), error_text, json.dumps(body,ensure_ascii=False))
             raise error from None
         except (ValueError, KeyError, IndexError, TypeError) as exc:
             error = ModelError(f"model error（{self.config.provider}，{type(exc).__name__}）{str(exc)}")
-            logger.exception("模型流式调用失败, body:{} error:{}",json.dumps(body),str(exc))
+            logger.exception("模型流式调用失败, body:\n{} error:\n{}",json.dumps(body,ensure_ascii=False),str(exc))
             raise error from None

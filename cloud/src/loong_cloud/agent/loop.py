@@ -44,118 +44,154 @@ class AgentLoop:
         """返回模型增量事件，最后返回 tool_calls 或 completed 的 LoopEvent。"""
         all_messages = list(messages)
 
-        message_id,parent_id = None, None
+        last_message = all_messages[-1]
+        message_id, parent_id = uuid_util.uuid_str() , last_message.parent_message_id
+
         max_loop = 5
         loop = 0
-        while True and (loop < max_loop):
-            loop += 1
 
-            response:Message | None = None
-            async with aclosing(self.executor.stream(self.config, self.request)) as events:
-                async for event in events:
+        try:
+            while True and (loop < max_loop):
+                loop += 1
 
-                    if isinstance(event, Message):
-                        message_id = event.id
-                        parent_id = event.parent_message_id
+                response: Message | None = None
+                async with aclosing(self.executor.stream(self.config, self.request)) as events:
+                    async for event in events:
 
-                    if isinstance(event, Message) and event.status in [GlobalMessageStatus.STOP.value]:
-                        response = event
+                        if isinstance(event, Message):
+                            message_id = event.id
+                            parent_id = event.parent_message_id
 
-                        last_message_event = event.status
-                        message = event
-                        yield LoopEvent(
-                            client_id=self.client_id,
-                            session_id=self.session_id,
-                            messages=[message],
-                            tool_call_messages=None,
-                            tool_calls=None,
-                            remote_tool_calls=None,
-                            last_message_event=last_message_event,
-                        )
+                        if isinstance(event, Message) and event.status in [
+                            GlobalMessageStatus.STOP.value]:
+                            response = event
 
-                    elif isinstance(event, Message) and event.status in [GlobalMessageStatus.THINKING_END.value]:
-                        all_messages.append(event)
-                        last_message_event = event.status
-                        yield LoopEvent(client_id=self.client_id, session_id=self.session_id, messages=[event], tool_calls=None, remote_tool_calls=None, last_message_event=last_message_event)
-
-                    elif isinstance(event, Message) and event.status in [GlobalMessageStatus.TOOL_CALLING.value]:
-                        response = event
-
-                        last_message_event = event.status
-                        message = event
-
-                        tool_call_messages: list[Message] = []
-                        remote_calls: list[ToolCall] = []
-                        tool_calls: list[ToolCall] = message.tool_calls
-
-                        for call in message.tool_calls:
-                            if call.location == "local":
-                                tool_response = await self._execute_local(call)
-                                tool_call_messages.append(
-                                    Message(
-                                        id=uuid_util.uuid_str(),
-                                        created=int(time.time()),
-                                        role=GlobalMessageRole.TOOL,
-                                        status=GlobalMessageStatus.TOOL_CALLED,
-                                        tool_call_id=call.id,
-                                        content=tool_response,
-                                    )
-                                )
-                            else:
-                                remote_calls.append(call)
-
-                        if remote_calls:
+                            last_message_event = event.status
+                            message = event
                             yield LoopEvent(
                                 client_id=self.client_id,
                                 session_id=self.session_id,
                                 messages=[message],
-                                tool_call_messages=tool_call_messages,
-                                tool_calls=tool_calls,
-                                remote_tool_calls=remote_calls,
+                                tool_call_messages=None,
+                                tool_calls=None,
+                                remote_tool_calls=None,
                                 last_message_event=last_message_event,
                             )
 
-                        else:
-                            all_messages = build_tool_call_message(messages, tool_call_messages, tool_calls)
+                        elif isinstance(event, Message) and event.status in [
+                            GlobalMessageStatus.THINKING_END.value]:
+                            all_messages.append(event)
+                            last_message_event = event.status
+                            yield LoopEvent(client_id=self.client_id, session_id=self.session_id,
+                                            messages=[event], tool_calls=None,
+                                            remote_tool_calls=None,
+                                            last_message_event=last_message_event)
 
-                            loop_event = LoopEvent(
-                                client_id=self.client_id, session_id=self.session_id, messages=[event], tool_calls=None, remote_tool_calls=None, last_message_event=last_message_event
-                            )
+                        elif isinstance(event, Message) and event.status in [
+                            GlobalMessageStatus.TOOL_CALLING.value]:
+                            response = event
+
+                            last_message_event = event.status
+                            message = event
+
+                            tool_call_messages: list[Message] = []
+                            remote_calls: list[ToolCall] = []
+                            tool_calls: list[ToolCall] = message.tool_calls
+
+                            for call in message.tool_calls:
+                                if call.location == "local":
+                                    tool_response = await self._execute_local(call)
+                                    tool_call_messages.append(
+                                        Message(
+                                            id=uuid_util.uuid_str(),
+                                            created=int(time.time()),
+                                            role=GlobalMessageRole.TOOL,
+                                            status=GlobalMessageStatus.TOOL_CALLED,
+                                            tool_call_id=call.id,
+                                            content=tool_response,
+                                        )
+                                    )
+                                else:
+                                    remote_calls.append(call)
+
+                            if remote_calls:
+                                yield LoopEvent(
+                                    client_id=self.client_id,
+                                    session_id=self.session_id,
+                                    messages=[message],
+                                    tool_call_messages=tool_call_messages,
+                                    tool_calls=tool_calls,
+                                    remote_tool_calls=remote_calls,
+                                    last_message_event=last_message_event,
+                                )
+
+                            else:
+                                all_messages = build_tool_call_message(messages, tool_call_messages,
+                                                                       tool_calls)
+
+                                loop_event = LoopEvent(
+                                    client_id=self.client_id, session_id=self.session_id,
+                                    messages=[event], tool_calls=None, remote_tool_calls=None,
+                                    last_message_event=last_message_event
+                                )
+                                yield loop_event
+
+                        else:
+                            last_message_event = event.status
+                            loop_event = LoopEvent(client_id=self.client_id,
+                                                   session_id=self.session_id, messages=[event],
+                                                   tool_calls=None, remote_tool_calls=None,
+                                                   last_message_event=last_message_event)
                             yield loop_event
 
-                    else:
-                        last_message_event = event.status
-                        loop_event = LoopEvent(client_id=self.client_id, session_id=self.session_id, messages=[event], tool_calls=None, remote_tool_calls=None, last_message_event=last_message_event)
-                        yield loop_event
+                if response is None:
+                    yield LoopEvent(
+                        last_message_event=GlobalMessageStatus.ERROR,
+                        client_id=self.client_id,
+                        session_id=self.session_id,
+                        error=False,
+                        messages=[
+                            Message(
+                                id=message_id,
+                                parent_message_id=parent_id,
+                                status=GlobalMessageStatus.ERROR,
+                                role=GlobalMessageRole.ASSISTANT,
+                                content="Response Error",
+                            )
+                        ],
+                    )
 
-            if response is None:
-                yield LoopEvent(
-                    last_message_event=GlobalMessageStatus.ERROR,
-                    client_id=self.client_id,
-                    session_id=self.session_id,
-                    error=False,
-                    messages=[
-                        Message(
-                            id=message_id,
-                            parent_message_id=parent_id,
-                            status=GlobalMessageStatus.ERROR,
-                            role=GlobalMessageRole.ASSISTANT,
-                            content="Response Error",
-                        )
-                    ],
-                )
+                if not self.enable_summary:
+                    return
 
-            if not self.enable_summary:
+                summary_messages = [msg for msg in all_messages if
+                                    msg.id.startswith("cloud_sys") is False]
+                if response:
+                    summary_messages.append(response)
+
+                yield LoopEvent(client_id=self.client_id, session_id=self.session_id, summary=True,
+                                messages=summary_messages, tool_calls=None,
+                                last_message_event=GlobalMessageStatus.ALL_MESSAGES)
                 return
+        except Exception as e:
+            error_content = str(e) if isinstance(e, ModelError) else "system error"
 
-            summary_messages = [msg for msg in all_messages if msg.id.startswith("cloud_sys") is False]
-            if response :
-                summary_messages.append(response)
+            yield LoopEvent(
+                last_message_event=GlobalMessageStatus.ERROR,
+                client_id=self.client_id,
+                session_id=self.session_id,
+                error=False,
+                messages=[
+                    Message(
+                        id=message_id,
+                        parent_message_id=parent_id,
+                        status=GlobalMessageStatus.ERROR,
+                        role=GlobalMessageRole.ASSISTANT,
+                        content=error_content,
+                    )
+                ],
+            )
 
-            yield LoopEvent(client_id=self.client_id, session_id=self.session_id, summary=True,
-                            messages=summary_messages, tool_calls=None,
-                            last_message_event=GlobalMessageStatus.ALL_MESSAGES)
-            return
 
     async def run_sse(self):
         """供 StreamingResponse 使用；调用结束或取消时关闭上游生成器。"""
