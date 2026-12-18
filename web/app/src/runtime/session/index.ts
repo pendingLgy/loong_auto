@@ -30,6 +30,7 @@ export {
   mergeToolMessageArray,
   markExecutedToolCalls,
   toLocalToolResult,
+  dedupeMessagesById,
   findWaitingExecuteToolCalls,
   groupMessagesByParent,
   messageTime,

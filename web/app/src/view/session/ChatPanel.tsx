@@ -18,7 +18,7 @@ import {useServerContext} from "../../context/ServerContext";
 import {useSessionContext} from "../../context/SessionContext";
 import {ComposePromptEdit} from "./ComposePromptEdit";
 import {readSessionConfig} from "../../store/session-config";
-import type {LocalChatMessage} from "../../runtime/session";
+import {dedupeMessagesById, LocalChatMessage} from "../../runtime/session";
 import {
   createToolExecutionLoop,
   assembleMessagesByParent,
@@ -213,7 +213,7 @@ export function ChatPanel(props: ChatPanelProps) {
       model() !== "" &&
       retry() &&
       retry() === msg.id &&
-      !msg.stop_messages
+      !msg.stop_flag
     );
   }
 
@@ -257,16 +257,18 @@ export function ChatPanel(props: ChatPanelProps) {
         if (key) rawServerMessages.set(key, message);
       }
       const serverMessagesRaw = [...rawServerMessages.values()].map(fromServerMessage);
-      const localMessagesRaw = [...(sessionChatExecutor.messages(targetSessionId) ?? [])];
 
-      const tmpMessages = messages()
-      const processed = assembleMessagesByParent([...tmpMessages,...serverMessagesRaw,...localMessagesRaw])
+      const processed = assembleMessagesByParent([...messages(),...serverMessagesRaw])
         .sort((left, right) =>
           messageTime(left.created) - messageTime(right.created));
-      console.log(processed)
 
-      setMessages(processed.map((message) => ({...message})));
+      console.log(processed)
+      setMessages(processed);
+
       if (page == 1){
+
+        sessionChatExecutor.initLastPageMessages(targetSessionId,serverMessagesRaw)
+
         const last_msg = processed[processed.length -1]
         if (last_msg.role == MessageRoles.USER){
           setWaitingSse(true)
@@ -339,7 +341,6 @@ export function ChatPanel(props: ChatPanelProps) {
       if (
         status == MessageStatus.CONNECTED ||
         status == MessageStatus.HEARTBEAT ||
-        status == MessageStatus.STOP ||
         status == MessageStatus.ALL_MESSAGES
       ) {
         continue;
@@ -389,9 +390,14 @@ export function ChatPanel(props: ChatPanelProps) {
         if (
           message.role === MessageRoles.ASSISTANT
           && message.status === MessageStatus.TOOL_CALLING
+          && !message.stop_flag
           && message.tool_calls?.length
         ) {
-          void toolExecutionLoop.autoExecute(message, permission(), provider(), model(), thinkingLevel());
+
+          const waitRunTools = message.tool_calls.filter(tool => !tool.executed)
+          if (waitRunTools.length > 0) {
+            void toolExecutionLoop.autoExecute(message, permission(), provider(), model(), thinkingLevel());
+          }
         }
       }
     }

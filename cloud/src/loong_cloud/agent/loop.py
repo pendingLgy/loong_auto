@@ -44,14 +44,20 @@ class AgentLoop:
         """返回模型增量事件，最后返回 tool_calls 或 completed 的 LoopEvent。"""
         all_messages = list(messages)
 
+        message_id,parent_id = None, None
         max_loop = 5
         loop = 0
         while True and (loop < max_loop):
             loop += 1
 
-            response = None
+            response:Message | None = None
             async with aclosing(self.executor.stream(self.config, self.request)) as events:
                 async for event in events:
+
+                    if isinstance(event, Message):
+                        message_id = event.id
+                        parent_id = event.parent_message_id
+
                     if isinstance(event, Message) and event.status in [GlobalMessageStatus.STOP.value]:
                         response = event
 
@@ -123,16 +129,32 @@ class AgentLoop:
                         yield loop_event
 
             if response is None:
-                raise ModelError("Model Response Error")
+                yield LoopEvent(
+                    last_message_event=GlobalMessageStatus.ERROR,
+                    client_id=self.client_id,
+                    session_id=self.session_id,
+                    error=False,
+                    messages=[
+                        Message(
+                            id=message_id,
+                            parent_message_id=parent_id,
+                            status=GlobalMessageStatus.ERROR,
+                            role=GlobalMessageRole.ASSISTANT,
+                            content="Response Error",
+                        )
+                    ],
+                )
 
             if not self.enable_summary:
                 return
 
             summary_messages = [msg for msg in all_messages if msg.id.startswith("cloud_sys") is False]
+            if response :
+                summary_messages.append(response)
 
-            summary_messages.append(response)
-
-            yield LoopEvent(client_id=self.client_id, session_id=self.session_id, summary=True, messages=summary_messages, tool_calls=None, last_message_event=GlobalMessageStatus.ALL_MESSAGES)
+            yield LoopEvent(client_id=self.client_id, session_id=self.session_id, summary=True,
+                            messages=summary_messages, tool_calls=None,
+                            last_message_event=GlobalMessageStatus.ALL_MESSAGES)
             return
 
     async def run_sse(self):

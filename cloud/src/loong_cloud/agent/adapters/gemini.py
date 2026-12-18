@@ -412,7 +412,7 @@ class GeminiAdapter(ModelAdapter):
             calls = [ModelAdapter._tool_call(request, item["id"], item["name"], item["arguments"]) for item in completed_tool_uses]
 
             if len(calls) > 0:
-                merge_text = "Run Tools" if len(text) > 0 else "".join(text)
+                merge_text = "" if len(text) > 0 else "".join(text)
             else:
                 merge_text = "".join(text)
 

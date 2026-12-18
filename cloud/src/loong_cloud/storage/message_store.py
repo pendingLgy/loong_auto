@@ -118,7 +118,9 @@ class MessageStore:
 
                 message = message_request.model_copy(deep=True)
                 message.provider = message.provider or llm.provider
-                message.created = message_request.created or (time.time_ns() // 1_000_000)
+
+                now_time_second = (time.time_ns() // 1_000_000)
+                message.created = message_request.created if message_request.created and message_request.created >= now_time_second else now_time_second
 
                 add_session_message.append(message)
 

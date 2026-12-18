@@ -130,6 +130,16 @@ export const mergeToolMessageArray = (
   return [...merged.values()];
 };
 
+export const dedupeMessagesById = (source: LocalChatMessage[]): LocalChatMessage[] => {
+  const seen = new Map<LocalChatMessage["id"], LocalChatMessage>();
+  for (const msg of source) {
+    if (!seen.has(msg.id)) {
+      seen.set(msg.id, msg);
+    }
+  }
+  return Array.from(seen.values());
+};
+
 /**
  * 双循环构建 Map<parent, childs>，再按父子关系拼接消息。
  */
@@ -339,7 +349,7 @@ export const fromServerMessage = (message: MessageResponse): LocalChatMessage =>
   parent_message_id: message.parent_message_id ?? null,
   session_id: message.session_id,
   model: message.model,
-  created: message.created ? Math.floor(messageTime(message.created) / 1000) : null,
+  created: message.created ? Math.floor(messageTime(message.created)) : null,
   role: message.role ?? "assistant",
   finish_reason: message.finish_reason ?? null,
   status: message.status ?? "stop",
@@ -378,6 +388,3 @@ export function newId(prefix: string | null): string {
   }
 }
 
-export function errorMessage(reason: unknown): string {
-  return reason instanceof Error ? reason.message : String(reason);
-}

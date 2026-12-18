@@ -276,7 +276,7 @@ class DeepSeekAdapter(ModelAdapter):
                 }
 
                 merge_text = "".join(text)
-                final_msg = "Run Tools" if len(merge_text) < 1 else merge_text
+                final_msg = "" if len(merge_text) < 1 else merge_text
                 stop_msg = Message(
                     id=response_id,
                     parent_message_id=parent_message_id,

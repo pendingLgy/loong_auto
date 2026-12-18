@@ -183,7 +183,7 @@ export function ChatToolList(props: ChatToolListProps) {
     }>
       <details class="group/tool-block w-full min-w-0 open:border-b open:border-slate-200 dark:open:border-slate-700">
         <summary class="flex cursor-pointer list-none select-none items-center gap-2 px-0 py-1.5 text-[12px] text-slate-500 outline-none transition focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-400 [&::-webkit-details-marker]:hidden">
-          <span>{t("chat.executingTool", "执行流程")}</span>
+          <span>{t("chat.executingTool", "处理过程")}</span>
           <Show when={props.currentTool}>
             <span class="min-w-0 truncate font-medium text-slate-600 dark:text-slate-300">
               {props.currentTool}
@@ -195,7 +195,7 @@ export function ChatToolList(props: ChatToolListProps) {
           <SummaryArrow class="h-4 w-4 group-open/tool-block:rotate-90" />
         </summary>
         <Show when={entries().length > 0}>
-          <div class="max-h-[70vh] overflow-y-auto p-2">
+          <div class="max-h-[50vh] overflow-y-auto p-2">
             <For each={entries()}>
               {(entry) => entry.kind === "tool"
                 ? (

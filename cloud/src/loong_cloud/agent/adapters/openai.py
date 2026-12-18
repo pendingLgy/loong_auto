@@ -460,7 +460,7 @@ class OpenAIAdapter(ModelAdapter):
             if len(completed_tool_uses) > 0:
                 calls = [ModelAdapter._tool_call(request, item["id"], item["name"], item["arguments"]) for item in completed_tool_uses]
 
-                tool_msg = "Run Tools" if len(text) < 1 else "".join(text)
+                tool_msg = "" if len(text) < 1 else "".join(text)
 
                 return Message(
                     id=response_id,

@@ -139,8 +139,8 @@ export function createToolExecutionLoop(
   ) => {
     const key = messageKey(message);
 
+    let runToolFlag = false
     const waiting_execute_remote_calls = findWaitingExecuteToolCalls(message);
-    debugger
     for (const call of waiting_execute_remote_calls) {
       const toolId = String(call.id ?? "");
       if (!toolId) continue;
@@ -152,22 +152,12 @@ export function createToolExecutionLoop(
       if (permission === "edit" && dangerous) continue;
 
       attempted.add(`${key}:${toolId}`);
+      runToolFlag = true
       await runTool(message, toolId, true);
     }
 
-    if (waiting_execute_remote_calls && waiting_execute_remote_calls.length > 0){
-      for (const call of waiting_execute_remote_calls) {
-        const toolId = String(call.id ?? "");
-        if (attempted.has(`${key}:${toolId}`)) continue;
-
-        const dangerous = Boolean(
-          (call.arguments as Record<string, unknown> | undefined)?.dangerous,
-        );
-        if (permission === "edit" && dangerous) return;
-
-        await submitAllTollDoneMsg(message.session_id ?? "", message.id ?? "", provider, model, thinking_level);
-      }
-
+    if (runToolFlag){
+      await submitAllTollDoneMsg(message.session_id ?? "", message.id ?? "", provider, model, thinking_level);
     }
   };
 

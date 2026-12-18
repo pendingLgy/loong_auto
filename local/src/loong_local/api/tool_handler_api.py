@@ -23,8 +23,9 @@ from loong_local.tools.tool_executor import ToolCallRequest
 router = APIRouter(prefix="/tools", tags=["工具审批"])
 
 
-def _tool_message(tool_id: str, tool_call_satus:GlobalToolCallStatus, content: str) -> ToolCalledResponse:
-    return ToolCalledResponse(id=uuid_str(), role=GlobalMessageRole.TOOL,
+def _tool_message(tool_id: str, parent_message_id: str, tool_call_satus: GlobalToolCallStatus,
+                  content: str) -> ToolCalledResponse:
+    return ToolCalledResponse(id=uuid_str(), parent_message_id=parent_message_id, role=GlobalMessageRole.TOOL,
                    status=GlobalMessageStatus.TOOL_CALLED, tool_call_status=tool_call_satus, tool_call_id=tool_id, content=content)
 
 
@@ -57,7 +58,7 @@ async def resume_tool_endpoint(
         raise HTTPException(status_code=404, detail="待审批工具任务不存在")
 
     if pending_task.status != ToolTaskStatus.PENDING:
-        return Response.ok(request, _tool_message(tool_id,GlobalToolCallStatus.FAIL,
+        return Response.ok(request, _tool_message(tool_id, pending_task.parent_message_id, GlobalToolCallStatus.FAIL,
                                                   pending_task.result_content if pending_task.result_content else "Tool run exception"))
 
     # 用户拒绝：更新状态、清理任务，不执行工具。
@@ -66,7 +67,7 @@ async def resume_tool_endpoint(
             session_id, tool_id, status=ToolTaskStatus.REJECTED,
             user_token=request.state.user_token, result="User rejected the tool")
 
-        return Response.ok(request, _tool_message(tool_id, GlobalToolCallStatus.SUCCESS, "User rejected the tool"))
+        return Response.ok(request, _tool_message(tool_id, pending_task.parent_message_id, GlobalToolCallStatus.SUCCESS, "User rejected the tool"))
 
     # 用户同意：用单例执行器执行，执行时传入本会话的策略与工作目录。
     executor = context.tool_executor or request.app.state.tool_executor
@@ -84,7 +85,7 @@ async def resume_tool_endpoint(
         await pending_tool_task_service.update_status(
             session_id, tool_id, status=ToolTaskStatus.FAILED,
             user_token=request.state.user_token, result="Run tool failed")
-        return Response.ok(request, _tool_message(tool_id, GlobalToolCallStatus.FAIL, "Run tool failed"))
+        return Response.ok(request, _tool_message(tool_id, pending_task.parent_message_id, GlobalToolCallStatus.FAIL, "Run tool failed"))
 
     content = json.dumps(result.model_dump(), ensure_ascii=False)
 
@@ -92,7 +93,7 @@ async def resume_tool_endpoint(
         session_id, tool_id, status=ToolTaskStatus.APPROVED,
         user_token=request.state.user_token, result=content)
 
-    return Response.ok(request, _tool_message(tool_id, GlobalToolCallStatus.SUCCESS, content))
+    return Response.ok(request, _tool_message(tool_id, pending_task.parent_message_id, GlobalToolCallStatus.SUCCESS, content))
 
 @router.get("/{session_id}/results", response_model=BaseResponse[list[ToolCalledResponse]])
 @inject
@@ -112,7 +113,7 @@ async def list_tool_results(
         return Response.fail(request,msg="暂无数据")
 
     data = [
-        _tool_message(result.tool_id, result.tool_call_status, result.result_content if result.result_content else "Tool run exception")
+        _tool_message(result.tool_id, parent_message_id, result.tool_call_status, (result.result_content or "Tool run exception"))
         for result in results
     ]
 
