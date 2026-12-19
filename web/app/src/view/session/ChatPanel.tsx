@@ -249,6 +249,7 @@ export function ChatPanel(props: ChatPanelProps) {
       // new chat
       if((messageResponse.total ?? 0) < 1){
         sessionChatExecutor.start()
+        syncMessages()
         setHistoryLoading(false);
         return
       } else {
@@ -340,7 +341,6 @@ export function ChatPanel(props: ChatPanelProps) {
       }
     }
 
-    let hasChange = false;
     const nextList = [...old];
     const newMsgMap = new Map<string | number, LocalChatMessage>();
 
@@ -362,7 +362,6 @@ export function ChatPanel(props: ChatPanelProps) {
       if (existingIdx !== undefined) {
         const existing = nextList[existingIdx];
         nextList[existingIdx] = mergeIncrementalMessage(existing, inc);
-        hasChange = true;
         continue;
       }
 
@@ -371,38 +370,30 @@ export function ChatPanel(props: ChatPanelProps) {
         inc.message_id,
         newMsg ? mergeIncrementalMessage(newMsg, inc) : {...inc},
       );
-      hasChange = true;
     }
 
-    if (!hasChange) {
-      setWaitingSse(false)
-      return;
-    }
-
-    if (newMsgMap.size > 0) {
-      nextList.push(...newMsgMap.values());
-
-      const last_msg = nextList[nextList.length - 1]
-      if (last_msg.role != MessageRoles.USER) {
-        setWaitingSse(false)
-      } else {
-        setWaitingSse(true)
-      }
-
-      // 发送新消息或收到新消息流时恢复底部跟随
-      setFollowBottom(true);
-    }
+    nextList.push(...newMsgMap.values());
 
     const processed = assembleMessagesByParent(nextList)
       .sort((left, right) =>messageTime(left.created) - messageTime(right.created));
 
-    if (permissionReady()) {
-
-      const lastProcessedMsg = processed.at(-1);
-      if (import.meta.env.VITE_DEBUG === "true") {
-        console.log(processed);
+    const lastProcessedMsg = processed.at(-1)
+    if (lastProcessedMsg && lastProcessedMsg.role != MessageRoles.USER) {
+      if (lastProcessedMsg.stop_flag === true) {
+        setWaitingSse(false)
       }
+    } else {
+      setWaitingSse(true)
+    }
 
+    // 发送新消息或收到新消息流时恢复底部跟随
+    setFollowBottom(true);
+
+    if (import.meta.env.VITE_DEBUG === "true") {
+      console.log(processed);
+    }
+
+    if (permissionReady()) {
       if (lastProcessedMsg && lastProcessedMsg.role === MessageRoles.ASSISTANT && lastProcessedMsg.status === MessageStatus.TOOL_CALLING) {
         if (lastProcessedMsg.tool_all_submit_flag !== true) {
           void toolExecutionLoop.autoExecute(lastProcessedMsg, permission(), provider(), model(), thinkingLevel());
@@ -617,6 +608,7 @@ export function ChatPanel(props: ChatPanelProps) {
                     selectedPermission={permission()}
                     selectedProvider={provider()}
                     selectedModel={model()}
+                    waitingSse={waitingSse}
                     selectedThinkingLevel={thinkingLevel()}
                     onConfigSaved={() => {
                       const saved = readSessionConfig(sessionId());

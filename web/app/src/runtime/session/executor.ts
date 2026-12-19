@@ -633,16 +633,13 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       return;
     }
 
+    existing.stop_flag = true
+
     if (existing && existing.parent_message_id){
       const parent_msg = list.find((item) => item.id === message.parent_message_id);
       if (parent_msg) {
-        parent_msg.content += message.content
         parent_msg.stop_flag = true
       }
-
-    } else {
-      existing.content += message.content
-      existing.stop_flag = true
     }
 
     saveMessages(sessionId)

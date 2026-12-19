@@ -27,6 +27,7 @@ export interface ComposePromptEditProps {
   selectedProvider?: string;
   selectedModel?: string;
   selectedThinkingLevel?: string;
+  waitingSse?: Accessor<boolean>;
   /** 会话配置保存后通知宿主同步最新的 provider/model。 */
   onConfigSaved?: () => void;
 }
@@ -241,6 +242,7 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
         onRemoveAttachment={(id) => setAttachments((current) =>
           current.filter((attachment) => attachment.id !== id))}
         onSend={sendPrompt}
+        busy={props.waitingSse ? props.waitingSse() : false}
         permission={selectedPermission()}
         onPermissionChange={setSelectedPermission}
         more_view={<MoreMenu onFiles={addFiles}/>}
