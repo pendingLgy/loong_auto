@@ -1,17 +1,16 @@
 """简单模型循环：本地工具直接处理，远程工具返回客户端。"""
-
+import copy
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing
-
-from loong_contracts.agent.models import LoopEvent, Message, ModelRequest, ToolCall
-from loong_contracts.common.llm_message_constant import GlobalMessageRole, GlobalMessageStatus
-from loong_contracts.utils import uuid_util
 
 from loong_cloud.agent.adapters import ModelError
 from loong_cloud.agent.executor import ModelExecutor
 from loong_cloud.agent.message_handler import build_tool_call_message
 from loong_cloud.config.config_model import ModelConfig
+from loong_contracts.agent.models import LoopEvent, Message, ModelRequest, ToolCall
+from loong_contracts.common.llm_message_constant import GlobalMessageRole, GlobalMessageStatus
+from loong_contracts.utils import uuid_util
 
 
 class AgentLoop:
@@ -42,7 +41,7 @@ class AgentLoop:
 
     async def run_stream(self, messages: list[Message]):
         """返回模型增量事件，最后返回 tool_calls 或 completed 的 LoopEvent。"""
-        all_messages = list(messages)
+        all_messages = copy.deepcopy(messages)
 
         last_message = all_messages[-1]
         message_id, parent_id = uuid_util.uuid_str() , last_message.parent_message_id
@@ -96,9 +95,9 @@ class AgentLoop:
 
                             tool_call_messages: list[Message] = []
                             remote_calls: list[ToolCall] = []
-                            tool_calls: list[ToolCall] = message.tool_calls
+                            tool_calls: list[ToolCall] = message.tool_calls or []
 
-                            for call in message.tool_calls:
+                            for call in tool_calls:
                                 if call.location == "local":
                                     tool_response = await self._execute_local(call)
                                     tool_call_messages.append(
@@ -180,7 +179,7 @@ class AgentLoop:
                 last_message_event=GlobalMessageStatus.ERROR,
                 client_id=self.client_id,
                 session_id=self.session_id,
-                error=False,
+                error=True,
                 messages=[
                     Message(
                         id=message_id,
@@ -200,51 +199,83 @@ class AgentLoop:
                 yield event.to_sse()
 
     async def run(self, messages: list[Message]) -> LoopEvent:
-        messages = list(messages)
+        all_messages = copy.deepcopy(messages)
 
-        max_loop = 5
-        loop = 0
-        while True and (loop < max_loop):
-            loop += 1
+        last_message = all_messages[-1]
+        message_id, parent_id = uuid_util.uuid_str(), last_message.parent_message_id
 
+
+        tool_call_messages: list[Message] = []
+        remote_calls: list[ToolCall] = []
+        tool_calls: list[ToolCall] = []
+
+        try:
             message = await self.executor.complete(
                 self.config,
-                ModelRequest(messages=messages, tools=self.tools),
+                ModelRequest(messages=all_messages, tools=self.request.tools),
             )
-            messages.append(message)
 
-            last_message_event = messages[-1].status
+            message_id = message.id
+            parent_id = message.parent_message_id
 
-            if not message.tool_calls:
-                return LoopEvent(client_id=self.client_id, session_id=self.session_id, summary=True, messages=messages, tool_calls=None, last_message_event=last_message_event)
+            tool_calls.extend(message.tool_calls or [])
 
-            tool_call_messages: list[Message] = []
-            remote_calls: list[ToolCall] = []
-            tool_calls: list[ToolCall] = message.tool_calls
-
-            for call in message.tool_calls:
+            for call in tool_calls:
                 if call.location == "local":
                     tool_response = await self._execute_local(call)
                     tool_call_messages.append(
-                        Message(id=uuid_util.uuid_str(), created=int(time.time()), role=GlobalMessageRole.TOOL, status=GlobalMessageStatus.TOOL_CALLED, tool_call_id=call.id, content=tool_response)
+                        Message(id=uuid_util.uuid_str(), created=int(time.time()),
+                                role=GlobalMessageRole.TOOL,
+                                status=GlobalMessageStatus.TOOL_CALLED, tool_call_id=call.id,
+                                content=tool_response)
                     )
                 else:
                     remote_calls.append(call)
 
-            if remote_calls:
-                return LoopEvent(
-                    client_id=self.client_id,
-                    session_id=self.session_id,
-                    messages=messages,
-                    tool_call_messages=tool_call_messages,
-                    tool_calls=tool_calls,
-                    remote_tool_calls=remote_calls,
-                    last_message_event=last_message_event,
-                )
-            else:
-                messages = build_tool_call_message(messages, tool_call_messages, tool_calls)
+        except Exception as e:
+            error_content = str(e) if isinstance(e, ModelError) else "system error"
 
-        error_msg = Message(id=uuid_util.uuid_str(), role=GlobalMessageRole.ASSISTANT, status=GlobalMessageStatus.STOP, created=int(time.time()), content="请求执行异常")
-        messages.append(error_msg)
+            return LoopEvent(
+                last_message_event=GlobalMessageStatus.ERROR,
+                client_id=self.client_id,
+                session_id=self.session_id,
+                error=True,
+                messages=[
+                    Message(
+                        id=message_id,
+                        parent_message_id=parent_id,
+                        status=GlobalMessageStatus.ERROR,
+                        role=GlobalMessageRole.ASSISTANT,
+                        content=error_content,
+                    )
+                ],
+            )
 
-        return LoopEvent(client_id=self.client_id, session_id=self.session_id, error=True, summary=False, messages=messages, tool_calls=None, last_message_event=error_msg.status)
+        if not self.enable_summary:
+            return LoopEvent(
+                client_id=self.client_id,
+                session_id=self.session_id,
+                messages=[message],
+                tool_call_messages=tool_call_messages,
+                tool_calls=tool_calls,
+                remote_tool_calls=remote_calls,
+                last_message_event=GlobalMessageStatus.STOP,
+            )
+
+        all_messages.append(message)
+
+        # filter system prompt
+        summary_messages = [msg for msg in all_messages if
+                            msg.id.startswith("cloud_sys") is False]
+
+
+        return LoopEvent(
+            client_id=self.client_id,
+            session_id=self.session_id,
+            messages=summary_messages,
+            tool_call_messages=tool_call_messages,
+            tool_calls=tool_calls,
+            remote_tool_calls=remote_calls,
+            summary=True,
+            last_message_event=GlobalMessageStatus.STOP,
+        )

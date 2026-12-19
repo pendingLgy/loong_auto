@@ -1,7 +1,7 @@
 """DeepSeek 集成测试。
 
 使用真实 DeepSeek API 验证开启 thinking 后，SSE 会返回 reason 增量消息，
-并且最终仍返回正常 assistant 文本。
+并且最终仍返回正常 assistant 文本；同时覆盖非流式 chat_complete 接口。
 
 运行：python -m pytest cloud/tests/test_deepseek_api.py -v -s
 """
@@ -640,3 +640,186 @@ async def test_deepseek_two_tools_execution(client, settings, tmp_path):
             assert marker_b in final_content
         finally:
             await response.aclose()
+
+
+async def test_deepseek_chat_complete_normal_message(client, settings, tmp_path):
+    """非流式 chat_complete 应同步返回完整的 assistant 消息。"""
+    key = settings("DEEPSEEK_API_KEY")
+    if not key:
+        pytest.skip("请在 cloud/.env.api_key 中配置 DEEPSEEK_API_KEY")
+
+    cloud = _cloud(client)
+    name = "deepseek-complete-normal-test-" + uuid4().hex
+    workspace = await _create_workspace(cloud, name, str(tmp_path))
+    session_id = "session-" + uuid4().hex
+    await _create_session(cloud, workspace.id, session_id, name)
+
+    prompt = "请只回复 收到"
+    body = AddMessageRequest(
+        tenant_id=0,
+        user_id=0,
+        workspace_id=workspace.id,
+        session_id=session_id,
+        session_title=name,
+        llm=LLMParamRequest(
+            provider="deepseek",
+            model="deepseek-chat",
+            temperature=0,
+            api_key=key,
+        ),
+        tools=[],
+        messages=[
+            Message(
+                id=str(time.time_ns() // 1000),
+                role=GlobalMessageRole.USER,
+                content=prompt,
+            )
+        ],
+    )
+
+    response = await cloud.complete.chat_complete(
+        "client-" + uuid4().hex,
+        session_id,
+        body,
+    )
+
+    print(f"\ndata:\n{response.model_dump_json(ensure_ascii=False)}")
+
+    assert response.code == 200, f"chat_complete 返回失败: {response.msg}"
+    assert isinstance(response.data, LoopEvent)
+    event = response.data
+    assert not event.error, "chat_complete 返回错误事件"
+    assert event.summary is True, "非流式完成事件应包含汇总消息"
+    assert event.session_id == session_id
+    assert event.messages, "未返回消息列表"
+
+    user_messages = [message for message in event.messages if message.role == GlobalMessageRole.USER]
+    assistant_messages = [message for message in event.messages if message.role == GlobalMessageRole.ASSISTANT]
+    assert any(message.content == prompt for message in user_messages)
+    assert assistant_messages, "未返回 assistant 消息"
+    final_message = assistant_messages[-1]
+    assert final_message.status == GlobalMessageStatus.STOP
+    assert (final_message.content or "").strip(), "未收到最终 assistant 文本"
+    assert event.last_message_event == GlobalMessageStatus.STOP
+
+
+async def test_deepseek_chat_complete_tool_call(client, settings, tmp_path):
+    """非流式 chat_complete 在模型调用远程工具时应返回待执行的工具调用。"""
+    key = settings("DEEPSEEK_API_KEY")
+    if not key:
+        pytest.skip("请在 cloud/.env.api_key 中配置 DEEPSEEK_API_KEY")
+
+    cloud = _cloud(client)
+    name = "deepseek-complete-tool-test-" + uuid4().hex
+    workspace = await _create_workspace(cloud, name, str(tmp_path))
+    session_id = "session-" + uuid4().hex
+    await _create_session(cloud, workspace.id, session_id, name)
+
+    tools = [
+        ToolDefinition(
+            name="read_file",
+            location="remote",
+            description="读取工作区文件",
+            parameters={
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+            },
+        ),
+    ]
+    body = AddMessageRequest(
+        tenant_id=0,
+        user_id=0,
+        workspace_id=workspace.id,
+        session_id=session_id,
+        session_title=name,
+        llm=LLMParamRequest(
+            provider="deepseek",
+            model="deepseek-flash",
+            temperature=1,
+            api_key=key,
+        ),
+        tools=tools,
+        messages=[
+            Message(
+                id=str(time.time_ns() // 1000),
+                role=GlobalMessageRole.USER,
+                content="必须调用 read_file 读取 hello.txt，path 参数使用 hello.txt，不要直接回答。",
+            )
+        ],
+    )
+
+    response = await cloud.complete.chat_complete(
+        "client-" + uuid4().hex,
+        session_id,
+        body,
+    )
+
+    print(f"\ndata:\n{response.model_dump_json(ensure_ascii=False)}")
+
+    assert response.code == 200, f"chat_complete 返回失败: {response.msg}"
+    assert isinstance(response.data, LoopEvent)
+    event = response.data
+    assert not event.error, "chat_complete 返回错误事件"
+    assert event.session_id == session_id
+    assert event.last_message_event == GlobalMessageStatus.STOP
+
+    calls = event.remote_tool_calls or []
+    assert len(calls) == 1, f"期望单个远程工具调用，实际 {len(calls)} 个"
+    assert calls[0].name == "read_file"
+    assert calls[0].arguments.get("path") == "hello.txt"
+    assert event.tool_calls, "返回事件缺少 tool_calls"
+
+
+async def test_deepseek_chat_complete_duplicate_message(client, settings, tmp_path):
+    """重复提交同一消息 ID 时，chat_complete 应返回 not new 失败响应。"""
+    key = settings("DEEPSEEK_API_KEY")
+    if not key:
+        pytest.skip("请在 cloud/.env.api_key 中配置 DEEPSEEK_API_KEY")
+
+    cloud = _cloud(client)
+    name = "deepseek-complete-duplicate-test-" + uuid4().hex
+    workspace = await _create_workspace(cloud, name, str(tmp_path))
+    session_id = "session-" + uuid4().hex
+    await _create_session(cloud, workspace.id, session_id, name)
+
+    body = AddMessageRequest(
+        tenant_id=0,
+        user_id=0,
+        workspace_id=workspace.id,
+        session_id=session_id,
+        session_title=name,
+        llm=LLMParamRequest(
+            provider="deepseek",
+            model="deepseek-chat",
+            temperature=0,
+            api_key=key,
+        ),
+        tools=[],
+        messages=[
+            Message(
+                id=str(time.time_ns() // 1000),
+                role=GlobalMessageRole.USER,
+                content="请只回复 收到",
+            )
+        ],
+    )
+
+    first = await cloud.complete.chat_complete(
+        "client-" + uuid4().hex,
+        session_id,
+        body,
+    )
+
+    print(f"\ndata:\n{first.model_dump_json(ensure_ascii=False)}")
+    assert first.code == 200, f"首次 chat_complete 失败: {first.msg}"
+
+    duplicate = await cloud.complete.chat_complete(
+        "client-" + uuid4().hex,
+        session_id,
+        body,
+    )
+    print(f"\n2 data:\n{duplicate.model_dump_json(ensure_ascii=False)}")
+    assert duplicate.code != 200
+    assert duplicate.data is None
+    assert "not new" in (duplicate.msg or "")

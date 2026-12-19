@@ -50,6 +50,7 @@ class CloudClient:
         self.http = client
         self.auth = AuthAPI(self, prefix)
         self.messages = MessagesAPI(self, prefix)
+        self.complete = ChatCompleteAPI(self, prefix)
         self.events = EventsAPI(self, prefix)
         self.workspaces = WorkspacesAPI(self, prefix)
         self.sessions = SessionsAPI(self, prefix)
@@ -117,15 +118,6 @@ class MessagesAPI:
         self.client: CloudClient = client
         self.prefix = prefix
 
-    async def complete(self, client_id: str, session_id: str, body: AddMessageRequest):
-        """非流式对话：提交消息并同步返回一轮结果。"""
-        return await self.client.request(
-            "POST",
-            f"{self.prefix}/api/messages/chat/{_segment(client_id)}/complete/{_segment(session_id)}",
-            BaseResponse[LoopEvent],
-            body=body,
-        )
-
     async def list(self, session_id: str, *, page: int = 1, page_size: int = 20) -> BasePageResponse[list[RawMessageResponse]]:
         return await self.client.request(
             "GET",
@@ -134,14 +126,19 @@ class MessagesAPI:
             params={"session_id": session_id, "page": page, "page_size": page_size},
         )
 
-    async def stream(self, client_id: str, session_id: str, body: AddMessageRequest) -> httpx.Response:
-        """返回 SSE 响应对象，由调用方管理生命周期。"""
-        return await self.client.stream_response(
+class ChatCompleteAPI:
+    def __init__(self, client, prefix: str = ""):
+        self.client: CloudClient = client
+        self.prefix = prefix
+
+    async def chat_complete(self, client_id: str, session_id: str, body: AddMessageRequest):
+        """非流式对话：提交消息并同步返回一轮结果。"""
+        return await self.client.request(
             "POST",
-            f"{self.prefix}/api/messages/chat/{_segment(client_id)}/sse/{_segment(session_id)}",
+            f"{self.prefix}/api/complete/chat/{_segment(client_id)}/complete/{_segment(session_id)}",
+            BaseResponse[LoopEvent],
             body=body,
         )
-
 
 class EventsAPI:
     def __init__(self, client: CloudClient, prefix: str = ""):

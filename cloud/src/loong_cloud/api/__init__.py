@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter
 
+from loong_cloud.api.chat_complete_api import router as chat_complete_router
 from loong_cloud.api.events_api import router as events_router
 from loong_cloud.api.login_api import router as login_router
 from loong_cloud.api.message_api import router as message_router
@@ -15,6 +16,7 @@ router.include_router(status_router)
 router.include_router(supplier_router)
 router.include_router(login_router)
 router.include_router(message_router)
+router.include_router(chat_complete_router)
 router.include_router(events_router)
 router.include_router(workspace_router)
 router.include_router(session_router)
