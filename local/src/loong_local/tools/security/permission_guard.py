@@ -29,6 +29,11 @@ DEFAULT_TOOL_PERMISSIONS: dict[str, frozenset[PathPermission]] = {
         PathPermission.WRITE,
         PathPermission.EXECUTE,
     }),
+    "api_crawler": frozenset({
+        PathPermission.READ,
+        PathPermission.WRITE,
+        PathPermission.EXECUTE,
+    }),
 }
 
 

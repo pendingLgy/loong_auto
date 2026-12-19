@@ -1,9 +1,8 @@
-﻿"""Playwright 浏览器操作工具。
+"""Playwright 浏览器操作工具。
 
 通过 HTTP 页面交互验证 Web 功能；浏览器会话在工具实例之间复用，
 使用显式的 ``close`` 操作释放资源。
 """
-import asyncio
 from typing import Literal
 from pydantic import BaseModel, Field
 
@@ -14,6 +13,7 @@ from loong_local.tools.base_tool import (
     ToolContext,
     ToolExecutionError,
 )
+from loong_local.tools.browser.browser_session import close_browser, ensure_page
 from loong_local.tools.security import PathPermission
 
 
@@ -44,66 +44,9 @@ class PlaywrightResult(BaseModel):
     path: str | None = None
 
 
-_browser = None
-_page = None
-_playwright = None
-_headless: bool | None = None
-_loop = None
-
-
-async def _ensure_page(headless: bool | None = None, *, restart: bool = False):
-    """延迟启动 Chromium；打开指定有头/无头模式时可切换浏览器实例。"""
-    global _browser, _page, _playwright, _headless, _loop
-    from playwright.async_api import async_playwright
-
-    if _page is not None and not _page.is_closed():
-        try:
-            connected = (
-                _loop is asyncio.get_running_loop()
-                and _browser is not None
-                and _browser.is_connected()
-            )
-        except Exception:
-            connected = False
-        if connected:
-            if not restart or headless is None or headless == _headless:
-                return _page
-        await _close_browser()
-
-    effective_headless = headless if headless is not None else (_headless if _headless is not None else True)
-    _playwright = await async_playwright().start()
-    _browser = await _playwright.chromium.launch(
-        headless=effective_headless,
-        args=["--disable-dev-shm-usage"],
-    )
-    _page = await _browser.new_page()
-    _headless = effective_headless
-    _loop = asyncio.get_running_loop()
-    return _page
-
-
-async def _close_browser() -> None:
-    global _browser, _page, _playwright, _headless, _loop
-    if _browser is not None:
-        try:
-            await _browser.close()
-        except Exception:
-            pass
-    if _playwright is not None:
-        try:
-            await _playwright.stop()
-        except Exception:
-            pass
-    _browser = None
-    _page = None
-    _playwright = None
-    _headless = None
-    _loop = None
-
-
 class PlaywrightTool(ABSTool[PlaywrightParameters, PlaywrightResult]):
     tool_name = "playwright"
-    description = "使用无头浏览器打开网页、点击元素、填写输入框、读取页面文本或截图"
+    description = "使用浏览器打开网页、点击元素、填写输入框、读取页面文本或截图"
     request_model = PlaywrightParameters
     requires_approval = True
     uses_sandbox = True
@@ -122,11 +65,11 @@ class PlaywrightTool(ABSTool[PlaywrightParameters, PlaywrightResult]):
 
     async def execute(self, context: ToolContext, request: PlaywrightParameters) -> PlaywrightResult:
         if request.action == "close":
-            await _close_browser()
+            await close_browser()
             return PlaywrightResult(action="close")
 
         try:
-            page = await _ensure_page(request.headless, restart=request.action == "open")
+            page = await ensure_page(request.headless, restart=request.action == "open")
         except ImportError as exc:
             raise ToolExecutionError(
                 "Playwright 未安装，请安装 playwright 并执行 playwright install chromium",

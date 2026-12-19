@@ -261,7 +261,7 @@ async def retry_message(
     if channel is None or not channel.connected:
         return Response.fail(request, msg="请先建立当前会话的 SSE 连接")
     if channel.session_busy.get(session_id, False):
-        raise Response.fail(request, msg="当前会话正在执行，请等待完成后再提交")
+        return Response.fail(request, msg="当前会话正在执行，请等待完成后再提交")
 
     llm: LLMParamRequest = body.llm
 

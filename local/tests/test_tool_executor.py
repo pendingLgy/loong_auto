@@ -40,6 +40,7 @@ ALL_TOOLS = [
     ("copy_file", {"source": "src/a.py", "destination": "dst/a.py"}, True),
     ("shell_command", {"command": READ_ONLY_COMMAND}, True),
     ("playwright", {"action": "open", "url": "https://example.com"}, True),
+    ("api_crawler", {"action": "api", "url": "https://example.com"}, True),
 ]
 MUTATIONS = [case for case in ALL_TOOLS if case[2]]
 
@@ -142,7 +143,7 @@ def test_arguments_parsing():
 # --------------------------------------------------------------------- 执行
 @pytest.mark.parametrize("tool_name,arguments,needs_approval", ALL_TOOLS)
 async def test_execute_all_tools(workspace, tool_name, arguments, needs_approval):
-    if tool_name == "playwright" and importlib.util.find_spec("playwright") is None:
+    if tool_name in {"playwright", "api_crawler"} and importlib.util.find_spec("playwright") is None:
         pytest.skip("未安装 playwright，跳过浏览器执行")
     session = make_session(workspace)
     result = await run_tool(
@@ -203,7 +204,7 @@ async def test_read_only_denies_mutations(workspace, tool_name, arguments, needs
 
 @pytest.mark.parametrize("tool_name,arguments,needs_approval", MUTATIONS)
 async def test_workspace_write_requires_approval(workspace, tool_name, arguments, needs_approval):
-    if tool_name == "playwright" and importlib.util.find_spec("playwright") is None:
+    if tool_name in {"playwright", "api_crawler"} and importlib.util.find_spec("playwright") is None:
         pytest.skip("未安装 playwright，跳过浏览器执行")
     executor = make_executor()
     session = make_session(workspace, mode=WorkspaceMode.WORKSPACE_WRITE)
