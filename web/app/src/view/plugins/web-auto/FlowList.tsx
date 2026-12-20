@@ -9,6 +9,8 @@ export interface FlowListProps {
   onCreate: () => void;
   onOpen: (id: string) => void;
   onDelete: (id: string) => void;
+  fullscreen?: boolean;
+  onToggleFullscreen?: () => void;
 }
 
 export function FlowList(props: FlowListProps) {
@@ -26,6 +28,17 @@ export function FlowList(props: FlowListProps) {
             {t("webAuto.flowList", "流程列表")} · {t("webAuto.workspace", "工作目录")}: {props.workspace.name?.trim() || props.workspace.path[0] || props.workspace.id}
           </div>
         </div>
+        <Show when={props.onToggleFullscreen}>
+          <button
+            type="button"
+            onClick={props.onToggleFullscreen}
+            aria-label={props.fullscreen ? t("webAuto.exitFullscreen", "退出全屏") : t("webAuto.fullscreen", "全屏")}
+            title={props.fullscreen ? t("webAuto.exitFullscreen", "退出全屏") : t("webAuto.fullscreen", "全屏")}
+            class="grid h-7 w-7 place-items-center rounded-md border border-slate-200 text-[13px] text-slate-500 outline-none transition hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-indigo-500/30 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            {props.fullscreen ? "⤢" : "⛶"}
+          </button>
+        </Show>
         <button
           type="button"
           onClick={props.onCreate}

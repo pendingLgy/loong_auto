@@ -1,4 +1,4 @@
-import {For, Show, createEffect, createMemo, createSignal, onCleanup} from "solid-js";
+import {For, Show, createEffect, createMemo, createSignal, onCleanup, onSettled} from "solid-js";
 import type {WorkspaceResponse} from "@loong/web-api";
 import {useLocaleContext} from "../../../context/LocaleContext";
 import {useServerContext} from "../../../context/ServerContext";
@@ -62,6 +62,8 @@ export function WebAutoPluginPage(props: WebAutoPluginPageProps) {
   const [busy, setBusy] = createSignal(false);
   const [draftRevision, setDraftRevision] = createSignal(0);
   const [pendingEdgeFrom, setPendingEdgeFrom] = createSignal<string | null>(null);
+  const [fullscreen, setFullscreen] = createSignal(false);
+  let pageRoot: HTMLDivElement | undefined;
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
   const flow = () => project().draft.flow;
@@ -71,6 +73,33 @@ export function WebAutoPluginPage(props: WebAutoPluginPageProps) {
   const versionEntries = () => Object.entries(project().versions).sort(([left], [right]) => right.localeCompare(left, undefined, {numeric: true}));
 
   const markChanged = () => setDraftRevision((value) => value + 1);
+
+  const handleFullscreenChange = () => {
+    setFullscreen(document.fullscreenElement === pageRoot);
+  };
+
+  const toggleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement === pageRoot) {
+        await document.exitFullscreen();
+      } else if (pageRoot) {
+        await pageRoot.requestFullscreen();
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
+
+  onSettled(() => {
+    handleFullscreenChange();
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+  });
+  onCleanup(() => {
+    document.removeEventListener("fullscreenchange", handleFullscreenChange);
+    if (pageRoot && document.fullscreenElement === pageRoot) {
+      void document.exitFullscreen().catch(() => undefined);
+    }
+  });
 
   const workspacePath = () => props.workspace.path[0] || undefined;
 
@@ -160,15 +189,6 @@ export function WebAutoPluginPage(props: WebAutoPluginPageProps) {
     setFormMode("create");
     setFormFlowId(null);
     setFormName("");
-    setView("form");
-  };
-
-  const editFlow = (id: string) => {
-    const current = flowList().find((item) => item.manifest.id === id)
-      ?? normalizeWebAutoProject({});
-    setFormMode("edit");
-    setFormFlowId(id);
-    setFormName(current.draft.flow.alias?.trim() || current.manifest.name || current.manifest.id);
     setView("form");
   };
 
@@ -420,8 +440,14 @@ export function WebAutoPluginPage(props: WebAutoPluginPageProps) {
   };
 
   return (
-    <Show
-      when={view() === "editor"}
+    <div
+      ref={pageRoot}
+      class={`flex min-h-0 flex-1 flex-col ${
+        fullscreen() ? "h-screen w-screen bg-white dark:bg-slate-950" : ""
+      }`}
+    >
+      <Show
+        when={view() === "editor"}
       fallback={
         <Show
           when={view() === "form"}
@@ -432,6 +458,8 @@ export function WebAutoPluginPage(props: WebAutoPluginPageProps) {
               onCreate={createFlow}
               onOpen={openFlow}
               onDelete={(id) => void deleteFlow(id)}
+              fullscreen={fullscreen()}
+              onToggleFullscreen={() => void toggleFullscreen()}
             />
           }
         >
@@ -457,6 +485,15 @@ export function WebAutoPluginPage(props: WebAutoPluginPageProps) {
           class={pageButton}
         >
           ← {t("webAuto.flowList", "流程列表")}
+        </button>
+        <button
+          type="button"
+          onClick={() => void toggleFullscreen()}
+          aria-label={fullscreen() ? t("webAuto.exitFullscreen", "退出全屏") : t("webAuto.fullscreen", "全屏")}
+          title={fullscreen() ? t("webAuto.exitFullscreen", "退出全屏") : t("webAuto.fullscreen", "全屏")}
+          class="grid h-7 w-7 place-items-center rounded-md border border-slate-200 text-[13px] text-slate-500 outline-none transition hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-indigo-500/30 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+        >
+          {fullscreen() ? "⤢" : "⛶"}
         </button>
         <div class="min-w-0 flex-1">
           <div class="truncate text-[13px] font-semibold text-slate-700 dark:text-slate-200">
@@ -666,6 +703,7 @@ export function WebAutoPluginPage(props: WebAutoPluginPageProps) {
         </Show>
       </div>
       </div>
-    </Show>
+      </Show>
+    </div>
   );
 }

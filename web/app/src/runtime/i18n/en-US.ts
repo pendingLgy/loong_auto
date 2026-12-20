@@ -335,6 +335,8 @@ export const enUS = {
   "webAuto.cancel": "Cancel",
   "webAuto.closeTab": "Close automation tab",
   "webAuto.canvasLabel": "Web automation flow canvas",
+  "webAuto.fullscreen": "Fullscreen",
+  "webAuto.exitFullscreen": "Exit fullscreen",
 } as const;
 
 export type MessageKey = keyof typeof enUS;
