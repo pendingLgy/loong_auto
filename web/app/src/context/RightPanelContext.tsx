@@ -16,10 +16,16 @@ export interface RightPanelContextValue {
   openWorkspacePlugins: Accessor<WorkspaceResponse[]>;
   activeWorkspaceId: Accessor<string | null>;
   pluginsOpen: Accessor<boolean>;
+  activePlugin: Accessor<string | null>;
+  pluginWorkspace: Accessor<WorkspaceResponse | null>;
+  openWebAutoPlugins: Accessor<WorkspaceResponse[]>;
   openFileFunc: (entry: FileBrowserEntry) => void;
   selectFileFunc: (path: string) => void;
   showPluginsFunc: () => void;
   openWorkspaceFunc: (workspace: WorkspaceResponse) => void;
+  openPluginFunc: (key: string, workspace: WorkspaceResponse) => void;
+  selectWebAutoFunc: (workspaceId: string) => void;
+  closeWebAutoFunc: (workspaceId: string) => void;
   selectWorkspaceFunc: (id: string) => void;
   closeWorkspaceFunc: (id: string) => void;
   closeFileFunc: (path: string) => void;
@@ -46,6 +52,25 @@ const rightPanelCtx = createSimpleContext<RightPanelContextValue>({
     const [pluginsOpen, setPluginsOpen] = createSignal(
       restored?.plugins_open ?? false,
     );
+    const [activePlugin, setActivePlugin] = createSignal<string | null>(
+      restored?.active_plugin && restored?.active_plugin_workspace
+        ? restored.active_plugin
+        : null,
+    );
+    const [pluginWorkspace, setPluginWorkspace] = createSignal<WorkspaceResponse | null>(
+      restored?.active_plugin_workspace ?? null,
+    );
+    const restoredWebAutoPlugins = [...(restored?.open_web_auto_plugins ?? [])];
+    if (
+      restored?.active_plugin === "web-auto"
+      && restored.active_plugin_workspace
+      && !restoredWebAutoPlugins.some((workspace) => workspace.id === restored.active_plugin_workspace?.id)
+    ) {
+      restoredWebAutoPlugins.push(restored.active_plugin_workspace);
+    }
+    const [openWebAutoPlugins, setOpenWebAutoPlugins] = createSignal<WorkspaceResponse[]>(
+      restoredWebAutoPlugins,
+    );
 
     const activeFile = createMemo(() => {
       const path = activePath();
@@ -54,6 +79,8 @@ const rightPanelCtx = createSimpleContext<RightPanelContextValue>({
 
     const openFileFunc = (entry: FileBrowserEntry) => {
       setPluginsOpen(false);
+      setActivePlugin(null);
+      setPluginWorkspace(null);
       setOpenFiles((current) => current.some((file) => file.path === entry.path)
         ? current
         : [...current, entry]);
@@ -62,16 +89,22 @@ const rightPanelCtx = createSimpleContext<RightPanelContextValue>({
 
     const selectFileFunc = (path: string) => {
       setPluginsOpen(false);
+      setActivePlugin(null);
+      setPluginWorkspace(null);
       setActivePath(path);
     };
 
     const showPluginsFunc = () => {
       setPluginsOpen(true);
       setActivePath(null);
+      setActivePlugin(null);
+      setPluginWorkspace(null);
     };
 
     const openWorkspaceFunc = (workspace: WorkspaceResponse) => {
       setPluginsOpen(false);
+      setActivePlugin(null);
+      setPluginWorkspace(null);
       setActivePath(null);
       setOpenWorkspaces((current) => current.some((item) => item.id === workspace.id)
         ? current
@@ -81,8 +114,49 @@ const rightPanelCtx = createSimpleContext<RightPanelContextValue>({
 
     const selectWorkspaceFunc = (id: string) => {
       setPluginsOpen(false);
+      setActivePlugin(null);
+      setPluginWorkspace(null);
       setActivePath(null);
       setActiveWorkspaceId(id);
+    };
+
+    const openPluginFunc = (key: string, workspace: WorkspaceResponse) => {
+      setPluginsOpen(false);
+      setActivePath(null);
+      setActiveWorkspaceId(null);
+      setActivePlugin(key);
+      setPluginWorkspace(workspace);
+      if (key === "web-auto") {
+        setOpenWebAutoPlugins((current) => current.some((item) => item.id === workspace.id)
+          ? current
+          : [...current, workspace]);
+      }
+    };
+
+    const selectWebAutoFunc = (workspaceId: string) => {
+      const workspace = openWebAutoPlugins().find((item) => item.id === workspaceId);
+      if (!workspace) return;
+      setPluginsOpen(false);
+      setActivePath(null);
+      setActiveWorkspaceId(null);
+      setActivePlugin("web-auto");
+      setPluginWorkspace(workspace);
+    };
+
+    const closeWebAutoFunc = (workspaceId: string) => {
+      const current = openWebAutoPlugins();
+      const index = current.findIndex((item) => item.id === workspaceId);
+      const remaining = current.filter((item) => item.id !== workspaceId);
+      setOpenWebAutoPlugins(remaining);
+      if (activePlugin() !== "web-auto" || pluginWorkspace()?.id !== workspaceId) return;
+      const next = remaining[Math.min(index, remaining.length - 1)] ?? null;
+      if (next) {
+        setActivePlugin("web-auto");
+        setPluginWorkspace(next);
+      } else {
+        setActivePlugin(null);
+        setPluginWorkspace(null);
+      }
     };
 
     const closeWorkspaceFunc = (id: string) => {
@@ -126,7 +200,9 @@ const rightPanelCtx = createSimpleContext<RightPanelContextValue>({
       setActivePath(null);
       setOpenWorkspaces([]);
       setActiveWorkspaceId(null);
-      setActiveWorkspaceId(null);
+      setActivePlugin(null);
+      setPluginWorkspace(null);
+      setOpenWebAutoPlugins([]);
       clearRightPanelState();
     };
 
@@ -143,6 +219,9 @@ const rightPanelCtx = createSimpleContext<RightPanelContextValue>({
         workspaces: openWorkspacePlugins(),
         active_workspace_id: activeWorkspaceId(),
         plugins_open: pluginsOpen(),
+        active_plugin: activePlugin(),
+        active_plugin_workspace: pluginWorkspace(),
+        open_web_auto_plugins: openWebAutoPlugins(),
       }),
       (state) => saveRightPanelState(state),
     );
@@ -154,10 +233,16 @@ const rightPanelCtx = createSimpleContext<RightPanelContextValue>({
       openWorkspacePlugins,
       activeWorkspaceId,
       pluginsOpen,
+      activePlugin,
+      pluginWorkspace,
+      openWebAutoPlugins,
       openFileFunc,
       selectFileFunc,
       showPluginsFunc,
       openWorkspaceFunc,
+      openPluginFunc,
+      selectWebAutoFunc,
+      closeWebAutoFunc,
       selectWorkspaceFunc,
       closeWorkspaceFunc,
       closeFileFunc,

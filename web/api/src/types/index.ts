@@ -9,3 +9,5 @@ export * from "./message.types";
 export * from "./event.types";
 export * from "./files.types";
 export * from "./tools.types";
+
+export * from "./plugins.types";

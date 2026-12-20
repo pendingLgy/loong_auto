@@ -5,7 +5,7 @@ import {
   EndpointDef,
   EndpointExecutor, EVENT_ENDPOINTS, FILE_ENDPOINTS, HEALTH_ENDPOINTS,
   HttpRefreshTokenExpiredError, MESSAGE_ENDPOINTS, SESSION_CONFIG_ENDPOINTS, SESSION_ENDPOINTS,
-  SUPPLIER_CONFIG_ENDPOINTS, TOOL_ENDPOINTS, WORKSPACE_ENDPOINTS
+  SUPPLIER_CONFIG_ENDPOINTS, TOOL_ENDPOINTS, WORKSPACE_ENDPOINTS, PLUGIN_ENDPOINTS
 } from "@loong/web-api";
 import {HttpClient} from "./http-client";
 import {readAuthSession, saveAuthSession} from "../../store/auth";
@@ -69,6 +69,7 @@ export interface ServerApiClient {
   sessionConfig: BoundEndpoints<typeof SESSION_CONFIG_ENDPOINTS>;
   supplierConfig: BoundEndpoints<typeof SUPPLIER_CONFIG_ENDPOINTS>;
   tools: BoundEndpoints<typeof TOOL_ENDPOINTS>;
+  plugins: BoundEndpoints<typeof PLUGIN_ENDPOINTS>;
   workspace: BoundEndpoints<typeof WORKSPACE_ENDPOINTS>;
 }
 
@@ -83,6 +84,7 @@ export function createServerApiClient(executor: EndpointExecutor): ServerApiClie
     sessionConfig: bindEndpoints(executor, SESSION_CONFIG_ENDPOINTS),
     supplierConfig: bindEndpoints(executor, SUPPLIER_CONFIG_ENDPOINTS),
     tools: bindEndpoints(executor, TOOL_ENDPOINTS),
+    plugins: bindEndpoints(executor, PLUGIN_ENDPOINTS),
     workspace: bindEndpoints(executor, WORKSPACE_ENDPOINTS),
   };
 }

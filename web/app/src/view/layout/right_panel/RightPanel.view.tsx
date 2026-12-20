@@ -8,12 +8,17 @@ import {PlusIcon} from "../../../assets/icons/PlusIcon";
 import {useLocaleContext} from "../../../context/LocaleContext";
 import {DirectoryBrowserPage} from "../../plugins/file/DirectoryBrowserPage";
 import {FileContentBrowser} from "../../plugins/file/FileContentBrowser";
+import {WebAutoPluginPage} from "../../plugins/web-auto/WebAutoPluginPage";
+import {PLUGINS} from "../../plugins";
 import {PluginPanel} from "./PluginPanel";
 import {useRightPanelContext} from "../../../context/RightPanelContext";
 
 export interface RightPanelProps {
   open: boolean;
 }
+
+const WebAutoPluginIcon = PLUGINS.find((plugin) => plugin.key === "web-auto")?.icon ?? PluginIcon;
+const WorkspaceDirectoryIcon = PLUGINS.find((plugin) => plugin.key === "workspace-directory")?.icon ?? PluginIcon;
 
 /** 右侧栏：头部为打开的文件标签，内容为目录/文件浏览。 */
 export function RightPanel(props: RightPanelProps) {
@@ -22,8 +27,13 @@ export function RightPanel(props: RightPanelProps) {
     openFiles,
     activeFile,
     openWorkspacePlugins,
+    openWebAutoPlugins,
     activeWorkspaceId,
     pluginsOpen,
+    activePlugin,
+    pluginWorkspace,
+    selectWebAutoFunc,
+    closeWebAutoFunc,
     selectFileFunc,
     selectWorkspaceFunc,
     showPluginsFunc,
@@ -109,7 +119,7 @@ export function RightPanel(props: RightPanelProps) {
 
   return (
     <>
-      <Show when={openWorkspacePlugins().length > 0 || openFiles().length > 0}>
+      <Show when={openWorkspacePlugins().length > 0 || openWebAutoPlugins().length > 0 || openFiles().length > 0}>
       <header
         class="flex h-14 min-w-[240px] shrink-0 items-center border-b border-slate-200 px-2 shadow-sm dark:border-slate-800"
       >
@@ -165,7 +175,7 @@ export function RightPanel(props: RightPanelProps) {
                     onClick={() => selectWorkspaceFunc(workspace.id)}
                     class="inline-flex max-w-[140px] items-center gap-1 rounded-l-md px-2 py-1 text-[11px] outline-none hover:bg-slate-100 dark:hover:bg-slate-800"
                   >
-                    <PluginIcon class="h-3 w-3 shrink-0"/>
+                    <WorkspaceDirectoryIcon class="h-3 w-3 shrink-0"/>
                     <span class="truncate">
                       {workspace.name?.trim() || workspace.path[0] || t("files.page.directory", "目录")}
                     </span>
@@ -175,6 +185,45 @@ export function RightPanel(props: RightPanelProps) {
                     aria-label={t("files.page.closeWorkspace", "关闭工作区")}
                     title={t("files.page.closeWorkspace", "关闭工作区")}
                     onClick={() => closeWorkspaceFunc(workspace.id)}
+                    class="grid h-6 w-5 place-items-center rounded-r-md text-slate-400 outline-none hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                  >
+                    <CloseIcon class="h-3 w-3"/>
+                  </button>
+                </span>
+              );
+            }}
+          </For>
+
+          <For each={openWebAutoPlugins()}>
+            {(workspace) => {
+              const active = () => activePlugin() === "web-auto" && pluginWorkspace()?.id === workspace.id;
+              return (
+                <span
+                  data-web-auto-workspace-id={workspace.id}
+                  class={`inline-flex shrink-0 items-center rounded-md ${
+                    active()
+                      ? "bg-indigo-50 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-300"
+                      : "text-slate-500 dark:text-slate-400"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={active() ? "true" : "false"}
+                    title={`${t("webAuto.title", "Web 自动化流程")} · ${workspace.name ?? workspace.path[0] ?? workspace.id}`}
+                    onClick={() => selectWebAutoFunc(workspace.id)}
+                    class="inline-flex max-w-[150px] items-center gap-1 rounded-l-md px-2 py-1 text-[11px] outline-none hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <WebAutoPluginIcon class="h-3 w-3 shrink-0"/>
+                    <span class="truncate">
+                      {workspace.name?.trim() || workspace.path[0] || workspace.id}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t("webAuto.closeTab", "关闭自动化标签")}
+                    title={t("webAuto.closeTab", "关闭自动化标签")}
+                    onClick={() => closeWebAutoFunc(workspace.id)}
                     class="grid h-6 w-5 place-items-center rounded-r-md text-slate-400 outline-none hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                   >
                     <CloseIcon class="h-3 w-3"/>
@@ -233,9 +282,20 @@ export function RightPanel(props: RightPanelProps) {
       </Show>
 
       <Show when={props.open}>
-        <Show when={pluginsOpen() || (openWorkspacePlugins().length === 0 && !activeFile())}>
+        <Show when={pluginsOpen() || (!activePlugin() && openWorkspacePlugins().length === 0 && !activeFile())}>
           <PluginPanel/>
         </Show>
+        <For each={openWebAutoPlugins()}>
+          {(workspace) => (
+            <div class={`${
+              activePlugin() === "web-auto" && pluginWorkspace()?.id === workspace.id
+                ? "flex"
+                : "hidden"
+            } min-h-0 flex-1 flex-col`}>
+              <WebAutoPluginPage workspace={workspace}/>
+            </div>
+          )}
+        </For>
         <For each={openWorkspacePlugins()}>
           {(workspace) => (
             <div class={`${

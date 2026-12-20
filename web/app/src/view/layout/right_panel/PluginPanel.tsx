@@ -1,5 +1,7 @@
 import {For, createSignal} from "solid-js";
+import type {WorkspaceResponse} from "@loong/web-api";
 import {useLocaleContext} from "../../../context/LocaleContext";
+import {useRightPanelContext} from "../../../context/RightPanelContext";
 import {emitOpenDirectoryBrowser} from "../../../event-bus";
 import {PLUGINS, type PluginDefinition} from "../../plugins";
 import {WorkspacePickerDialog} from "./WorkspacePickerDialog";
@@ -7,10 +9,28 @@ import {WorkspacePickerDialog} from "./WorkspacePickerDialog";
 /** 右侧栏插件面板；后续插件只需加入 plugins 列表。 */
 export function PluginPanel() {
   const {t} = useLocaleContext();
+  const {openPluginFunc} = useRightPanelContext();
   const [pickerOpen, setPickerOpen] = createSignal(false);
+  const [pendingAction, setPendingAction] = createSignal<"directory" | "web-auto" | null>(null);
 
   const selectPlugin = (plugin: PluginDefinition) => {
-    if (plugin.action === "workspace-directory") setPickerOpen(true);
+    if (plugin.action === "workspace-directory") {
+      setPendingAction("directory");
+      setPickerOpen(true);
+    }
+    if (plugin.action === "web-auto") {
+      setPendingAction("web-auto");
+      setPickerOpen(true);
+    }
+  };
+
+  const selectWorkspace = (workspace: WorkspaceResponse) => {
+    if (pendingAction() === "web-auto") {
+      openPluginFunc("web-auto", workspace);
+    } else {
+      emitOpenDirectoryBrowser(workspace);
+    }
+    setPendingAction(null);
   };
 
   return (
@@ -41,8 +61,11 @@ export function PluginPanel() {
 
       <WorkspacePickerDialog
         open={pickerOpen()}
-        onOpenChange={setPickerOpen}
-        onSelect={emitOpenDirectoryBrowser}
+        onOpenChange={(open) => {
+          setPickerOpen(open);
+          if (!open) setPendingAction(null);
+        }}
+        onSelect={selectWorkspace}
       />
     </div>
   );

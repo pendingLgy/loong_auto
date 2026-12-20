@@ -6,6 +6,9 @@ export interface RightPanelState {
   workspaces: WorkspaceResponse[];
   active_workspace_id: string | null;
   plugins_open: boolean;
+  active_plugin: string | null;
+  active_plugin_workspace: WorkspaceResponse | null;
+  open_web_auto_plugins: WorkspaceResponse[];
 }
 
 const STORAGE_KEY = "loong.web.right-panel";
@@ -59,6 +62,13 @@ export function readRightPanelState(): RightPanelState | null {
       workspaces,
       active_workspace_id: activeWorkspaceId,
       plugins_open: parsed?.plugins_open === true,
+      active_plugin: typeof parsed?.active_plugin === "string" ? parsed.active_plugin : null,
+      active_plugin_workspace: isWorkspace(parsed?.active_plugin_workspace)
+        ? parsed.active_plugin_workspace
+        : null,
+      open_web_auto_plugins: Array.isArray(parsed?.open_web_auto_plugins)
+        ? parsed.open_web_auto_plugins.filter(isWorkspace)
+        : [],
     };
   } catch {
     return null;
