@@ -1,0 +1,104 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import Any, Dict, List, Optional, Protocol
+
+
+class FailureStrategy(str, Enum):
+    RETRY = "retry"
+    RETURN_DIRECT = "return_direct"
+
+
+class FlowStatus(str, Enum):
+    COMPLETED = "completed"
+    AWAITING_AGENT = "awaiting_agent"
+    RETURNED_DIRECT = "returned_direct"
+    FAILED = "failed"
+
+
+@dataclass
+class FieldRule:
+    selectors: List[str]
+    attr: str = "text"
+    transform: Optional[str] = None
+    required: bool = True
+
+
+@dataclass
+class FailurePolicy:
+    strategy: FailureStrategy = FailureStrategy.RETURN_DIRECT
+    retry_count: int = 0
+
+
+@dataclass
+class CookiePolicy:
+    load: bool = False
+    save: bool = False
+    domains: List[str] = field(default_factory=list)
+    names: List[str] = field(default_factory=list)
+    require_present: List[str] = field(default_factory=list)
+    on_missing: str = "return_direct"  # return_direct | hold_for_human | continue
+
+
+@dataclass
+class FlowNodeConfig:
+    node_id: str
+    node_name: str
+    url: Optional[str] = None
+    extract_rules: Optional[Dict[str, FieldRule]] = None
+    extract_prompt: Optional[str] = None
+    continue_on_success: bool = True
+    on_failure: FailurePolicy = field(default_factory=FailurePolicy)
+    cookies: CookiePolicy = field(default_factory=CookiePolicy)
+
+
+@dataclass
+class SessionPersistenceConfig:
+    storage_dir: str = "./session_cookies"
+    default_domain_allowlist: List[str] = field(default_factory=list)
+    cookie_ttl_seconds: int = 3600
+    atomic_write: bool = True
+
+
+@dataclass
+class FlowConfig:
+    flow_name: str
+    version: str
+    description: str
+    session_persistence: SessionPersistenceConfig
+    nodes: List[FlowNodeConfig]
+
+
+@dataclass
+class CookieRecord:
+    name: str
+    value: str
+    domain: str
+    path: str = "/"
+    expires: Optional[float] = None
+    http_only: bool = False
+
+
+@dataclass
+class AgentResumePayload:
+    """外部 Agent 执行完 extract_prompt 后回传的数据"""
+
+    resume_token: str
+    data: Dict[str, Any] = field(default_factory=dict)
+
+
+class BrowserSessionPort(Protocol):
+    """常驻浏览器槽位适配接口（导航、Cookie 注入/导出、规则抓取与内存态清理）"""
+
+    async def navigate(self, session_id: str, url: str) -> None: ...
+
+    async def load_cookies(self, session_id: str, cookies: List[CookieRecord]) -> None: ...
+
+    async def dump_cookies(self, session_id: str) -> List[CookieRecord]: ...
+
+    async def extract_by_rules(
+        self, session_id: str, rules: Dict[str, FieldRule], state_vars: Dict[str, Any]
+    ) -> Dict[str, Any]: ...
+
+    async def clear_memory_session(self, session_id: str) -> None: ...
