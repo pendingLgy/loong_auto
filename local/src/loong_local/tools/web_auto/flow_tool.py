@@ -7,7 +7,7 @@ import os
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from loong_local.tools.web_auto.auto_model import (
     AgentResumePayload,
@@ -22,6 +22,7 @@ from loong_local.tools.web_auto.auto_model import (
     FlowConfig,
     FlowNodeConfig,
     FlowStatus,
+    LocalStoragePolicy,
     SessionPersistenceConfig,
 )
 
@@ -140,8 +141,117 @@ class SessionCookieStore:
             }
 
 
+class SessionLocalStorageStore:
+    """按 session_id 隔离的 localStorage 持久化存储（原子写 + TTL 过滤 + 指定 key 合并）"""
+
+    def __init__(self, config: SessionPersistenceConfig) -> None:
+        self._config = config
+        self._base = Path(config.storage_dir)
+        self._base.mkdir(parents=True, exist_ok=True)
+        self._locks: Dict[str, asyncio.Lock] = {}
+
+    def _lock_for(self, session_id: str) -> asyncio.Lock:
+        if session_id not in self._locks:
+            self._locks[session_id] = asyncio.Lock()
+        return self._locks[session_id]
+
+    def _storage_path(self, session_id: str) -> Path:
+        safe_id = session_id.replace(":", "_").replace("/", "_")
+        return self._base / safe_id / "local_storage.json"
+
+    async def load(
+        self,
+        session_id: str,
+        *,
+        origins: Optional[Sequence[str]] = None,
+        keys: Optional[Sequence[str]] = None,
+    ) -> Dict[str, Dict[str, str]]:
+        async with self._lock_for(session_id):
+            path = self._storage_path(session_id)
+            if not path.exists():
+                return {}
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            saved_at = float(payload.get("saved_at", 0))
+            if self._config.cookie_ttl_seconds > 0 and (time.time() - saved_at) > self._config.cookie_ttl_seconds:
+                return {}
+
+            raw_origins: Dict[str, Dict[str, str]] = payload.get("origins") or {}
+            allowed_origins = set(origins) if origins else None
+            allowed_keys = set(keys) if keys else None
+
+            result: Dict[str, Dict[str, str]] = {}
+            for origin, entries in raw_origins.items():
+                if allowed_origins is not None and origin not in allowed_origins:
+                    continue
+                if not isinstance(entries, dict):
+                    continue
+                filtered = {
+                    str(k): str(v)
+                    for k, v in entries.items()
+                    if allowed_keys is None or k in allowed_keys
+                }
+                if filtered:
+                    result[origin] = filtered
+            return result
+
+    async def save_merge(
+        self,
+        session_id: str,
+        incoming_by_origin: Dict[str, Dict[str, str]],
+        *,
+        origins: Optional[Sequence[str]] = None,
+        keys: Optional[Sequence[str]] = None,
+    ) -> Dict[str, Any]:
+        async with self._lock_for(session_id):
+            path = self._storage_path(session_id)
+            path.parent.mkdir(parents=True, exist_ok=True)
+
+            allowed_origins = set(origins) if origins else None
+            allowed_keys = set(keys) if keys else None
+
+            merged_origins: Dict[str, Dict[str, str]] = {}
+            if path.exists():
+                old_payload = json.loads(path.read_text(encoding="utf-8"))
+                for origin, entries in (old_payload.get("origins") or {}).items():
+                    if isinstance(entries, dict):
+                        merged_origins[origin] = {str(k): str(v) for k, v in entries.items()}
+
+            for origin, entries in incoming_by_origin.items():
+                if allowed_origins is not None and origin not in allowed_origins:
+                    continue
+                if not isinstance(entries, dict):
+                    continue
+                target = merged_origins.setdefault(origin, {})
+                for k, v in entries.items():
+                    if allowed_keys is not None and k not in allowed_keys:
+                        continue
+                    target[str(k)] = str(v)
+
+            payload = {
+                "session_id": session_id,
+                "saved_at": time.time(),
+                "origins": merged_origins,
+            }
+            raw = json.dumps(payload, ensure_ascii=False, indent=2)
+
+            if self._config.atomic_write:
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(raw, encoding="utf-8")
+                os.replace(tmp, path)
+            else:
+                path.write_text(raw, encoding="utf-8")
+
+            digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+            return {
+                "origin_count": len(merged_origins),
+                "key_count": sum(len(v) for v in merged_origins.values()),
+                "origins": sorted(merged_origins.keys()),
+                "digest_prefix": digest,
+            }
+
+
 def parse_flow_config(raw: Dict[str, Any]) -> FlowConfig:
-    """解析并归一化流程配置、节点 URL、填值/抓取/点击动作规则与失败/Cookie 策略"""
+    """解析并归一化流程配置、节点 URL、填值/抓取/点击动作规则与失败/Cookie/localStorage 策略"""
     persistence_raw = raw.get("session_persistence") or {}
     persistence = SessionPersistenceConfig(
         storage_dir=persistence_raw.get("storage_dir", "./session_cookies"),
@@ -219,6 +329,15 @@ def parse_flow_config(raw: Dict[str, Any]) -> FlowConfig:
             on_missing=cookie_raw.get("on_missing", "return_direct"),
         )
 
+        ls_raw = n.get("local_storage") or {}
+        local_storage = LocalStoragePolicy(
+            load=bool(ls_raw.get("load", False)),
+            save=bool(ls_raw.get("save", False)),
+            origins=list(ls_raw.get("origins") or []),
+            keys=list(ls_raw.get("keys") or []),
+            reload_after=bool(ls_raw.get("reload_after", False)),
+        )
+
         prompt = n.get("extract_prompt")
         if isinstance(prompt, str) and not prompt.strip():
             prompt = None
@@ -238,6 +357,7 @@ def parse_flow_config(raw: Dict[str, Any]) -> FlowConfig:
                 continue_on_success=bool(n.get("continue_on_success", True)),
                 on_failure=failure,
                 cookies=cookies,
+                local_storage=local_storage,
             )
         )
 
@@ -258,6 +378,7 @@ class FlowExecutionEngine:
         self._session_locks: Dict[str, asyncio.Lock] = {}
         self._checkpoints: Dict[str, Dict[str, Any]] = {}
         self._session_stores: Dict[str, SessionCookieStore] = {}
+        self._local_storage_stores: Dict[str, SessionLocalStorageStore] = {}
 
     def _session_lock(self, session_id: str) -> asyncio.Lock:
         if session_id not in self._session_locks:
@@ -294,16 +415,26 @@ class FlowExecutionEngine:
         if store is not None:
             store._locks.pop(session_id, None)
 
+        ls_store = self._local_storage_stores.pop(session_id, None)
+        if ls_store is not None:
+            ls_store._locks.pop(session_id, None)
+
         clear_fn = getattr(self._browser, "clear_memory_session", None)
         if callable(clear_fn):
             await clear_fn(session_id)
 
         purged_disk = False
-        if purge_persisted_cookies and store is not None:
-            cookie_path = store._cookie_path(session_id)
-            if cookie_path.exists():
-                cookie_path.unlink()
-                purged_disk = True
+        if purge_persisted_cookies:
+            if store is not None:
+                cookie_path = store._cookie_path(session_id)
+                if cookie_path.exists():
+                    cookie_path.unlink()
+                    purged_disk = True
+            if ls_store is not None:
+                ls_path = ls_store._storage_path(session_id)
+                if ls_path.exists():
+                    ls_path.unlink()
+                    purged_disk = True
 
         lock = self._session_locks.pop(session_id, None)
         if lock is not None and lock.locked():
@@ -312,7 +443,7 @@ class FlowExecutionEngine:
         return {
             "session_id": session_id,
             "cleared_checkpoints": len(removed_tokens),
-            "cleared_store_cache": store is not None,
+            "cleared_store_cache": store is not None or ls_store is not None,
             "purged_persisted_cookies": purged_disk,
         }
 
@@ -331,12 +462,18 @@ class FlowExecutionEngine:
             store = SessionCookieStore(flow.session_persistence)
             self._session_stores[session_id] = store
 
+        ls_store = self._local_storage_stores.get(session_id)
+        if ls_store is None:
+            ls_store = SessionLocalStorageStore(flow.session_persistence)
+            self._local_storage_stores[session_id] = ls_store
+
         lock = self._session_lock(session_id)
         await lock.acquire()
         try:
             result = await self._execute_locked(
                 flow=flow,
                 store=store,
+                ls_store=ls_store,
                 session_id=session_id,
                 initial_vars=initial_vars,
                 resume=resume,
@@ -357,6 +494,7 @@ class FlowExecutionEngine:
         self,
         flow: FlowConfig,
         store: SessionCookieStore,
+        ls_store: SessionLocalStorageStore,
         session_id: str,
         initial_vars: Optional[Dict[str, Any]] = None,
         resume: Optional[AgentResumePayload] = None,
@@ -383,6 +521,7 @@ class FlowExecutionEngine:
             outcome = await self._finalize_node(
                 flow=flow,
                 store=store,
+                ls_store=ls_store,
                 session_id=session_id,
                 node=node,
                 url=resolved_url,
@@ -430,6 +569,22 @@ class FlowExecutionEngine:
                     if node.url:
                         resolved_url = self._render_url(node.url, state_vars)
                         await self._browser.navigate(session_id, resolved_url)
+
+                    if node.local_storage.load:
+                        loaded_ls = await ls_store.load(
+                            session_id,
+                            origins=node.local_storage.origins or None,
+                            keys=node.local_storage.keys or None,
+                        )
+                        if loaded_ls:
+                            await self._browser.load_local_storage(
+                                session_id,
+                                loaded_ls,
+                                keys=node.local_storage.keys or None,
+                                origins=node.local_storage.origins or None,
+                                reload_after=node.local_storage.reload_after,
+                                from_disk=False,
+                            )
 
                     if node.fill_rules:
                         fill_summary = await self._browser.fill_by_rules(
@@ -491,6 +646,7 @@ class FlowExecutionEngine:
                     outcome = await self._finalize_node(
                         flow=flow,
                         store=store,
+                        ls_store=ls_store,
                         session_id=session_id,
                         node=node,
                         url=resolved_url,
@@ -545,6 +701,7 @@ class FlowExecutionEngine:
         self,
         flow: FlowConfig,
         store: SessionCookieStore,
+        ls_store: SessionLocalStorageStore,
         session_id: str,
         node: FlowNodeConfig,
         url: Optional[str],
@@ -568,6 +725,25 @@ class FlowExecutionEngine:
                 names=node.cookies.names,
             )
 
+        ls_meta: Optional[Dict[str, Any]] = None
+        if node.local_storage.save:
+            dumped_ls = await self._browser.dump_local_storage(
+                session_id,
+                keys=node.local_storage.keys or None,
+                persist=False,
+            )
+            origins_payload = (
+                dumped_ls.get("origins", dumped_ls)
+                if isinstance(dumped_ls, dict)
+                else {}
+            )
+            ls_meta = await ls_store.save_merge(
+                session_id=session_id,
+                incoming_by_origin=origins_payload,
+                origins=node.local_storage.origins or None,
+                keys=node.local_storage.keys or None,
+            )
+
         history.append(
             {
                 "node_id": node.node_id,
@@ -578,6 +754,7 @@ class FlowExecutionEngine:
                 "resumed_from_external_agent": used_agent_callback,
                 "continue_on_success": node.continue_on_success,
                 "cookie_saved": cookie_meta,
+                "local_storage_saved": ls_meta,
             }
         )
 
@@ -597,6 +774,7 @@ class FlowExecutionEngine:
 class MockBrowserSession:
     def __init__(self) -> None:
         self._cookies: Dict[str, List[CookieRecord]] = {}
+        self._local_storage: Dict[str, Dict[str, Dict[str, str]]] = {}
         self.navigated_urls: Dict[str, List[str]] = {}
         self.filled_history: Dict[str, List[Dict[str, Any]]] = {}
         self.clicked_history: Dict[str, List[Dict[str, Any]]] = {}
@@ -609,6 +787,45 @@ class MockBrowserSession:
 
     async def dump_cookies(self, session_id: str) -> List[CookieRecord]:
         return list(self._cookies.get(session_id, []))
+
+    async def dump_local_storage(
+        self,
+        session_id: str,
+        keys: Optional[Sequence[str]] = None,
+        *,
+        persist: bool = False,
+    ) -> Dict[str, Any]:
+        stored = self._local_storage.get(session_id, {})
+        if keys is None:
+            return dict(stored)
+        allowed = set(keys)
+        return {
+            origin: {k: v for k, v in entries.items() if k in allowed}
+            for origin, entries in stored.items()
+        }
+
+    async def load_local_storage(
+        self,
+        session_id: str,
+        data_by_origin: Optional[Dict[str, Dict[str, str]]] = None,
+        *,
+        keys: Optional[Sequence[str]] = None,
+        origins: Optional[Sequence[str]] = None,
+        reload_after: bool = False,
+        from_disk: bool = False,
+    ) -> None:
+        if not data_by_origin:
+            return
+        target = self._local_storage.setdefault(session_id, {})
+        allowed_keys = set(keys) if keys is not None else None
+        allowed_origins = set(origins) if origins is not None else None
+        for origin, entries in data_by_origin.items():
+            if allowed_origins is not None and origin not in allowed_origins:
+                continue
+            origin_map = target.setdefault(origin, {})
+            for k, v in entries.items():
+                if allowed_keys is None or k in allowed_keys:
+                    origin_map[k] = v
 
     async def extract_by_rules(
         self, session_id: str, rules: Dict[str, FieldRule], state_vars: Dict[str, Any]
@@ -651,6 +868,7 @@ class MockBrowserSession:
 
     async def clear_memory_session(self, session_id: str) -> None:
         self._cookies.pop(session_id, None)
+        self._local_storage.pop(session_id, None)
         self.navigated_urls.pop(session_id, None)
         self.filled_history.pop(session_id, None)
         self.clicked_history.pop(session_id, None)

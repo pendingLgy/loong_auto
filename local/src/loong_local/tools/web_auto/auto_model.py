@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Dict, List, Optional, Protocol
+from typing import Any, Dict, List, Optional, Protocol, Sequence
 
 
 class FailureStrategy(str, Enum):
@@ -62,6 +62,15 @@ class CookiePolicy:
 
 
 @dataclass
+class LocalStoragePolicy:
+    load: bool = False
+    save: bool = False
+    origins: List[str] = field(default_factory=list)
+    keys: List[str] = field(default_factory=list)
+    reload_after: bool = False
+
+
+@dataclass
 class FlowNodeConfig:
     node_id: str
     node_name: str
@@ -73,6 +82,7 @@ class FlowNodeConfig:
     continue_on_success: bool = True
     on_failure: FailurePolicy = field(default_factory=FailurePolicy)
     cookies: CookiePolicy = field(default_factory=CookiePolicy)
+    local_storage: LocalStoragePolicy = field(default_factory=LocalStoragePolicy)
 
 
 @dataclass
@@ -111,13 +121,32 @@ class AgentResumePayload:
 
 
 class BrowserSessionPort(Protocol):
-    """常驻浏览器槽位适配接口（导航、Cookie 注入/导出、规则抓取/填值/点击监听与内存态清理）"""
+    """常驻浏览器槽位适配接口（导航、Cookie/localStorage 注入导出、规则抓取/填值/点击监听与内存态清理）"""
 
     async def navigate(self, session_id: str, url: str) -> None: ...
 
     async def load_cookies(self, session_id: str, cookies: List[CookieRecord]) -> None: ...
 
     async def dump_cookies(self, session_id: str) -> List[CookieRecord]: ...
+
+    async def dump_local_storage(
+        self,
+        session_id: str,
+        keys: Optional[Sequence[str]] = None,
+        *,
+        persist: bool = False,
+    ) -> Dict[str, Any]: ...
+
+    async def load_local_storage(
+        self,
+        session_id: str,
+        data_by_origin: Optional[Dict[str, Dict[str, str]]] = None,
+        *,
+        keys: Optional[Sequence[str]] = None,
+        origins: Optional[Sequence[str]] = None,
+        reload_after: bool = False,
+        from_disk: bool = False,
+    ) -> None: ...
 
     async def extract_by_rules(
         self, session_id: str, rules: Dict[str, FieldRule], state_vars: Dict[str, Any]
