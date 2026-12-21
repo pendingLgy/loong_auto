@@ -70,6 +70,17 @@ class LocalStoragePolicy:
     keys: List[str] = field(default_factory=list)
     reload_after: bool = False
 
+@dataclass
+class SseRule:
+    """节点级 SSE 流捕获配置"""
+
+    url_pattern: str
+    method: Optional[str] = None
+    wait_close: bool = True
+    timeout_ms: int = 60000
+    wait_stream_timeout_ms: int = 10000
+    response_var: Optional[str] = None
+
 
 @dataclass
 class FlowNodeConfig:
@@ -80,7 +91,7 @@ class FlowNodeConfig:
     fill_rules: Optional[Dict[str, FillRule]] = None
     extract_rules: Optional[Dict[str, FieldRule]] = None
     click_action: Optional[ClickActionRule] = None
-    sse: Optional[Dict[str, Any]] = None  # 如 {"url_pattern": "/api/chat/stream", "wait_close": True, "timeout_ms": 60000, "response_var": "chat_sse"}
+    sse: Optional[SseRule] = None  # 如 {"url_pattern": "/api/chat/stream", "wait_close": True, "timeout_ms": 60000, "response_var": "chat_sse"}
     extract_prompt: Optional[str] = None
     continue_on_success: bool = True
     on_failure: FailurePolicy = field(default_factory=FailurePolicy)

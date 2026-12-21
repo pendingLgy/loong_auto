@@ -21,9 +21,9 @@ dependencies = [
     "dependency-injector",
     "pytest",
     "pytest-asyncio",
-    "python-docx>=1.2.0",
-    "openpyxl>=3.1.5",
-    "playwright>=1.49",
+    "python-docx",
+    "openpyxl",
+    "playwright",
 ]
 
 [project.optional-dependencies]
