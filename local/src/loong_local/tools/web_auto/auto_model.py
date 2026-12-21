@@ -26,6 +26,26 @@ class FieldRule:
 
 
 @dataclass
+class FillRule:
+    selectors: List[str]
+    value: str
+    clear_first: bool = True
+    required: bool = True
+    secret: bool = False
+
+
+@dataclass
+class ClickActionRule:
+    selectors: List[str]
+    url_pattern: Optional[str] = None
+    method: Optional[str] = None
+    timeout_ms: int = 10000
+    parse_json: bool = True
+    required: bool = True
+    response_var: Optional[str] = None
+
+
+@dataclass
 class FailurePolicy:
     strategy: FailureStrategy = FailureStrategy.RETURN_DIRECT
     retry_count: int = 0
@@ -46,7 +66,9 @@ class FlowNodeConfig:
     node_id: str
     node_name: str
     url: Optional[str] = None
+    fill_rules: Optional[Dict[str, FillRule]] = None
     extract_rules: Optional[Dict[str, FieldRule]] = None
+    click_action: Optional[ClickActionRule] = None
     extract_prompt: Optional[str] = None
     continue_on_success: bool = True
     on_failure: FailurePolicy = field(default_factory=FailurePolicy)
@@ -89,7 +111,7 @@ class AgentResumePayload:
 
 
 class BrowserSessionPort(Protocol):
-    """常驻浏览器槽位适配接口（导航、Cookie 注入/导出、规则抓取与内存态清理）"""
+    """常驻浏览器槽位适配接口（导航、Cookie 注入/导出、规则抓取/填值/点击监听与内存态清理）"""
 
     async def navigate(self, session_id: str, url: str) -> None: ...
 
@@ -99,6 +121,14 @@ class BrowserSessionPort(Protocol):
 
     async def extract_by_rules(
         self, session_id: str, rules: Dict[str, FieldRule], state_vars: Dict[str, Any]
+    ) -> Dict[str, Any]: ...
+
+    async def fill_by_rules(
+        self, session_id: str, rules: Dict[str, FillRule], state_vars: Dict[str, Any]
+    ) -> Dict[str, Any]: ...
+
+    async def click_and_expect_response(
+        self, session_id: str, rule: ClickActionRule, state_vars: Dict[str, Any]
     ) -> Dict[str, Any]: ...
 
     async def clear_memory_session(self, session_id: str) -> None: ...

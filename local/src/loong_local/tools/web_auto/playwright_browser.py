@@ -1,12 +1,21 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-from playwright.async_api import Browser, BrowserContext, Page, Playwright, async_playwright
+from playwright.async_api import Browser, BrowserContext, Page, Playwright, async_playwright, \
+    Response
 
-from loong_local.tools.web_auto.auto_model import CookieRecord, FieldRule
+from loong_local.tools.web_auto.auto_model import CookieRecord, FieldRule, FillRule, \
+    BrowserSessionPort, ClickActionRule
+
+
+class _StrictVarDict(dict):
+    def __missing__(self, key: str) -> str:
+        raise ValueError(f"missing_fill_var:{key}")
 
 
 @dataclass
@@ -16,7 +25,7 @@ class BrowserSlot:
     page: Page
 
 
-class PlaywrightBrowserSession:
+class PlaywrightBrowserSession(BrowserSessionPort):
     """实现 BrowserSessionPort 的常驻 Playwright 槽位管理器"""
 
     def __init__(
@@ -154,5 +163,95 @@ class PlaywrightBrowserSession:
 
         return result
 
+    async def fill_by_rules(
+        self, session_id: str, rules: Dict[str, FillRule], state_vars: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        slot = await self._get_or_create_slot(session_id)
+        page = slot.page
+        summary: Dict[str, Any] = {}
+
+        for field_name, rule in rules.items():
+            rendered_value = rule.value.format_map(_StrictVarDict(state_vars))
+            matched = False
+
+            for selector in rule.selectors:
+                locator = page.locator(selector).first
+                if await locator.count() == 0:
+                    continue
+                if rule.clear_first:
+                    await locator.fill("")
+                await locator.fill(rendered_value)
+                matched = True
+                break
+
+            if not matched:
+                if rule.required:
+                    raise RuntimeError(f"rule_fill_failed:{field_name}:selectors={rule.selectors}")
+                summary[field_name] = {"filled": False, "secret": rule.secret}
+                continue
+
+            summary[field_name] = {
+                "filled": True,
+                "secret": rule.secret,
+                "value": "***" if rule.secret else rendered_value,
+            }
+
+        return summary
+
     async def clear_memory_session(self, session_id: str) -> None:
         self._slots.pop(session_id, None)
+
+    async def click_and_expect_response(
+        self, session_id: str, rule: ClickActionRule, state_vars: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        slot = await self._get_or_create_slot(session_id)
+        page = slot.page
+
+        target_locator = None
+        for selector in rule.selectors:
+            locator = page.locator(selector).first
+            if await locator.count() > 0:
+                target_locator = locator
+                break
+
+        if target_locator is None:
+            if rule.required:
+                raise RuntimeError(f"rule_click_failed:selectors={rule.selectors}")
+            return {"clicked": False, "matched_response": None}
+
+        rendered_pattern = (
+            rule.url_pattern.format_map(_StrictVarDict(state_vars))
+            if rule.url_pattern
+            else None
+        )
+        expected_method = rule.method.upper() if rule.method else None
+
+        def _predicate(resp: Response) -> bool:
+            if expected_method and resp.request.method.upper() != expected_method:
+                return False
+            if not rendered_pattern:
+                return True
+            if rendered_pattern.startswith("^") or ".*" in rendered_pattern:
+                return re.search(rendered_pattern, resp.url) is not None
+            return rendered_pattern in resp.url
+
+        async with page.expect_response(_predicate, timeout=rule.timeout_ms) as resp_info:
+            await target_locator.click()
+
+        response = await resp_info.value
+        raw_text = await response.text()
+
+        parsed_body: Any = raw_text
+        if rule.parse_json:
+            try:
+                parsed_body = json.loads(raw_text)
+            except json.JSONDecodeError:
+                parsed_body = raw_text
+
+        return {
+            "clicked": True,
+            "url": response.url,
+            "status": response.status,
+            "ok": response.ok,
+            "body": parsed_body,
+        }

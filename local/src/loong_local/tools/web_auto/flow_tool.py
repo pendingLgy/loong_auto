@@ -10,16 +10,19 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from loong_local.tools.web_auto.auto_model import (
+    AgentResumePayload,
     BrowserSessionPort,
+    ClickActionRule,
     CookiePolicy,
     CookieRecord,
     FailurePolicy,
     FailureStrategy,
     FieldRule,
+    FillRule,
     FlowConfig,
     FlowNodeConfig,
     FlowStatus,
-    SessionPersistenceConfig, AgentResumePayload
+    SessionPersistenceConfig,
 )
 
 
@@ -41,16 +44,14 @@ class SessionCookieStore:
         safe_id = session_id.replace(":", "_").replace("/", "_")
         return self._base / safe_id / "cookies.json"
 
-    async def load(self, session_id: str, domains: Optional[List[str]] = None) -> List[
-        CookieRecord]:
+    async def load(self, session_id: str, domains: Optional[List[str]] = None) -> List[CookieRecord]:
         async with self._lock_for(session_id):
             path = self._cookie_path(session_id)
             if not path.exists():
                 return []
             payload = json.loads(path.read_text(encoding="utf-8"))
             saved_at = float(payload.get("saved_at", 0))
-            if self._config.cookie_ttl_seconds > 0 and (
-                time.time() - saved_at) > self._config.cookie_ttl_seconds:
+            if self._config.cookie_ttl_seconds > 0 and (time.time() - saved_at) > self._config.cookie_ttl_seconds:
                 return []
 
             allow_domains = set(domains or self._config.default_domain_allowlist)
@@ -140,7 +141,7 @@ class SessionCookieStore:
 
 
 def parse_flow_config(raw: Dict[str, Any]) -> FlowConfig:
-    """解析并归一化流程配置、节点 URL、合并后的抓取规则与失败/Cookie 策略"""
+    """解析并归一化流程配置、节点 URL、填值/抓取/点击动作规则与失败/Cookie 策略"""
     persistence_raw = raw.get("session_persistence") or {}
     persistence = SessionPersistenceConfig(
         storage_dir=persistence_raw.get("storage_dir", "./session_cookies"),
@@ -151,6 +152,23 @@ def parse_flow_config(raw: Dict[str, Any]) -> FlowConfig:
 
     nodes: List[FlowNodeConfig] = []
     for n in raw.get("nodes", []):
+        fill_rules: Optional[Dict[str, FillRule]] = None
+        raw_fill = n.get("fill_rules")
+        if isinstance(raw_fill, dict):
+            fill_rules = {}
+            for field_name, spec in raw_fill.items():
+                if isinstance(spec, dict):
+                    selectors = list(
+                        spec.get("selectors") or ([] if not spec.get("selector") else [spec["selector"]])
+                    )
+                    fill_rules[field_name] = FillRule(
+                        selectors=selectors,
+                        value=str(spec.get("value", "")),
+                        clear_first=bool(spec.get("clear_first", True)),
+                        required=bool(spec.get("required", True)),
+                        secret=bool(spec.get("secret", False)),
+                    )
+
         rules: Optional[Dict[str, FieldRule]] = None
         raw_rules = n.get("extract_rules")
         if isinstance(raw_rules, dict):
@@ -160,8 +178,7 @@ def parse_flow_config(raw: Dict[str, Any]) -> FlowConfig:
                     rules[field_name] = FieldRule(selectors=[spec], attr="text", required=True)
                 elif isinstance(spec, dict):
                     selectors = list(
-                        spec.get("selectors") or (
-                            [] if not spec.get("selector") else [spec["selector"]])
+                        spec.get("selectors") or ([] if not spec.get("selector") else [spec["selector"]])
                     )
                     rules[field_name] = FieldRule(
                         selectors=selectors,
@@ -169,6 +186,22 @@ def parse_flow_config(raw: Dict[str, Any]) -> FlowConfig:
                         transform=spec.get("transform"),
                         required=bool(spec.get("required", True)),
                     )
+
+        click_action: Optional[ClickActionRule] = None
+        raw_click = n.get("click_action")
+        if isinstance(raw_click, dict):
+            selectors = list(
+                raw_click.get("selectors") or ([] if not raw_click.get("selector") else [raw_click["selector"]])
+            )
+            click_action = ClickActionRule(
+                selectors=selectors,
+                url_pattern=raw_click.get("url_pattern"),
+                method=raw_click.get("method"),
+                timeout_ms=int(raw_click.get("timeout_ms", 10000)),
+                parse_json=bool(raw_click.get("parse_json", True)),
+                required=bool(raw_click.get("required", True)),
+                response_var=raw_click.get("response_var"),
+            )
 
         fail_raw = n.get("on_failure") or {}
         failure = FailurePolicy(
@@ -198,7 +231,9 @@ def parse_flow_config(raw: Dict[str, Any]) -> FlowConfig:
                 node_id=n["node_id"],
                 node_name=n.get("node_name", n["node_id"]),
                 url=node_url,
+                fill_rules=fill_rules,
                 extract_rules=rules,
+                click_action=click_action,
                 extract_prompt=prompt,
                 continue_on_success=bool(n.get("continue_on_success", True)),
                 on_failure=failure,
@@ -250,8 +285,7 @@ class FlowExecutionEngine:
     ) -> Dict[str, Any]:
         """清理进程内存中的 session 状态（checkpoints、store 缓存引用、浏览器内存态、session 锁）"""
         removed_tokens = [
-            token for token, ckpt in self._checkpoints.items() if
-            ckpt.get("session_id") == session_id
+            token for token, ckpt in self._checkpoints.items() if ckpt.get("session_id") == session_id
         ]
         for token in removed_tokens:
             self._checkpoints.pop(token, None)
@@ -397,12 +431,27 @@ class FlowExecutionEngine:
                         resolved_url = self._render_url(node.url, state_vars)
                         await self._browser.navigate(session_id, resolved_url)
 
-                    extracted = {}
+                    if node.fill_rules:
+                        fill_summary = await self._browser.fill_by_rules(
+                            session_id, node.fill_rules, state_vars
+                        )
+                        for field_name, info in fill_summary.items():
+                            if info.get("filled") and not info.get("secret"):
+                                state_vars[field_name] = info.get("value")
+
+                    extracted: Dict[str, Any] = {}
                     if node.extract_rules:
-                        extracted = await self._browser.extract_by_rules(session_id,
-                                                                         node.extract_rules,
-                                                                         state_vars)
+                        extracted = await self._browser.extract_by_rules(
+                            session_id, node.extract_rules, state_vars
+                        )
                         state_vars.update(extracted)
+
+                    if node.click_action is not None:
+                        resp = await self._browser.click_and_expect_response(
+                            session_id, node.click_action, state_vars
+                        )
+                        var_name = node.click_action.response_var or f"{node.node_id}_response"
+                        state_vars[var_name] = resp
 
                     if node.extract_prompt:
                         resume_token = f"ckpt_{uuid.uuid4().hex}"
@@ -549,6 +598,8 @@ class MockBrowserSession:
     def __init__(self) -> None:
         self._cookies: Dict[str, List[CookieRecord]] = {}
         self.navigated_urls: Dict[str, List[str]] = {}
+        self.filled_history: Dict[str, List[Dict[str, Any]]] = {}
+        self.clicked_history: Dict[str, List[Dict[str, Any]]] = {}
 
     async def navigate(self, session_id: str, url: str) -> None:
         self.navigated_urls.setdefault(session_id, []).append(url)
@@ -570,5 +621,36 @@ class MockBrowserSession:
             out[field_name] = val
         return out
 
+    async def fill_by_rules(
+        self, session_id: str, rules: Dict[str, FillRule], state_vars: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        summary: Dict[str, Any] = {}
+        records = self.filled_history.setdefault(session_id, [])
+        for field_name, rule in rules.items():
+            records.append({"field": field_name, "selectors": list(rule.selectors), "secret": rule.secret})
+            summary[field_name] = {
+                "filled": True,
+                "secret": rule.secret,
+                "value": "***" if rule.secret else rule.value,
+            }
+        return summary
+
+    async def click_and_expect_response(
+        self, session_id: str, rule: ClickActionRule, state_vars: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        self.clicked_history.setdefault(session_id, []).append(
+            {"method": rule.method, "url_pattern": rule.url_pattern, "selectors": list(rule.selectors)}
+        )
+        return {
+            "clicked": True,
+            "url": rule.url_pattern or "",
+            "status": 200,
+            "ok": True,
+            "body": {},
+        }
+
     async def clear_memory_session(self, session_id: str) -> None:
         self._cookies.pop(session_id, None)
+        self.navigated_urls.pop(session_id, None)
+        self.filled_history.pop(session_id, None)
+        self.clicked_history.pop(session_id, None)
