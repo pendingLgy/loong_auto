@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -481,3 +482,24 @@ class PlaywrightBrowserSession(BrowserSessionPort):
     async def clear_memory_session(self, session_id: str) -> None:
         self._slots.pop(session_id, None)
         self._storage_locks.pop(session_id, None)
+
+    def _session_storage_dir(self, session_id: str) -> Optional[Path]:
+        if self._storage_dir is None:
+            return None
+        safe_id = session_id.replace(":", "_").replace("/", "_")
+        return self._storage_dir / safe_id
+
+    async def delete_session_storage(self, session_id: str) -> Dict[str, bool]:
+        """按 session_id 删除本地保存的 cookies.json、local_storage.json 及目录"""
+        result = {"cookies": False, "local_storage": False, "dir_removed": False}
+        session_dir = self._session_storage_dir(session_id)
+        if session_dir is None or not session_dir.exists():
+            return result
+
+        async with self._storage_lock(session_id):
+            result["cookies"] = (session_dir / "cookies.json").exists()
+            result["local_storage"] = (session_dir / "local_storage.json").exists()
+            shutil.rmtree(session_dir)
+            result["dir_removed"] = True
+
+        return result
