@@ -44,6 +44,7 @@ class ClickActionRule:
     parse_json: bool = True
     required: bool = True
     response_var: Optional[str] = None
+    parent_click_selectors: Optional[List[str]] = None
 
 
 @dataclass
@@ -98,6 +99,14 @@ class FlowNodeConfig:
     cookies: CookiePolicy = field(default_factory=CookiePolicy)
     local_storage: LocalStoragePolicy = field(default_factory=LocalStoragePolicy)
 
+@dataclass
+class FlowSpeedConfig:
+    """全局/节点级执行速度与节奏配置"""
+
+    speed: float = 1.0          # 速率倍率：>1 更快，<1 更慢（用于缩放默认停顿）
+    action_delay_ms: int = 1000    # 填值/点击等动作后的停顿（毫秒）
+    after_delay_ms: int = 1000     # 节点收口后的额外停顿（毫秒）
+
 
 @dataclass
 class SessionPersistenceConfig:
@@ -111,10 +120,11 @@ class SessionPersistenceConfig:
 class FlowConfig:
     flow_name: str
     version: str
-    description: str
-    web_url: str
-    session_persistence: SessionPersistenceConfig
-    nodes: List[FlowNodeConfig]
+    description: str = ""
+    web_url: str = ""
+    session_persistence: SessionPersistenceConfig = field(default_factory=SessionPersistenceConfig)
+    speed: FlowSpeedConfig = field(default_factory=FlowSpeedConfig)
+    nodes: List[FlowNodeConfig] = field(default_factory=list)
 
 
 @dataclass

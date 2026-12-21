@@ -371,8 +371,10 @@ async def test_execute_chat_for_exist_cookies_localstorage(init_cookies_localsto
                     "node_name": "选择思考",
                     "click_action": {
                         "selectors": [
-                            "button[type='button']:has-text('low')",
-                            "button[type='button']"
+                            "div.absolute.left-full button[type='button']:has-text('low')"
+                        ],
+                        "parent_click_selectors": [
+                            "button[type='button']:not([title]):has-text('deepseek-flash')",
                         ],
                         "url_pattern": None,
                         "parse_json": False,
@@ -406,13 +408,6 @@ async def test_execute_chat_for_exist_cookies_localstorage(init_cookies_localsto
                         "parse_json": False,
                         "required": True
                     },
-                    "sse": {
-                        "url_pattern": "/api/cloud/sse/subscribe",
-                        "wait_stream_timeout_ms": 6000,
-                        "wait_close": True,
-                        "timeout_ms": 60000,
-                        "response_var": "chat_sse",
-                    },
                     "continue_on_success": True
                 },
             ]
@@ -440,7 +435,6 @@ async def test_execute_chat_for_exist_cookies_localstorage(init_cookies_localsto
 
         print(f"{result}")
         await asyncio.sleep(5)
-
 
     finally:
         await session.close()

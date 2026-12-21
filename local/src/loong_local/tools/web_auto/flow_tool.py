@@ -314,6 +314,7 @@ def parse_flow_config(raw: Dict[str, Any]) -> FlowConfig:
                 parse_json=bool(raw_click.get("parse_json", True)),
                 required=bool(raw_click.get("required", True)),
                 response_var=raw_click.get("response_var"),
+                parent_click_selectors=raw_click.get("parent_click_selectors"),
             )
 
         sse_cfg: Optional[Dict[str, Any]] = None
@@ -413,6 +414,13 @@ class FlowExecutionEngine:
                 raise ValueError(f"missing_url_var:{key}")
 
         return url_template.format_map(_StrictDict(state_vars))
+
+    @staticmethod
+    def _effective_delay_s(base_ms: int, speed: float) -> float:
+        if base_ms <= 0:
+            return 0.0
+        factor = speed if speed > 0 else 1.0
+        return (base_ms / 1000.0) / factor
 
     async def clear_session_memory(
         self,
@@ -553,6 +561,18 @@ class FlowExecutionEngine:
             node = flow.nodes[idx]
             attempt = 0
             node_reload = bool(getattr(node, "reload", False))
+
+            speed_cfg = flow.speed
+            action_delay_s = self._effective_delay_s(speed_cfg.action_delay_ms, speed_cfg.speed)
+            after_delay_s = self._effective_delay_s(speed_cfg.after_delay_ms, speed_cfg.speed)
+
+            # fill_rules / click_action 之后
+            if action_delay_s > 0:
+                await asyncio.sleep(action_delay_s)
+
+            # 节点收口后、进入下一节点前
+            if after_delay_s > 0:
+                await asyncio.sleep(after_delay_s)
 
             while True:
                 attempt += 1

@@ -430,6 +430,12 @@ class PlaywrightBrowserSession(BrowserSessionPort):
         slot = await self._get_or_create_slot(session_id)
         page = slot.page
 
+        if rule.parent_click_selectors:
+            for selector in rule.parent_click_selectors:
+                locator = page.locator(selector).first
+                if await locator.count() > 0:
+                    await locator.click()
+
         target_locator = None
         for selector in rule.selectors:
             locator = page.locator(selector).first
@@ -439,7 +445,7 @@ class PlaywrightBrowserSession(BrowserSessionPort):
 
         if target_locator is None:
             if rule.required:
-                raise RuntimeError(f"rule_click_failed:selectors={rule.selectors}")
+                raise RuntimeError(f"rule_click_failed:selectors={rule}")
             return {"clicked": False, "matched_response": None}
 
         rendered_pattern = (
