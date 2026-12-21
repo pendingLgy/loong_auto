@@ -7,7 +7,9 @@ import os
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Set
+
+from loguru import logger
 
 from loong_local.tools.web_auto.auto_model import (
     AgentResumePayload,
@@ -251,7 +253,7 @@ class SessionLocalStorageStore:
 
 
 def parse_flow_config(raw: Dict[str, Any]) -> FlowConfig:
-    """解析并归一化流程配置、节点 URL、填值/抓取/点击动作规则与失败/Cookie/localStorage 策略"""
+    """解析并归一化流程配置、节点 URL、填值/抓取/点击动作规则与失败/Cookie/localStorage/SSE 策略"""
     persistence_raw = raw.get("session_persistence") or {}
     persistence = SessionPersistenceConfig(
         storage_dir=persistence_raw.get("storage_dir", "./session_cookies"),
@@ -305,6 +307,7 @@ def parse_flow_config(raw: Dict[str, Any]) -> FlowConfig:
             )
             click_action = ClickActionRule(
                 selectors=selectors,
+                hover_first=bool(raw_click.get("hover_first", False)),
                 url_pattern=raw_click.get("url_pattern"),
                 method=raw_click.get("method"),
                 timeout_ms=int(raw_click.get("timeout_ms", 10000)),
@@ -312,6 +315,11 @@ def parse_flow_config(raw: Dict[str, Any]) -> FlowConfig:
                 required=bool(raw_click.get("required", True)),
                 response_var=raw_click.get("response_var"),
             )
+
+        sse_cfg: Optional[Dict[str, Any]] = None
+        raw_sse = n.get("sse")
+        if isinstance(raw_sse, dict) and raw_sse:
+            sse_cfg = dict(raw_sse)
 
         fail_raw = n.get("on_failure") or {}
         failure = FailurePolicy(
@@ -345,26 +353,31 @@ def parse_flow_config(raw: Dict[str, Any]) -> FlowConfig:
         raw_url = n.get("url")
         node_url = raw_url.strip() if isinstance(raw_url, str) and raw_url.strip() else None
 
-        nodes.append(
-            FlowNodeConfig(
-                node_id=n["node_id"],
-                node_name=n.get("node_name", n["node_id"]),
-                url=node_url,
-                fill_rules=fill_rules,
-                extract_rules=rules,
-                click_action=click_action,
-                extract_prompt=prompt,
-                continue_on_success=bool(n.get("continue_on_success", True)),
-                on_failure=failure,
-                cookies=cookies,
-                local_storage=local_storage,
-            )
-        )
+        node_kwargs: Dict[str, Any] = {
+            "node_id": n["node_id"],
+            "node_name": n.get("node_name", n["node_id"]),
+            "url": node_url,
+            "fill_rules": fill_rules,
+            "extract_rules": rules,
+            "click_action": click_action,
+            "extract_prompt": prompt,
+            "continue_on_success": bool(n.get("continue_on_success", True)),
+            "on_failure": failure,
+            "cookies": cookies,
+            "local_storage": local_storage,
+        }
+        if "reload" in FlowNodeConfig.__dataclass_fields__:
+            node_kwargs["reload"] = bool(n.get("reload", False))
+        if "sse" in FlowNodeConfig.__dataclass_fields__:
+            node_kwargs["sse"] = sse_cfg
+
+        nodes.append(FlowNodeConfig(**node_kwargs))
 
     return FlowConfig(
         flow_name=raw["flow_name"],
         version=str(raw["version"]),
         description=raw.get("description", ""),
+        web_url=raw.get("web_url", ""),
         session_persistence=persistence,
         nodes=nodes,
     )
@@ -373,7 +386,10 @@ def parse_flow_config(raw: Dict[str, Any]) -> FlowConfig:
 class FlowExecutionEngine:
     """无内置 Agent 的宿主执行器：节点级 URL 导航、遇 extract_prompt 挂起续跑、终态清理内存"""
 
-    def __init__(self, browser: BrowserSessionPort) -> None:
+    def __init__(
+        self,
+        browser: BrowserSessionPort,
+    ) -> None:
         self._browser = browser
         self._session_locks: Dict[str, asyncio.Lock] = {}
         self._checkpoints: Dict[str, Dict[str, Any]] = {}
@@ -404,7 +420,7 @@ class FlowExecutionEngine:
         *,
         purge_persisted_cookies: bool = False,
     ) -> Dict[str, Any]:
-        """清理进程内存中的 session 状态（checkpoints、store 缓存引用、浏览器内存态、session 锁）"""
+        """清理进程内存中的 session 状态（checkpoints、store 缓存引用、浏览器内存态、SSE Hub、session 锁）"""
         removed_tokens = [
             token for token, ckpt in self._checkpoints.items() if ckpt.get("session_id") == session_id
         ]
@@ -436,9 +452,7 @@ class FlowExecutionEngine:
                     ls_path.unlink()
                     purged_disk = True
 
-        lock = self._session_locks.pop(session_id, None)
-        if lock is not None and lock.locked():
-            lock.release()
+        self._session_locks.pop(session_id, None)
 
         return {
             "session_id": session_id,
@@ -468,8 +482,7 @@ class FlowExecutionEngine:
             self._local_storage_stores[session_id] = ls_store
 
         lock = self._session_lock(session_id)
-        await lock.acquire()
-        try:
+        async with lock:
             result = await self._execute_locked(
                 flow=flow,
                 store=store,
@@ -478,9 +491,6 @@ class FlowExecutionEngine:
                 initial_vars=initial_vars,
                 resume=resume,
             )
-        finally:
-            if lock.locked():
-                lock.release()
 
         if clear_memory_on_finish and result.get("status") != FlowStatus.AWAITING_AGENT.value:
             result["memory_cleanup"] = await self.clear_session_memory(
@@ -542,6 +552,7 @@ class FlowExecutionEngine:
         for idx in range(start_index, len(flow.nodes)):
             node = flow.nodes[idx]
             attempt = 0
+            node_reload = bool(getattr(node, "reload", False))
 
             while True:
                 attempt += 1
@@ -582,9 +593,18 @@ class FlowExecutionEngine:
                                 loaded_ls,
                                 keys=node.local_storage.keys or None,
                                 origins=node.local_storage.origins or None,
-                                reload_after=node.local_storage.reload_after,
                                 from_disk=False,
                             )
+
+                    should_reload = node_reload or (
+                        node.local_storage.load and node.local_storage.reload_after
+                    )
+                    if should_reload:
+                        reload_fn = getattr(self._browser, "reload", None)
+                        if callable(reload_fn):
+                            await reload_fn(session_id)
+                        elif resolved_url:
+                            await self._browser.navigate(session_id, resolved_url)
 
                     if node.fill_rules:
                         fill_summary = await self._browser.fill_by_rules(
@@ -603,7 +623,7 @@ class FlowExecutionEngine:
 
                     if node.click_action is not None:
                         resp = await self._browser.click_and_expect_response(
-                            session_id, node.click_action, state_vars
+                            flow.web_url, session_id, node.click_action, state_vars
                         )
                         var_name = node.click_action.response_var or f"{node.node_id}_response"
                         state_vars[var_name] = resp
@@ -661,6 +681,8 @@ class FlowExecutionEngine:
                     break
 
                 except Exception as exc:
+                    logger.exception(str(exc), exc_info=exc)
+
                     policy = node.on_failure
                     history.append(
                         {
@@ -770,105 +792,3 @@ class FlowExecutionEngine:
             }
         return None
 
-
-class MockBrowserSession:
-    def __init__(self) -> None:
-        self._cookies: Dict[str, List[CookieRecord]] = {}
-        self._local_storage: Dict[str, Dict[str, Dict[str, str]]] = {}
-        self.navigated_urls: Dict[str, List[str]] = {}
-        self.filled_history: Dict[str, List[Dict[str, Any]]] = {}
-        self.clicked_history: Dict[str, List[Dict[str, Any]]] = {}
-
-    async def navigate(self, session_id: str, url: str) -> None:
-        self.navigated_urls.setdefault(session_id, []).append(url)
-
-    async def load_cookies(self, session_id: str, cookies: List[CookieRecord]) -> None:
-        self._cookies[session_id] = list(cookies)
-
-    async def dump_cookies(self, session_id: str) -> List[CookieRecord]:
-        return list(self._cookies.get(session_id, []))
-
-    async def dump_local_storage(
-        self,
-        session_id: str,
-        keys: Optional[Sequence[str]] = None,
-        *,
-        persist: bool = False,
-    ) -> Dict[str, Any]:
-        stored = self._local_storage.get(session_id, {})
-        if keys is None:
-            return dict(stored)
-        allowed = set(keys)
-        return {
-            origin: {k: v for k, v in entries.items() if k in allowed}
-            for origin, entries in stored.items()
-        }
-
-    async def load_local_storage(
-        self,
-        session_id: str,
-        data_by_origin: Optional[Dict[str, Dict[str, str]]] = None,
-        *,
-        keys: Optional[Sequence[str]] = None,
-        origins: Optional[Sequence[str]] = None,
-        reload_after: bool = False,
-        from_disk: bool = False,
-    ) -> None:
-        if not data_by_origin:
-            return
-        target = self._local_storage.setdefault(session_id, {})
-        allowed_keys = set(keys) if keys is not None else None
-        allowed_origins = set(origins) if origins is not None else None
-        for origin, entries in data_by_origin.items():
-            if allowed_origins is not None and origin not in allowed_origins:
-                continue
-            origin_map = target.setdefault(origin, {})
-            for k, v in entries.items():
-                if allowed_keys is None or k in allowed_keys:
-                    origin_map[k] = v
-
-    async def extract_by_rules(
-        self, session_id: str, rules: Dict[str, FieldRule], state_vars: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        out: Dict[str, Any] = {}
-        for field_name, rule in rules.items():
-            val = f"val_from_{rule.selectors[0]}" if rule.selectors else None
-            if rule.transform == "trim" and isinstance(val, str):
-                val = val.strip()
-            out[field_name] = val
-        return out
-
-    async def fill_by_rules(
-        self, session_id: str, rules: Dict[str, FillRule], state_vars: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        summary: Dict[str, Any] = {}
-        records = self.filled_history.setdefault(session_id, [])
-        for field_name, rule in rules.items():
-            records.append({"field": field_name, "selectors": list(rule.selectors), "secret": rule.secret})
-            summary[field_name] = {
-                "filled": True,
-                "secret": rule.secret,
-                "value": "***" if rule.secret else rule.value,
-            }
-        return summary
-
-    async def click_and_expect_response(
-        self, session_id: str, rule: ClickActionRule, state_vars: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        self.clicked_history.setdefault(session_id, []).append(
-            {"method": rule.method, "url_pattern": rule.url_pattern, "selectors": list(rule.selectors)}
-        )
-        return {
-            "clicked": True,
-            "url": rule.url_pattern or "",
-            "status": 200,
-            "ok": True,
-            "body": {},
-        }
-
-    async def clear_memory_session(self, session_id: str) -> None:
-        self._cookies.pop(session_id, None)
-        self._local_storage.pop(session_id, None)
-        self.navigated_urls.pop(session_id, None)
-        self.filled_history.pop(session_id, None)
-        self.clicked_history.pop(session_id, None)

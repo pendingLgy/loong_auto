@@ -37,6 +37,7 @@ class FillRule:
 @dataclass
 class ClickActionRule:
     selectors: List[str]
+    hover_first: bool = False
     url_pattern: Optional[str] = None
     method: Optional[str] = None
     timeout_ms: int = 10000
@@ -75,9 +76,11 @@ class FlowNodeConfig:
     node_id: str
     node_name: str
     url: Optional[str] = None
+    reload: bool = False
     fill_rules: Optional[Dict[str, FillRule]] = None
     extract_rules: Optional[Dict[str, FieldRule]] = None
     click_action: Optional[ClickActionRule] = None
+    sse: Optional[Dict[str, Any]] = None  # 如 {"url_pattern": "/api/chat/stream", "wait_close": True, "timeout_ms": 60000, "response_var": "chat_sse"}
     extract_prompt: Optional[str] = None
     continue_on_success: bool = True
     on_failure: FailurePolicy = field(default_factory=FailurePolicy)
@@ -98,6 +101,7 @@ class FlowConfig:
     flow_name: str
     version: str
     description: str
+    web_url: str
     session_persistence: SessionPersistenceConfig
     nodes: List[FlowNodeConfig]
 
@@ -144,7 +148,6 @@ class BrowserSessionPort(Protocol):
         *,
         keys: Optional[Sequence[str]] = None,
         origins: Optional[Sequence[str]] = None,
-        reload_after: bool = False,
         from_disk: bool = False,
     ) -> None: ...
 
@@ -157,7 +160,7 @@ class BrowserSessionPort(Protocol):
     ) -> Dict[str, Any]: ...
 
     async def click_and_expect_response(
-        self, session_id: str, rule: ClickActionRule, state_vars: Dict[str, Any]
+        self, web_url: str, session_id: str, rule: ClickActionRule, state_vars: Dict[str, Any]
     ) -> Dict[str, Any]: ...
 
     async def clear_memory_session(self, session_id: str) -> None: ...

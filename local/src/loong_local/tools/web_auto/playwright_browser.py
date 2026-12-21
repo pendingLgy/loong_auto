@@ -9,7 +9,7 @@ import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Set
 
 from playwright.async_api import (
     Browser,
@@ -20,6 +20,7 @@ from playwright.async_api import (
     async_playwright,
 )
 
+from loong_contracts.utils.ant_url import CompiledUrlMatcher
 from loong_local.tools.web_auto.auto_model import (
     BrowserSessionPort,
     ClickActionRule,
@@ -251,8 +252,7 @@ class PlaywrightBrowserSession(BrowserSessionPort):
             }""",
             filtered,
         )
-        if reload_after:
-            await slot.page.reload(wait_until="domcontentloaded")
+
 
     async def save_local_storage_to_disk(
         self,
@@ -425,7 +425,7 @@ class PlaywrightBrowserSession(BrowserSessionPort):
         return summary
 
     async def click_and_expect_response(
-        self, session_id: str, rule: ClickActionRule, state_vars: Dict[str, Any]
+        self, web_url: str, session_id: str, rule: ClickActionRule, state_vars: Dict[str, Any]
     ) -> Dict[str, Any]:
         slot = await self._get_or_create_slot(session_id)
         page = slot.page
@@ -448,15 +448,32 @@ class PlaywrightBrowserSession(BrowserSessionPort):
             else None
         )
         expected_method = rule.method.upper() if rule.method else None
+        expect_http = bool(rendered_pattern or expected_method)
+
+        if rule.hover_first:
+            await target_locator.hover()
+
+        if not expect_http:
+            await target_locator.click()
+            return {
+                "clicked": True,
+                "matched_response": None,
+                "url": None,
+                "status": None,
+                "ok": True,
+                "body": None,
+            }
 
         def _predicate(resp: Response) -> bool:
             if expected_method and resp.request.method.upper() != expected_method:
                 return False
             if not rendered_pattern:
                 return True
-            if rendered_pattern.startswith("^") or ".*" in rendered_pattern:
-                return re.search(rendered_pattern, resp.url) is not None
-            return rendered_pattern in resp.url
+
+            matcher = CompiledUrlMatcher([rendered_pattern])
+            url = resp.url.replace(web_url,"")
+            return matcher.match(url)
+
 
         async with page.expect_response(_predicate, timeout=rule.timeout_ms) as resp_info:
             await target_locator.click()
@@ -473,6 +490,7 @@ class PlaywrightBrowserSession(BrowserSessionPort):
 
         return {
             "clicked": True,
+            "matched_response": True,
             "url": response.url,
             "status": response.status,
             "ok": response.ok,

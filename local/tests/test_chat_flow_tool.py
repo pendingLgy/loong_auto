@@ -5,13 +5,18 @@ import json
 from pathlib import Path
 from typing import Any, Dict
 
+import pytest
+import pytest_asyncio
+
 from loong_contracts.utils.uuid_util import uuid_str
 from loong_local.tools.web_auto.auto_model import FlowStatus
-from loong_local.tools.web_auto.flow_tool import FlowExecutionEngine, parse_flow_config
+from loong_local.tools.web_auto.flow_tool import FlowExecutionEngine, parse_flow_config, \
+    SessionCookieStore
 from loong_local.tools.web_auto.playwright_browser import PlaywrightBrowserSession
 
 TARGET_LS_KEYS = ["loong.web.auth","loong.web.server-config"]
 tmp_path  = Path(f"F:\\workspace\\code\\python\\loong_auto\\local\\.demo_session_cookies")
+SESSION_ID = "loong-test-xxxx"
 
 def _build_auth_flow_config(storage_dir: str):
     return parse_flow_config(
@@ -19,6 +24,7 @@ def _build_auth_flow_config(storage_dir: str):
             "flow_name": "security_token_and_login_flow",
             "version": "1.0.0",
             "description": "使用 flow_tool + PlaywrightBrowserSession 完成安全密钥校验、登录与凭证持久化",
+            "web_url": "http://127.0.0.1:5173",
             "session_persistence": {
                 "storage_dir": storage_dir,
                 "default_domain_allowlist": ["127.0.0.1"],
@@ -130,6 +136,53 @@ def _build_auth_flow_config(storage_dir: str):
     )
 
 
+@pytest_asyncio.fixture(scope="module", loop_scope="module")
+async def init_cookies_localstorage():
+
+    sid = SESSION_ID
+    storage_dir = tmp_path
+    session = PlaywrightBrowserSession(
+        headless=True,
+        channel="chromium",
+        storage_dir=str(storage_dir),
+        storage_ttl_seconds=3600,
+        atomic_write=True,
+    )
+    engine = FlowExecutionEngine(browser=session)
+    flow = _build_auth_flow_config(str(storage_dir))
+
+    try:
+        await session.start()
+
+        result = await engine.execute(
+            flow=flow,
+            session_id=sid,
+            clear_memory_on_finish=True,
+        )
+
+        assert result["status"] == FlowStatus.RETURNED_DIRECT.value
+        assert result["stopped_at_node"] == "n_do_login"
+        assert result["vars"]["test_security_resp"]["ok"] is True
+        assert result["vars"]["save_security_resp"]["ok"] is True
+        assert result["vars"]["do_login_resp"]["ok"] is True
+        assert "password" not in result["vars"]
+
+        # 校验磁盘已落盘 cookies 与 local_storage
+        cookie_file = storage_dir / sid / "cookies.json"
+        ls_file = storage_dir / sid / "local_storage.json"
+        assert cookie_file.exists()
+        assert ls_file.exists()
+
+        ls_payload: Dict[str, Any] = json.loads(ls_file.read_text(encoding="utf-8"))
+        saved_entries = ls_payload.get("origins", {}).get("http://127.0.0.1:5173", {})
+        assert set(saved_entries.keys()).issubset(set(TARGET_LS_KEYS))
+        assert "loong.web.auth" in saved_entries
+
+    finally:
+        await session.close()
+
+    return
+
 async def test_execute_security_and_login_persists_cookies_and_local_storage() -> None:
     """登录后保存 cookies.json 与指定 localStorage keys，并在新会话中恢复校验"""
     storage_dir = tmp_path
@@ -187,10 +240,211 @@ async def test_execute_security_and_login_persists_cookies_and_local_storage() -
         restored_ls = await session.dump_local_storage(restore_sid, keys=TARGET_LS_KEYS, persist=False)
         assert set(restored_ls.get("http://127.0.0.1:5173", {}).keys()).issubset({"access_token", "tenant_id"})
 
-        await asyncio.sleep(3)
-        # await session.clear_memory_session(restore_sid)
+        await asyncio.sleep(5)
+
+        await session.clear_memory_session(restore_sid)
+        await session.delete_session_storage(restore_sid)
+        await session.clear_memory_session(sid)
+        await session.delete_session_storage(sid)
     finally:
         await session.close()
+
+
+async def test_execute_chat_for_exist_cookies_localstorage(init_cookies_localstorage) -> None:
+    """复用缓存，实现聊天"""
+
+    storage_dir = tmp_path
+
+    chat_flow = parse_flow_config(
+        {
+            "flow_name": "security_token_and_login_flow",
+            "version": "1.0.0",
+            "description": "使用 flow_tool + PlaywrightBrowserSession 完成安全密钥校验、登录与凭证持久化",
+            "web_url": "http://127.0.0.1:5173",
+            "session_persistence": {
+                "storage_dir": storage_dir,
+                "default_domain_allowlist": ["127.0.0.1"],
+                "cookie_ttl_seconds": 3600,
+                "atomic_write": True,
+            },
+            "nodes": [
+                {
+                    "node_id": "n_open_and_detect_password",
+                    "node_name": "打开页面",
+                    "url": "http://127.0.0.1:5173",
+                    "continue_on_success": True,
+                    "cookies":{
+                        "load": True,
+                    },
+                    "local_storage": {
+                        "load": True,
+                        "reload_after": True
+                    }
+                },
+                {
+                    "node_id": "n_select_workspace",
+                    "node_name": "选择工作区",
+                    "click_action": {
+                        "selectors": [
+                            "button[type='button']:has-text('选择工作区')",
+                            "button[type='button']"
+                        ],
+                        "url_pattern": None,
+                        "parse_json": False,
+                        "required": True
+                    },
+                    "continue_on_success": True
+                },
+                {
+                    "node_id": "n_select_workspace_test",
+                    "node_name": "选择test工作区",
+                    "click_action": {
+                        "selectors": [
+                            "button[type='button']:has-text('test')",
+                            "button[type='button']"
+                        ],
+                        "url_pattern": None,
+                        "parse_json": False,
+                        "required": True
+                    },
+                    "continue_on_success": True
+                },
+                {
+                    "node_id": "n_select_permission",
+                    "node_name": "选择权限",
+                    "click_action": {
+                        "selectors": [
+                            "button[type='button']:has-text('仅查看')",
+                            "button[type='button']"
+                        ],
+                        "url_pattern": None,
+                        "parse_json": False,
+                        "required": True
+                    },
+                    "continue_on_success": True
+                },
+                {
+                    "node_id": "n_select_permission_edit",
+                    "node_name": "选择编辑权限",
+                    "click_action": {
+                        "selectors": [
+                            "button[type='button']:has-text('可编辑')",
+                            "button[type='button']"
+                        ],
+                        "url_pattern": None,
+                        "parse_json": False,
+                        "required": True
+                    },
+                    "continue_on_success": True
+                },
+                {
+                    "node_id": "n_select_provider",
+                    "node_name": "选择供应商",
+                    "click_action": {
+                        "selectors": [
+                            "button[type='button']:has-text('供应商/模型')",
+                            "button[type='button']"
+                        ],
+                        "url_pattern": None,
+                        "parse_json": False,
+                        "required": True
+                    },
+                    "continue_on_success": True
+                },
+                {
+                    "node_id": "n_select_provider_deepseek",
+                    "node_name": "选择模型",
+                    "hover_first": True,
+                    "click_action": {
+                        "selectors": [
+                            "button[type='button']:has-text('deepseek-flash')",
+                            "button[type='button']"
+                        ],
+                        "url_pattern": None,
+                        "parse_json": False,
+                        "required": True
+                    },
+                    "continue_on_success": True
+                },
+                {
+                    "node_id": "n_select_provider_deepseek_thinking",
+                    "node_name": "选择思考",
+                    "click_action": {
+                        "selectors": [
+                            "button[type='button']:has-text('low')",
+                            "button[type='button']"
+                        ],
+                        "url_pattern": None,
+                        "parse_json": False,
+                        "required": True
+                    },
+                    "continue_on_success": True
+                },
+                {
+                    "node_id": "n_input_prompt",
+                    "node_name": "输入提示词",
+                    "fill_rules": {
+                        "password": {
+                            "selectors": ["div[contenteditable='true']:visible", "[contenteditable='true']"],
+                            "value": "你好呀",
+                            "clear_first": True,
+                            "required": False,
+                            "secret": False,
+                        }
+                    },
+                    "continue_on_success": True
+                },
+                {
+                    "node_id": "n_submit_prompt",
+                    "node_name": "发送消息",
+                    "click_action": {
+                        "selectors": [
+                            "button[title='发送']:visible",
+                            "button[title='发送']"
+                        ],
+                        "url_pattern": "/api/cloud/session/*/message",
+                        "parse_json": False,
+                        "required": True
+                    },
+                    "sse": {
+                        "url_pattern": "/api/cloud/sse/subscribe",
+                        "wait_stream_timeout_ms": 6000,
+                        "wait_close": True,
+                        "timeout_ms": 60000,
+                        "response_var": "chat_sse",
+                    },
+                    "continue_on_success": True
+                },
+            ]
+        }
+    )
+    session = PlaywrightBrowserSession(
+        headless=False,
+        channel="chromium",
+        storage_dir=str(storage_dir),
+        storage_ttl_seconds=3600,
+        atomic_write=True,
+    )
+
+    engine = FlowExecutionEngine(browser=session)
+    sid = SESSION_ID
+
+    try:
+        await session.start()
+
+        result = await engine.execute(
+            flow=chat_flow,
+            session_id=sid,
+            clear_memory_on_finish=True,
+        )
+
+        print(f"{result}")
+        await asyncio.sleep(5)
+
+
+    finally:
+        await session.close()
+
 
 
 async def test_execute_required_selector_failed_returns_direct(tmp_path: Path) -> None:
