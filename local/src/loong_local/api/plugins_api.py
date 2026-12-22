@@ -109,7 +109,6 @@ def _read_project_directory(plugin_root: Path) -> dict[str, Any] | None:
         draft = {
             "meta": _read_json_file(draft_root / "meta.json") or {},
             "flow": _read_json_file(draft_root / "flow.draft.json") or {},
-            "canvas": _read_json_file(draft_root / "canvas.json") or {},
         }
 
         versions: dict[str, Any] = {}
@@ -205,9 +204,6 @@ async def save_plugin_data(request: Request, body: PluginDataSaveRequest) -> Bas
             flow = draft.get("flow")
             if isinstance(flow, dict):
                 write("draft/flow.draft.json", flow)
-            canvas = draft.get("canvas")
-            if isinstance(canvas, dict):
-                write("draft/canvas.json", canvas)
 
         versions = data.get("versions")
         if isinstance(versions, dict):

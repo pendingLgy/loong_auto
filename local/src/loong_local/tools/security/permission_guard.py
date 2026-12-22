@@ -34,6 +34,11 @@ DEFAULT_TOOL_PERMISSIONS: dict[str, frozenset[PathPermission]] = {
         PathPermission.WRITE,
         PathPermission.EXECUTE,
     }),
+    "web_auto_flow": frozenset({
+        PathPermission.READ,
+        PathPermission.WRITE,
+        PathPermission.EXECUTE,
+    }),
 }
 
 

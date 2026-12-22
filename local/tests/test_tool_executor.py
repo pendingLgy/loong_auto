@@ -41,6 +41,7 @@ ALL_TOOLS = [
     ("shell_command", {"command": READ_ONLY_COMMAND}, True),
     ("playwright", {"action": "open", "url": "https://example.com"}, True),
     ("api_crawler", {"action": "api", "url": "https://example.com"}, True),
+    ("web_auto_flow", {"action": "clear_session", "session_id": "test-session"}, True),
 ]
 MUTATIONS = [case for case in ALL_TOOLS if case[2]]
 

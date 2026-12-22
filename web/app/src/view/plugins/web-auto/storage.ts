@@ -1,12 +1,11 @@
-﻿import type {
-  WebAutoCanvas,
+import type {
   WebAutoFlow,
   WebAutoManifest,
   WebAutoProject,
   WebAutoRunRecord,
   WebAutoVersionSnapshot,
 } from "./types";
-import { defaultFlow, defaultProject } from "./actions";
+import { defaultCookiePolicy, defaultFailurePolicy, defaultFlow, defaultLocalStoragePolicy, defaultNode, defaultProject } from "./actions";
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -14,13 +13,33 @@ function clone<T>(value: T): T {
 
 export function normalizeWebAutoProject(project: Partial<WebAutoProject>): WebAutoProject {
   const fallback = defaultProject();
+  const nodes = (project.draft?.flow?.nodes ?? []).map((node, index) => {
+    const nodeDefaults = defaultNode(index + 1);
+    const raw = node as Partial<typeof nodeDefaults>;
+    return {
+      ...nodeDefaults,
+      ...raw,
+      on_failure: {...defaultFailurePolicy(), ...(raw.on_failure ?? {})},
+      cookies: {...defaultCookiePolicy(), ...(raw.cookies ?? {})},
+      local_storage: {...defaultLocalStoragePolicy(), ...(raw.local_storage ?? {})},
+    };
+  });
   return {
     manifest: {...fallback.manifest, ...(project.manifest ?? {})},
     current: project.current ?? null,
     draft: {
       meta: {...fallback.draft.meta, ...(project.draft?.meta ?? {})},
-      flow: project.draft?.flow ?? fallback.draft.flow,
-      canvas: project.draft?.canvas ?? fallback.draft.canvas,
+      flow: {
+        ...fallback.draft.flow,
+        ...(project.draft?.flow ?? {}),
+        speed: {...fallback.draft.flow.speed, ...(project.draft?.flow?.speed ?? {})},
+        session_persistence: {
+          ...fallback.draft.flow.session_persistence,
+          ...(project.draft?.flow?.session_persistence ?? {}),
+          default_domain_allowlist: project.draft?.flow?.session_persistence?.default_domain_allowlist ?? [],
+        },
+        nodes,
+      },
     },
     versions: project.versions ?? {},
     runs: project.runs ?? [],
@@ -31,7 +50,7 @@ export function createWebAutoProject(name = "新自动化流程"): WebAutoProjec
   const project = defaultProject();
   const id = `web-auto-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
   project.manifest = {...project.manifest, id, name, version: "1.0.0"};
-  project.draft.flow = {...defaultFlow(), alias: name};
+  project.draft.flow = {...defaultFlow(name, "1.0.0")};
   project.draft.meta.updated_at = new Date().toISOString();
   return project;
 }
@@ -45,7 +64,6 @@ export interface DraftSaveResult {
 export function saveWebAutoDraft(
   project: WebAutoProject,
   flow: WebAutoFlow,
-  canvas: WebAutoCanvas,
   expectedRevision: number,
 ): DraftSaveResult {
   if (project.draft.meta.draft_rev !== expectedRevision) {
@@ -53,7 +71,6 @@ export function saveWebAutoDraft(
   }
   const next = normalizeWebAutoProject(clone(project));
   next.draft.flow = clone(flow);
-  next.draft.canvas = clone(canvas);
   next.draft.meta = {
     ...next.draft.meta,
     draft_rev: expectedRevision + 1,

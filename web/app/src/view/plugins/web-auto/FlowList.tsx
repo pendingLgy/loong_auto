@@ -15,7 +15,7 @@ export interface FlowListProps {
 
 export function FlowList(props: FlowListProps) {
   const {t} = useLocaleContext();
-  const flowTitle = (flow: WebAutoProject) => flow.draft.flow.alias?.trim() || flow.manifest.name || flow.manifest.id;
+  const flowTitle = (flow: WebAutoProject) => flow.draft.flow.flow_name?.trim() || flow.manifest.name || flow.manifest.id;
 
   return (
     <div class="flex min-h-0 flex-1 flex-col">

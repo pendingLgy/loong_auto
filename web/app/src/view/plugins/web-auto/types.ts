@@ -1,85 +1,96 @@
-/** Web 自动化插件的声明式流程、草稿与版本类型。 */
+/** Web 自动化插件的配置模型，与 local auto_model.py 保持一致。 */
 
-export type WebAutoNodeAction =
-  | "open_page"
-  | "capture_nodes"
-  | "fill_node"
-  | "select_option"
-  | "click_node"
-  | "wait_visible"
-  | "end_flow";
+export type WebAutoFailureStrategy = "retry" | "return_direct";
 
-export type WebAutoNodeKind = "action" | "branch" | "group";
-export type FieldType = "text" | "number" | "select" | "checkbox" | "radio" | "date" | "button";
-export type OnError = "abort" | "skip" | "review";
-export type EdgeKind = "next" | "pass" | "fail";
-
-export interface WebAutoTarget {
-  ref?: string;
-  selector_priority?: string[];
-  testid?: string;
-  role?: { role: string; name?: string; exact?: boolean };
-  label?: string;
-  css?: string;
-  frame_path?: string[];
-  field_type?: FieldType;
+export interface WebAutoFieldRule {
+  selectors: string[];
+  attr: "text" | "html" | "value" | "other";
+  transform?: "trim" | "lower" | "upper" | null;
+  required: boolean;
 }
 
-export interface WebAutoDomScope {
-  prompt?: string;
-  root_selectors?: string[];
-  include_roles_or_tags?: string[];
-  exclude_selectors?: string[];
-  attribute_allowlist?: string[];
-  max_nodes?: number;
+export interface WebAutoFillRule {
+  selectors: string[];
+  value: string;
+  clear_first: boolean;
+  required: boolean;
+  secret: boolean;
 }
 
-export interface WebAutoPolicy {
+export interface WebAutoClickActionRule {
+  selectors: string[];
+  hover_first?: boolean;
+  url_pattern?: string | null;
+  method?: string | null;
   timeout_ms?: number;
-  max_retries?: number;
-  backoff_ms?: number;
-  interaction_fallback?: "native_only" | "native_then_dom";
-  on_error?: OnError;
+  parse_json?: boolean;
+  required?: boolean;
+  response_var?: string | null;
+  parent_click_selectors?: string[] | null;
 }
 
+export interface WebAutoFailurePolicy {
+  strategy: WebAutoFailureStrategy;
+  retry_count: number;
+}
+
+export interface WebAutoCookiePolicy {
+  load: boolean;
+  save: boolean;
+  domains: string[];
+  names: string[];
+  require_present: string[];
+  on_missing: "return_direct" | "hold_for_human" | "continue";
+}
+
+export interface WebAutoLocalStoragePolicy {
+  load: boolean;
+  save: boolean;
+  origins: string[];
+  keys: string[];
+  reload_after: boolean;
+}
+
+/** auto_model.FlowNodeConfig */
 export interface WebAutoNode {
-  id: string;
-  /** 节点别名；可在连线引用和画布中优先展示。 */
-  alias?: string;
-  name: string;
-  kind: WebAutoNodeKind;
-  action_id?: WebAutoNodeAction;
-  params?: Record<string, unknown>;
-  target?: WebAutoTarget;
-  dom_scope?: WebAutoDomScope;
-  save_as?: Record<string, string>;
-  policy?: WebAutoPolicy;
-  enabled?: boolean;
+  node_id: string;
+  node_name: string;
+  url?: string | null;
+  reload: boolean;
+  fill_rules?: Record<string, WebAutoFillRule> | null;
+  extract_rules?: Record<string, WebAutoFieldRule> | null;
+  click_action?: WebAutoClickActionRule | null;
+  extract_prompt?: string | null;
+  continue_on_success: boolean;
+  on_failure: WebAutoFailurePolicy;
+  cookies: WebAutoCookiePolicy;
+  local_storage: WebAutoLocalStoragePolicy;
 }
 
-export interface WebAutoEdge {
-  id: string;
-  from: string;
-  to: string;
-  when?: string;
-  kind?: EdgeKind;
+/** auto_model.FlowSpeedConfig */
+export interface WebAutoFlowSpeed {
+  speed: number;
+  action_delay_ms: number;
+  after_delay_ms: number;
 }
 
+/** auto_model.SessionPersistenceConfig */
+export interface WebAutoSessionPersistence {
+  storage_dir: string;
+  default_domain_allowlist: string[];
+  cookie_ttl_seconds: number;
+  atomic_write: boolean;
+}
+
+/** auto_model.FlowConfig */
 export interface WebAutoFlow {
-  alias?: string;
+  flow_name: string;
+  version: string;
+  description: string;
+  web_url: string;
+  session_persistence: WebAutoSessionPersistence;
+  speed: WebAutoFlowSpeed;
   nodes: WebAutoNode[];
-  edges: WebAutoEdge[];
-  cleanup?: WebAutoNode[];
-  defaults?: Record<string, unknown>;
-  inputs?: Record<string, unknown>;
-  outputs?: Record<string, unknown>;
-}
-
-export interface WebAutoCanvas {
-  viewport?: { x: number; y: number; zoom: number };
-  positions?: Record<string, { x: number; y: number }>;
-  edge_waypoints?: Record<string, unknown>;
-  collapsed_groups?: string[];
 }
 
 export interface WebAutoManifest {
@@ -90,7 +101,7 @@ export interface WebAutoManifest {
   inputs?: Record<string, unknown>;
   outputs?: Record<string, unknown>;
   risk?: "low" | "medium" | "high";
-  policy?: WebAutoPolicy;
+  policy?: Record<string, unknown>;
 }
 
 export interface ValidationIssue {
@@ -114,7 +125,6 @@ export interface WebAutoDraftMeta {
 export interface WebAutoDraftState {
   meta: WebAutoDraftMeta;
   flow: WebAutoFlow;
-  canvas: WebAutoCanvas;
 }
 
 export interface WebAutoCurrent {
@@ -133,7 +143,7 @@ export interface WebAutoRunReceipt {
   plugin_id: string;
   version: string | null;
   draft: boolean;
-  status: "success" | "failed" | "review" | "dry_run";
+  status: string;
   started_at: string;
   finished_at: string;
   outputs?: Record<string, unknown>;
@@ -144,8 +154,8 @@ export interface WebAutoRunReceipt {
 export interface WebAutoRunStep {
   step_id: string;
   node_id: string;
-  action_id: string;
-  status: "success" | "failed" | "skipped" | "needs_review";
+  action_id?: string;
+  status: string;
   started_at: string;
   finished_at: string;
   error?: string;
@@ -162,13 +172,4 @@ export interface WebAutoProject {
   draft: WebAutoDraftState;
   versions: Record<string, WebAutoVersionSnapshot>;
   runs: WebAutoRunRecord[];
-}
-
-export interface WebAutoCompiledPlan {
-  plugin_id: string;
-  alias?: string;
-  version: string | null;
-  flow_hash: string;
-  nodes: WebAutoNode[];
-  cleanup: WebAutoNode[];
 }

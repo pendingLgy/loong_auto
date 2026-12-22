@@ -1,107 +1,35 @@
 import type {
-  WebAutoDomScope,
+  WebAutoCookiePolicy,
+  WebAutoFailurePolicy,
   WebAutoFlow,
+  WebAutoFlowSpeed,
+  WebAutoLocalStoragePolicy,
   WebAutoManifest,
-  WebAutoNodeAction,
-  WebAutoPolicy,
+  WebAutoNode,
   WebAutoProject,
+  WebAutoSessionPersistence,
 } from "./types";
-
-export interface WebAutoActionDefinition {
-  id: WebAutoNodeAction;
-  label: string;
-  description: string;
-  defaultParams: Record<string, unknown>;
-  requiresTarget: boolean;
-  usesDomScope: boolean;
-  fieldType?: string;
-  terminal?: boolean;
-}
 
 export const WEB_AUTO_PLUGIN_ID = "web-auto-demo";
 
-export const DEFAULT_POLICY: WebAutoPolicy = {
-  timeout_ms: 15000,
-  max_retries: 1,
-  backoff_ms: 500,
-  interaction_fallback: "native_then_dom",
-  on_error: "abort",
-};
+export function defaultFailurePolicy(): WebAutoFailurePolicy {
+  return {strategy: "return_direct", retry_count: 0};
+}
 
-export const DEFAULT_DOM_SCOPE: WebAutoDomScope = {
-  prompt: "",
-  root_selectors: [],
-  include_roles_or_tags: [],
-  exclude_selectors: ["nav", "aside", "[aria-hidden='true']"],
-  attribute_allowlist: ["name", "aria-label", "placeholder", "data-testid"],
-  max_nodes: 30,
-};
+export function defaultCookiePolicy(): WebAutoCookiePolicy {
+  return {load: false, save: false, domains: [], names: [], require_present: [], on_missing: "return_direct"};
+}
 
-export const WEB_AUTO_ACTIONS: WebAutoActionDefinition[] = [
-  {
-    id: "open_page",
-    label: "打开页面",
-    description: "打开目标 URL，作为流程入口",
-    defaultParams: { url: "https://example.com" },
-    requiresTarget: false,
-    usesDomScope: false,
-  },
-  {
-    id: "capture_nodes",
-    label: "抓取页面控件",
-    description: "按 dom_scope 剪枝并抓取可交互节点",
-    defaultParams: {},
-    requiresTarget: false,
-    usesDomScope: true,
-  },
-  {
-    id: "fill_node",
-    label: "填写输入框",
-    description: "向目标输入框填入值",
-    defaultParams: { value: "" },
-    requiresTarget: true,
-    usesDomScope: false,
-    fieldType: "text",
-  },
-  {
-    id: "select_option",
-    label: "选择选项",
-    description: "选择下拉框或单选项",
-    defaultParams: { option: "" },
-    requiresTarget: true,
-    usesDomScope: false,
-    fieldType: "select",
-  },
-  {
-    id: "click_node",
-    label: "点击节点",
-    description: "点击目标按钮或链接",
-    defaultParams: {},
-    requiresTarget: true,
-    usesDomScope: false,
-    fieldType: "button",
-  },
-  {
-    id: "wait_visible",
-    label: "等待可见",
-    description: "等待目标节点进入可见状态",
-    defaultParams: {},
-    requiresTarget: true,
-    usesDomScope: false,
-  },
-  {
-    id: "end_flow",
-    label: "终止流程",
-    description: "结束当前流程，不再执行后续节点",
-    defaultParams: {status: "success"},
-    requiresTarget: false,
-    usesDomScope: false,
-    terminal: true,
-  },
-];
+export function defaultLocalStoragePolicy(): WebAutoLocalStoragePolicy {
+  return {load: false, save: false, origins: [], keys: [], reload_after: false};
+}
 
-export function actionDefinition(actionId: string | undefined): WebAutoActionDefinition | undefined {
-  return WEB_AUTO_ACTIONS.find((action) => action.id === actionId);
+export function defaultFlowSpeed(): WebAutoFlowSpeed {
+  return {speed: 1.0, action_delay_ms: 1000, after_delay_ms: 1000};
+}
+
+export function defaultSessionPersistence(): WebAutoSessionPersistence {
+  return {storage_dir: "./session_cookies", default_domain_allowlist: [], cookie_ttl_seconds: 3600, atomic_write: true};
 }
 
 export function defaultManifest(): WebAutoManifest {
@@ -109,31 +37,22 @@ export function defaultManifest(): WebAutoManifest {
     id: WEB_AUTO_PLUGIN_ID,
     name: "Web 自动化流程",
     version: "1.0.0",
-    description: "声明式页面流程编排示例",
+    description: "",
     inputs: {},
     outputs: {},
     risk: "medium",
-    policy: { ...DEFAULT_POLICY },
   };
 }
 
-export function defaultFlow(): WebAutoFlow {
+export function defaultFlow(name = "Web 自动化流程", version = "1.0.0"): WebAutoFlow {
   return {
+    flow_name: name,
+    version,
+    description: "",
+    web_url: "",
+    session_persistence: defaultSessionPersistence(),
+    speed: defaultFlowSpeed(),
     nodes: [],
-    edges: [],
-    cleanup: [],
-    defaults: {},
-    inputs: {},
-    outputs: {},
-  };
-}
-
-export function defaultCanvas(): { viewport: { x: number; y: number; zoom: number }; positions: Record<string, { x: number; y: number }>; edge_waypoints: Record<string, unknown>; collapsed_groups: string[] } {
-  return {
-    viewport: { x: 0, y: 0, zoom: 1 },
-    positions: {},
-    edge_waypoints: {},
-    collapsed_groups: [],
   };
 }
 
@@ -144,26 +63,34 @@ export function defaultProject(): WebAutoProject {
     manifest,
     current: null,
     draft: {
-      meta: { draft_rev: 0, base_version: null, updated_at: now, last_validation: null },
-      flow: defaultFlow(),
-      canvas: defaultCanvas(),
+      meta: {draft_rev: 0, base_version: null, updated_at: now, last_validation: null},
+      flow: defaultFlow(manifest.name, manifest.version),
     },
     versions: {},
     runs: [],
   };
 }
 
-export function nextNodeId(flow: WebAutoFlow, actionId: string): string {
-  const base = `n_${actionId}`;
-  let index = 1;
-  const existing = new Set(flow.nodes.map((node) => node.id));
-  while (existing.has(`${base}_${index}`)) index += 1;
-  return `${base}_${index}`;
+export function nextNodeId(flow: WebAutoFlow): string {
+  const existing = new Set(flow.nodes.map((node) => node.node_id));
+  let index = flow.nodes.length + 1;
+  while (existing.has(`n_node_${index}`)) index += 1;
+  return `n_node_${index}`;
 }
 
-export function nextEdgeId(flow: WebAutoFlow): string {
-  const existing = new Set(flow.edges.map((edge) => edge.id));
-  let index = 1;
-  while (existing.has(`edge_${index}`)) index += 1;
-  return `edge_${index}`;
+export function defaultNode(index: number): WebAutoNode {
+  return {
+    node_id: `n_node_${index}`,
+    node_name: `节点 ${index}`,
+    url: "",
+    reload: false,
+    fill_rules: {},
+    extract_rules: {},
+    click_action: null,
+    extract_prompt: "",
+    continue_on_success: true,
+    on_failure: defaultFailurePolicy(),
+    cookies: defaultCookiePolicy(),
+    local_storage: defaultLocalStoragePolicy(),
+  };
 }
