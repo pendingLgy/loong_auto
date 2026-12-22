@@ -10,6 +10,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set
+from weakref import WeakSet
 
 from playwright.async_api import (
     Browser,
@@ -28,6 +29,15 @@ from loong_local.tools.web_auto.auto_model import (
     FieldRule,
     FillRule,
 )
+from loong_local.tools.web_auto.challege_guard.integration import (
+    HumanChallengeDetectedError,
+    PlaywrightChallengeMonitor,
+)
+from loong_local.tools.web_auto.challege_guard.plugins.amazon_checkpoint import (
+    AmazonCheckpointPlugin,
+)
+from loong_local.tools.web_auto.challege_guard.plugins.common_waf import CommonWafDetectorPlugin
+from loong_local.tools.web_auto.challege_guard.registry import ChallengeDetectorRegistry
 
 
 class _StrictVarDict(dict):
@@ -40,6 +50,13 @@ class BrowserSlot:
     session_id: str
     context: BrowserContext
     page: Page
+
+
+def _build_default_challenge_registry() -> ChallengeDetectorRegistry:
+    return ChallengeDetectorRegistry([
+        AmazonCheckpointPlugin(),
+        CommonWafDetectorPlugin(),
+    ])
 
 
 class PlaywrightBrowserSession(BrowserSessionPort):
@@ -55,6 +72,8 @@ class PlaywrightBrowserSession(BrowserSessionPort):
         storage_dir: Optional[str] = None,
         storage_ttl_seconds: int = 3600,
         atomic_write: bool = True,
+        challenge_registry: Optional[ChallengeDetectorRegistry] = None,
+        challenge_threshold: int = 60,
     ) -> None:
         self._headless = headless
         self._channel = channel
@@ -70,6 +89,51 @@ class PlaywrightBrowserSession(BrowserSessionPort):
         self._init_lock = asyncio.Lock()
         self._storage_locks: Dict[str, asyncio.Lock] = {}
 
+        self._challenge_registry: ChallengeDetectorRegistry = (
+            challenge_registry or _build_default_challenge_registry()
+        )
+        self._challenge_threshold: int = challenge_threshold
+        self._slot_monitors: Dict[str, PlaywrightChallengeMonitor] = {}
+        self._bound_pages: WeakSet[Page] = WeakSet()
+
+    def _get_or_create_monitor(self, session_id: str, slot: BrowserSlot) -> PlaywrightChallengeMonitor:
+        monitor = self._slot_monitors.get(session_id)
+        if monitor is None:
+            monitor = PlaywrightChallengeMonitor(self._challenge_registry)
+            self._slot_monitors[session_id] = monitor
+        if slot.page not in self._bound_pages:
+            monitor.bind(slot.page)
+            self._bound_pages.add(slot.page)
+        return monitor
+
+    async def check_challenge(
+        self, session_id: str, *, threshold: Optional[int] = None
+    ) -> Any:
+        slot = self._slots.get(session_id)
+        if slot is None:
+            return None
+        monitor = self._get_or_create_monitor(session_id, slot)
+        return await monitor.check(
+            slot.page,
+            threshold=threshold if threshold is not None else self._challenge_threshold,
+        )
+
+    def clear_challenge_signals(self, session_id: Optional[str] = None) -> None:
+        if session_id is None:
+            for monitor in self._slot_monitors.values():
+                monitor.clear()
+            return
+        monitor = self._slot_monitors.get(session_id)
+        if monitor is not None:
+            monitor.clear()
+
+    async def _guard_challenge(
+        self, session_id: str, stage: str, *, threshold: Optional[int] = None
+    ) -> None:
+        result = await self.check_challenge(session_id, threshold=threshold)
+        if result is not None and result.detected:
+            raise HumanChallengeDetectedError(f"{session_id}:{stage}", result)
+
     async def start(self) -> None:
         async with self._init_lock:
             if self._browser is not None:
@@ -84,6 +148,9 @@ class PlaywrightBrowserSession(BrowserSessionPort):
         for slot in list(self._slots.values()):
             await slot.context.close()
         self._slots.clear()
+        for monitor in self._slot_monitors.values():
+            monitor.clear()
+        self._slot_monitors.clear()
         if self._browser is not None:
             await self._browser.close()
             self._browser = None
@@ -103,6 +170,7 @@ class PlaywrightBrowserSession(BrowserSessionPort):
             page = await context.new_page()
             slot = BrowserSlot(session_id=session_id, context=context, page=page)
             self._slots[session_id] = slot
+        self._get_or_create_monitor(session_id, slot)
         return slot
 
     def _storage_lock(self, session_id: str) -> asyncio.Lock:
@@ -117,8 +185,10 @@ class PlaywrightBrowserSession(BrowserSessionPort):
 
     async def navigate(self, session_id: str, url: str) -> None:
         slot = await self._get_or_create_slot(session_id)
+        await self._guard_challenge(session_id, "navigate:pre")
         if slot.page.url != url:
             await slot.page.goto(url, wait_until="domcontentloaded")
+        await self._guard_challenge(session_id, "navigate:post")
 
     async def load_cookies(self, session_id: str, cookies: List[CookieRecord]) -> None:
         if not cookies:
@@ -253,7 +323,6 @@ class PlaywrightBrowserSession(BrowserSessionPort):
             filtered,
         )
 
-
     async def save_local_storage_to_disk(
         self,
         session_id: str,
@@ -362,6 +431,7 @@ class PlaywrightBrowserSession(BrowserSessionPort):
         self, session_id: str, rules: Dict[str, FieldRule], state_vars: Dict[str, Any]
     ) -> Dict[str, Any]:
         slot = await self._get_or_create_slot(session_id)
+        await self._guard_challenge(session_id, "extract_by_rules:pre")
         page = slot.page
         result: Dict[str, Any] = {}
 
@@ -383,16 +453,19 @@ class PlaywrightBrowserSession(BrowserSessionPort):
                     break
 
             if matched_value is None and rule.required:
+                await self._guard_challenge(session_id, "extract_by_rules:on_error")
                 raise RuntimeError(f"rule_extract_failed:{field_name}:selectors={rule.selectors}")
 
             result[field_name] = self._apply_transform(matched_value, rule.transform)
 
+        await self._guard_challenge(session_id, "extract_by_rules:post")
         return result
 
     async def fill_by_rules(
         self, session_id: str, rules: Dict[str, FillRule], state_vars: Dict[str, Any]
     ) -> Dict[str, Any]:
         slot = await self._get_or_create_slot(session_id)
+        await self._guard_challenge(session_id, "fill_by_rules:pre")
         page = slot.page
         summary: Dict[str, Any] = {}
 
@@ -412,6 +485,7 @@ class PlaywrightBrowserSession(BrowserSessionPort):
 
             if not matched:
                 if rule.required:
+                    await self._guard_challenge(session_id, "fill_by_rules:on_error")
                     raise RuntimeError(f"rule_fill_failed:{field_name}:selectors={rule.selectors}")
                 summary[field_name] = {"filled": False, "secret": rule.secret}
                 continue
@@ -422,12 +496,14 @@ class PlaywrightBrowserSession(BrowserSessionPort):
                 "value": "***" if rule.secret else rendered_value,
             }
 
+        await self._guard_challenge(session_id, "fill_by_rules:post")
         return summary
 
     async def click_and_expect_response(
         self, web_url: str, session_id: str, rule: ClickActionRule, state_vars: Dict[str, Any]
     ) -> Dict[str, Any]:
         slot = await self._get_or_create_slot(session_id)
+        await self._guard_challenge(session_id, "click_and_expect_response:pre")
         page = slot.page
 
         if rule.parent_click_selectors:
@@ -445,6 +521,7 @@ class PlaywrightBrowserSession(BrowserSessionPort):
 
         if target_locator is None:
             if rule.required:
+                await self._guard_challenge(session_id, "click_and_expect_response:on_error")
                 raise RuntimeError(f"rule_click_failed:selectors={rule}")
             return {"clicked": False, "matched_response": None}
 
@@ -461,6 +538,7 @@ class PlaywrightBrowserSession(BrowserSessionPort):
 
         if not expect_http:
             await target_locator.click()
+            await self._guard_challenge(session_id, "click_and_expect_response:post")
             return {
                 "clicked": True,
                 "matched_response": None,
@@ -477,14 +555,20 @@ class PlaywrightBrowserSession(BrowserSessionPort):
                 return True
 
             matcher = CompiledUrlMatcher([rendered_pattern])
-            url = resp.url.replace(web_url,"")
+            url = resp.url.replace(web_url, "")
             return matcher.match(url)
 
+        try:
+            async with page.expect_response(_predicate, timeout=rule.timeout_ms) as resp_info:
+                await target_locator.click()
 
-        async with page.expect_response(_predicate, timeout=rule.timeout_ms) as resp_info:
-            await target_locator.click()
+            response = await resp_info.value
+        except HumanChallengeDetectedError:
+            raise
+        except Exception:
+            await self._guard_challenge(session_id, "click_and_expect_response:on_error")
+            raise
 
-        response = await resp_info.value
         raw_text = await response.text()
 
         parsed_body: Any = raw_text
@@ -494,6 +578,7 @@ class PlaywrightBrowserSession(BrowserSessionPort):
             except json.JSONDecodeError:
                 parsed_body = raw_text
 
+        await self._guard_challenge(session_id, "click_and_expect_response:post")
         return {
             "clicked": True,
             "matched_response": True,
@@ -506,6 +591,9 @@ class PlaywrightBrowserSession(BrowserSessionPort):
     async def clear_memory_session(self, session_id: str) -> None:
         self._slots.pop(session_id, None)
         self._storage_locks.pop(session_id, None)
+        monitor = self._slot_monitors.pop(session_id, None)
+        if monitor is not None:
+            monitor.clear()
 
     def _session_storage_dir(self, session_id: str) -> Optional[Path]:
         if self._storage_dir is None:

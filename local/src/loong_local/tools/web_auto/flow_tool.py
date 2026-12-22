@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 import os
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set
 
@@ -26,6 +28,9 @@ from loong_local.tools.web_auto.auto_model import (
     FlowStatus,
     LocalStoragePolicy,
     SessionPersistenceConfig,
+)
+from loong_local.tools.web_auto.challege_guard.integration import (
+    HumanChallengeDetectedError,
 )
 
 
@@ -422,6 +427,62 @@ class FlowExecutionEngine:
         factor = speed if speed > 0 else 1.0
         return (base_ms / 1000.0) / factor
 
+    async def _capture_challenge_screenshot(
+        self,
+        session_id: str,
+        node_id: str,
+        *,
+        output_dir: str = "./challenge_screenshots",
+        include_base64: bool = True,
+        full_page: bool = False,
+    ) -> Dict[str, Any]:
+        raw = getattr(self._browser, "raw_session", self._browser)
+        slots = getattr(raw, "_slots", None)
+        slot = slots.get(session_id) if isinstance(slots, dict) else None
+        page = getattr(slot, "page", None) if slot is not None else None
+        if page is None:
+            return {
+                "path": None,
+                "mime_type": "image/png",
+                "base64": None,
+                "error": "slot_page_unavailable",
+            }
+        try:
+            out_dir = Path(output_dir)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
+            safe_sid = session_id.replace(":", "_").replace("/", "_")
+            safe_node = node_id.replace(":", "_").replace("/", "_")
+            file_path = out_dir / f"{safe_sid}_{safe_node}_{ts}.png"
+
+            # 等一到两帧合成提交，避免刚跳转/reload 时截到空白缓冲
+            try:
+                await page.wait_for_load_state("domcontentloaded", timeout=3000)
+                await page.evaluate(
+                    "() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))"
+                )
+            except Exception:
+                pass
+
+            raw_bytes: bytes = await page.screenshot(
+                path=str(file_path),
+                full_page=full_page,
+                animations="disabled",
+            )
+            return {
+                "path": str(file_path),
+                "mime_type": "image/png",
+                "base64": base64.b64encode(raw_bytes).decode("ascii") if include_base64 else None,
+                "error": None,
+            }
+        except Exception as exc:
+            return {
+                "path": None,
+                "mime_type": "image/png",
+                "base64": None,
+                "error": f"screenshot_failed:{exc}",
+            }
+
     async def clear_session_memory(
         self,
         session_id: str,
@@ -478,6 +539,8 @@ class FlowExecutionEngine:
         *,
         clear_memory_on_finish: bool = True,
         purge_persisted_cookies: bool = False,
+        challenge_screenshot_dir: str = "./challenge_screenshots",
+        include_challenge_screenshot_base64: bool = True,
     ) -> Dict[str, Any]:
         store = self._session_stores.get(session_id)
         if store is None:
@@ -498,9 +561,14 @@ class FlowExecutionEngine:
                 session_id=session_id,
                 initial_vars=initial_vars,
                 resume=resume,
+                challenge_screenshot_dir=challenge_screenshot_dir,
+                include_challenge_screenshot_base64=include_challenge_screenshot_base64,
             )
 
-        if clear_memory_on_finish and result.get("status") != FlowStatus.AWAITING_AGENT.value:
+        if clear_memory_on_finish and result.get("status") not in (
+            FlowStatus.AWAITING_AGENT.value,
+            "challenge_blocked",
+        ):
             result["memory_cleanup"] = await self.clear_session_memory(
                 session_id,
                 purge_persisted_cookies=purge_persisted_cookies,
@@ -516,6 +584,9 @@ class FlowExecutionEngine:
         session_id: str,
         initial_vars: Optional[Dict[str, Any]] = None,
         resume: Optional[AgentResumePayload] = None,
+        *,
+        challenge_screenshot_dir: str = "./challenge_screenshots",
+        include_challenge_screenshot_base64: bool = True,
     ) -> Dict[str, Any]:
         if resume is not None:
             ckpt = self._checkpoints.pop(resume.resume_token, None)
@@ -700,6 +771,45 @@ class FlowExecutionEngine:
                         return outcome
                     break
 
+                except HumanChallengeDetectedError as exc:
+                    logger.warning(f"human_challenge_detected: {exc}")
+                    screenshot = await self._capture_challenge_screenshot(
+                        session_id=session_id,
+                        node_id=node.node_id,
+                        output_dir=challenge_screenshot_dir,
+                        include_base64=include_challenge_screenshot_base64,
+                    )
+                    challenge_info = {
+                        "url": exc.result.url,
+                        "provider": exc.result.provider,
+                        "score": exc.result.score,
+                        "threshold": exc.result.threshold,
+                        "reasons": list(exc.result.reasons),
+                    }
+                    history.append(
+                        {
+                            "node_id": node.node_id,
+                            "node_name": node.node_name,
+                            "attempt": attempt,
+                            "error": str(exc),
+                            "strategy": "challenge_blocked",
+                            "challenge": challenge_info,
+                            "screenshot_path": screenshot.get("path"),
+                        }
+                    )
+                    return {
+                        "status": "challenge_blocked",
+                        "flow_name": flow.flow_name,
+                        "version": flow.version,
+                        "session_id": session_id,
+                        "stopped_at_node": node.node_id,
+                        "error": str(exc),
+                        "challenge": challenge_info,
+                        "screenshot": screenshot,
+                        "vars": state_vars,
+                        "history": history,
+                    }
+
                 except Exception as exc:
                     logger.exception(str(exc), exc_info=exc)
 
@@ -811,4 +921,3 @@ class FlowExecutionEngine:
                 "history": history,
             }
         return None
-
