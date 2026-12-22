@@ -439,6 +439,187 @@ async def test_execute_chat_for_exist_cookies_localstorage(init_cookies_localsto
     finally:
         await session.close()
 
+async def test_execute_create_workspace(init_cookies_localstorage) -> None:
+    """复用缓存，实现聊天"""
+
+    storage_dir = tmp_path
+
+    chat_flow = parse_flow_config(
+        {
+            "flow_name": "create_workspace_flow",
+            "version": "1.0.0",
+            "description": "创建工作区、选择目录、手动修改工作区路径并提交保存",
+            "web_url": "http://127.0.0.1:5173",
+            "session_persistence": {
+                "storage_dir": storage_dir,
+                "default_domain_allowlist": ["127.0.0.1"],
+                "cookie_ttl_seconds": 3600,
+                "atomic_write": True,
+            },
+            "nodes": [
+                {
+                    "node_id": "n_open_and_detect_password",
+                    "node_name": "打开页面",
+                    "url": "http://127.0.0.1:5173",
+                    "continue_on_success": True,
+                    "cookies": {
+                        "load": True,
+                    },
+                    "local_storage": {
+                        "load": True,
+                        "reload_after": True
+                    }
+                },
+                {
+                    "node_id": "open_create_workspace",
+                    "node_name": "点击新建工作区按钮",
+                    "click_action": {
+                        "selectors": [
+                            "button[aria-label='新建工作区']",
+                            "button[title='新建工作区']",
+                        ],
+                        "required": True,
+                        "timeout_ms": 10000,
+                    },
+                    "continue_on_success": True,
+                },
+                {
+                    "node_id": "fill_workspace_name",
+                    "node_name": "输入工作区名称",
+                    "fill_rules": {
+                        "workspace_name": {
+                            "selectors": [
+                                "#workspace-name",
+                                "input[placeholder='输入工作区名称']",
+                            ],
+                            "value": "xxxx",
+                            "clear_first": True,
+                            "required": True,
+                            "timeout_ms": 10000,
+                        }
+                    },
+                    "continue_on_success": True,
+                },
+                {
+                    "node_id": "open_workspace_picker",
+                    "node_name": "点击选择工作区",
+                    "click_action": {
+                        "selectors": [
+                            "div.flex.items-start.justify-between.gap-3 > button[type='button']:has-text('选择工作区')",
+                            "button:text-is('选择工作区')",
+                        ],
+                        "required": True,
+                        "timeout_ms": 10000,
+                    },
+                    "continue_on_success": True,
+                },
+                {
+                    "node_id": "select_drive_h",
+                    "node_name": "选择H盘",
+                    "click_action": {
+                        "selectors": [
+                            "button:has-text('H:\\\\')",
+                        ],
+                        "required": True,
+                        "timeout_ms": 10000,
+                    },
+                    "continue_on_success": True,
+                },
+                {
+                    "node_id": "confirm_current_dir",
+                    "node_name": "确认工作目录",
+                    "click_action": {
+                        "selectors": [
+                            "button:has-text('选择当前目录')",
+                        ],
+                        "required": True,
+                        "timeout_ms": 10000,
+                    },
+                    "continue_on_success": True,
+                },
+                {
+                    "node_id": "trigger_edit_workspace_path",
+                    "node_name": "触发编辑工作目录",
+                    "click_action": {
+                        "selectors": [
+                            "[role='dialog'] button:text-is('编辑')",
+                            "div[role='dialog'] button:has-text('编辑')",
+                        ],
+                        "required": True,
+                        "timeout_ms": 10000,
+                    },
+                    "continue_on_success": True,
+                },
+                {
+                    "node_id": "edit_workspace_path",
+                    "node_name": "修改工作目录",
+                    "fill_rules": {
+                        "workspace_path": {
+                            "selectors": [
+                                "input[aria-label='工作区路径']",
+                            ],
+                            "value": r"C:\Users\loong\Desktop\web_auto",
+                            "clear_first": True,
+                            "required": True,
+                            "timeout_ms": 10000,
+                        }
+                    },
+                    "continue_on_success": True,
+                },
+                {
+                    "node_id": "save_workspace_path",
+                    "node_name": "保存工作目录修改",
+                    "click_action": {
+                        "selectors": [
+                            "input[aria-label='工作区路径'] ~ div button:text-is('保存')",
+                            "div:has(> input[aria-label='工作区路径']) button:text-is('保存')",
+                        ],
+                        "required": True,
+                        "timeout_ms": 10000,
+                    },
+                    "continue_on_success": True,
+                },
+                {
+                    "node_id": "submit_workspace",
+                    "node_name": "提交保存工作区",
+                    "click_action": {
+                        "selectors": [
+                            "footer button:text-is('保存')",
+                        ],
+                        "required": True,
+                        "timeout_ms": 10000,
+                    },
+                    "continue_on_success": True,
+                },
+            ],
+        }
+    )
+    session = PlaywrightBrowserSession(
+        headless=False,
+        channel="chromium",
+        storage_dir=str(storage_dir),
+        storage_ttl_seconds=3600,
+        atomic_write=True,
+    )
+
+    engine = FlowExecutionEngine(browser=session)
+    sid = SESSION_ID
+
+    try:
+        await session.start()
+
+        result = await engine.execute(
+            flow=chat_flow,
+            session_id=sid,
+            clear_memory_on_finish=True,
+        )
+
+        print(f"{result}")
+        await asyncio.sleep(5)
+
+    finally:
+        await session.close()
+
 
 
 async def test_execute_required_selector_failed_returns_direct(tmp_path: Path) -> None:
