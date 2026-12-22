@@ -12,6 +12,7 @@ from loong_contracts.request.login import (
 )
 from loong_contracts.request.message import AddMessageRequest
 from loong_contracts.request.session import CreateSessionRequest, UpdateSessionRequest
+from loong_contracts.request.tool_execution import UpdateToolExecutionRequest
 from loong_contracts.request.working_directory import (
     CreateWorkingDirectoryRequest,
     UpdateWorkingDirectoryRequest,
@@ -21,6 +22,7 @@ from loong_contracts.response.login import LoginResponse, UserInfoResponse
 from loong_contracts.response.message import RawMessageResponse
 from loong_contracts.response.session import SessionSimpleResponse
 from loong_contracts.response.supplier import SupplierResponse
+from loong_contracts.response.tool_execution import ToolExecutionResponse
 from loong_contracts.response.workspace import WorkspaceResponse
 from pydantic import BaseModel, SecretStr, TypeAdapter
 
@@ -55,6 +57,7 @@ class CloudClient:
         self.workspaces = WorkspacesAPI(self, prefix)
         self.sessions = SessionsAPI(self, prefix)
         self.supplier = SupplierAPI(self, prefix)
+        self.tool_executions = ToolExecutionsAPI(self, prefix)
         self.prefix = prefix
 
     def build_token(self, token: str):
@@ -256,3 +259,17 @@ class SupplierAPI:
     async def get(self) -> BaseResponse[SupplierResponse]:
         """获取按 view 过滤后的模型供应商目录。"""
         return await self.client.request("GET", f"{self.prefix}/api/supplier", BaseResponse[SupplierResponse])
+
+
+class ToolExecutionsAPI:
+    def __init__(self, client, prefix: str = ""):
+        self.client: CloudClient = client
+        self.prefix = prefix
+
+    async def update(self, execution_id: int, body: UpdateToolExecutionRequest) -> BaseResponse[ToolExecutionResponse]:
+        return await self.client.request(
+            "PUT",
+            f"{self.prefix}/api/tool-executions/{execution_id}",
+            BaseResponse[ToolExecutionResponse],
+            body=body,
+        )

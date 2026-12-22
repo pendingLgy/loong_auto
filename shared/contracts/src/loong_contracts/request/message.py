@@ -14,10 +14,10 @@ class LLMParamRequest(BaseModel):
 
 
 class AddMessageRequest(BaseModel):
-    tenant_id: BigIntId | None = None
-    user_id: BigIntId | None
-    workspace_id: BigIntId | None
-    session_id: str | None
+    tenant_id: BigIntId
+    user_id: BigIntId
+    workspace_id: BigIntId
+    session_id: str
     session_title: str | None = None
     llm: LLMParamRequest | None = None
     tools: list[ToolDefinition] | None = None

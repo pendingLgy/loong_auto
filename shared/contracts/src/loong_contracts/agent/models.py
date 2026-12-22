@@ -8,6 +8,7 @@ from loong_contracts.common.llm_message_constant import (
     GlobalMessageRole,
     GlobalMessageStatus,
 )
+from loong_contracts.common.tool_constant import ToolApprovalStatus, ToolRunStatus
 from loong_contracts.utils.datetime_util import utcnow
 
 ToolLocation = Literal["local", "remote"]
@@ -40,6 +41,14 @@ class Message(BaseModel):
     content: str = ""
     tool_calls: list[ToolCall] | None = Field(default=None)
     tool_call_id: str | None = None
+    approval_status: ToolApprovalStatus | None = Field(
+        default=None,
+        description="工具审核状态",
+    )
+    run_status: ToolRunStatus | None = Field(
+        default=None,
+        description="工具执行状态",
+    )
 
 
 class ToolDetail(BaseModel):

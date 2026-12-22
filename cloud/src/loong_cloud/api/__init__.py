@@ -9,6 +9,7 @@ from loong_cloud.api.message_api import router as message_router
 from loong_cloud.api.session_api import router as session_router
 from loong_cloud.api.status_api import router as status_router
 from loong_cloud.api.supplier_api import router as supplier_router
+from loong_cloud.api.tool_execution_api import router as tool_execution_router
 from loong_cloud.api.workspace_api import router as workspace_router
 
 router = APIRouter(prefix="/api")
@@ -20,3 +21,4 @@ router.include_router(chat_complete_router)
 router.include_router(events_router)
 router.include_router(workspace_router)
 router.include_router(session_router)
+router.include_router(tool_execution_router)
