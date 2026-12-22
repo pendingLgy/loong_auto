@@ -5,7 +5,7 @@ import {type LayoutSettings, readLayout, saveLayout,} from "../store/layout";
 import {createSimpleContext} from "./ContextHelper";
 
 const MIN_LEFT_WIDTH = 200;
-const MIN_CENTER_WIDTH = 480;
+const MIN_CENTER_WIDTH = 720;
 const MIN_RIGHT_WIDTH = 240;
 
 export type ResizeSide = "left" | "right";
