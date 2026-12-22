@@ -500,7 +500,7 @@ export function ChatPanel(props: ChatPanelProps) {
     <>
       <Show when={rows()}>
         <div
-          class="h-full overflow-y-auto pt-4"
+          class="h-full overflow-y-auto pt-4 pr-4 pl-4"
           onScroll={handlerScroll}
           ref={bindScrollElement}
           onWheel={handleUserScrollInterrupt}
