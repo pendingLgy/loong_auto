@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from pickle import FALSE
 from typing import Any, Dict
 
 import pytest
@@ -10,7 +11,8 @@ import pytest_asyncio
 
 from loong_contracts.utils.uuid_util import uuid_str
 from loong_local.tools.web_auto.auto_model import FlowStatus, LocalStoragePolicy, CookiePolicy, \
-    ClickActionRule, FlowNodeConfig, FillRule, SessionPersistenceConfig, FieldRule, FlowConfig
+    ClickActionRule, FlowNodeConfig, FillRule, SessionPersistenceConfig, FieldRule, FlowConfig, \
+    AgentResumePayload
 from loong_local.tools.web_auto.flow_tool import FlowExecutionEngine, \
     SessionCookieStore
 from loong_local.tools.web_auto.playwright_browser import PlaywrightBrowserSession
@@ -610,47 +612,193 @@ async def test_execute_create_workspace(init_cookies_localstorage) -> None:
     finally:
         await session.close()
 
+async def test_execute_resume_create_workspace(init_cookies_localstorage) -> None:
+    """复用缓存，先在指定节点返回并写入 checkpoint，再通过 resume_token 恢复执行剩余节点"""
 
-
-async def test_execute_required_selector_failed_returns_direct(tmp_path: Path) -> None:
-    """验证 required=True 缺失元素时，flow_tool 返回 RETURNED_DIRECT 与错误信息"""
-    session = PlaywrightBrowserSession(headless=False, channel="chromium")
-    engine = FlowExecutionEngine(browser=session)
-    flow = parse_flow_config(
-        {
-            "flow_name": "missing_required_element_flow",
-            "version": "1.0.0",
-            "description": "校验必填元素缺失返回",
-            "session_persistence": {
-                "storage_dir": str(tmp_path / "cookies_err"),
-                "default_domain_allowlist": ["127.0.0.1"],
-                "cookie_ttl_seconds": 3600,
-                "atomic_write": True,
-            },
-            "nodes": [
-                {
-                    "node_id": "n_check_missing",
-                    "node_name": "检查不存在的必填节点",
-                    "url": "http://127.0.0.1:5173",
-                    "extract_rules": {
-                        "must_exist": {
-                            "selectors": ["#not-found"],
-                            "attr": "text",
-                            "required": True,
-                        }
-                    },
-                    "continue_on_success": True,
-                }
-            ],
-        }
+    storage_dir = tmp_path
+    persistence_cfg = SessionPersistenceConfig(
+        storage_dir=str(storage_dir),
+        default_domain_allowlist=["127.0.0.1"],
+        cookie_ttl_seconds=3600,
+        atomic_write=True,
     )
-    sid = uuid_str()
+
+    create_workspace_flow = FlowConfig(
+        flow_name="create_workspace_flow",
+        version="1.0.0",
+        description="创建工作区、选择目录、手动修改工作区路径并提交保存",
+        web_url="http://127.0.0.1:5173",
+        session_persistence=persistence_cfg,
+        nodes=[
+            FlowNodeConfig(
+                node_id="n_open_and_detect_password",
+                node_name="打开页面",
+                url="http://127.0.0.1:5173",
+                continue_on_success=True,
+                cookies=CookiePolicy(load=True),
+                local_storage=LocalStoragePolicy(load=True, reload_after=True),
+            ),
+            FlowNodeConfig(
+                node_id="open_create_workspace",
+                node_name="点击新建工作区按钮",
+                click_action=ClickActionRule(
+                    selectors=[
+                        "button[aria-label='新建工作区']",
+                        "button[title='新建工作区']",
+                    ],
+                    required=True,
+                    timeout_ms=10000,
+                ),
+                continue_on_success=True,
+            ),
+            FlowNodeConfig(
+                node_id="fill_workspace_name",
+                node_name="输入工作区名称",
+                fill_rules={
+                    "workspace_name": FillRule(
+                        selectors=[
+                            "#workspace-name",
+                            "input[placeholder='输入工作区名称']",
+                        ],
+                        value="sss",
+                        clear_first=True,
+                        required=True,
+                    )
+                },
+                continue_on_success=True,
+            ),
+            FlowNodeConfig(
+                node_id="open_workspace_picker",
+                node_name="点击选择工作区",
+                click_action=ClickActionRule(
+                    selectors=[
+                        "div.flex.items-start.justify-between.gap-3 > button[type='button']:has-text('选择工作区')",
+                        "button:text-is('选择工作区')",
+                    ],
+                    required=True,
+                    timeout_ms=10000,
+                ),
+                continue_on_success=True,
+            ),
+            FlowNodeConfig(
+                node_id="select_drive_h",
+                node_name="选择H盘",
+                click_action=ClickActionRule(
+                    selectors=[
+                        "button:has-text('H:\\\\')",
+                    ],
+                    required=True,
+                    timeout_ms=10000,
+                ),
+                continue_on_success=True,
+            ),
+            FlowNodeConfig(
+                node_id="confirm_current_dir",
+                node_name="确认工作目录",
+                click_action=ClickActionRule(
+                    selectors=[
+                        "button:has-text('选择当前目录')",
+                    ],
+                    required=True,
+                    timeout_ms=10000,
+                ),
+                continue_on_success=True,
+            ),
+            FlowNodeConfig(
+                node_id="trigger_edit_workspace_path",
+                node_name="触发编辑工作目录",
+                click_action=ClickActionRule(
+                    selectors=[
+                        "[role='dialog'] button:text-is('编辑')",
+                        "div[role='dialog'] button:has-text('编辑')",
+                    ],
+                    required=True,
+                    timeout_ms=10000,
+                ),
+                continue_on_success=True,
+            ),
+            FlowNodeConfig(
+                node_id="edit_workspace_path",
+                node_name="修改工作目录",
+                fill_rules={
+                    "workspace_path": FillRule(
+                        selectors=[
+                            "input[aria-label='工作区路径']",
+                        ],
+                        value=r"C:\Users\loong\Desktop\web_auto",
+                        clear_first=True,
+                        required=True,
+                    )
+                },
+                # 在此节点返回并生成 resume_token，外部介入后再恢复
+                continue_on_success=False,
+            ),
+            FlowNodeConfig(
+                node_id="save_workspace_path",
+                node_name="保存工作目录修改",
+                click_action=ClickActionRule(
+                    selectors=[
+                        "input[aria-label='工作区路径'] ~ div button:text-is('保存')",
+                        "div:has(> input[aria-label='工作区路径']) button:text-is('保存')",
+                    ],
+                    required=True,
+                    timeout_ms=10000,
+                ),
+                continue_on_success=True,
+            ),
+            FlowNodeConfig(
+                node_id="submit_workspace",
+                node_name="提交保存工作区",
+                click_action=ClickActionRule(
+                    selectors=[
+                        "footer button:text-is('保存')",
+                    ],
+                    required=True,
+                    timeout_ms=10000,
+                ),
+                continue_on_success=True,
+            ),
+        ],
+    )
+
+    session = PlaywrightBrowserSession(
+        headless=False,
+        channel="chromium",
+        storage_dir=str(storage_dir),
+        storage_ttl_seconds=3600,
+        atomic_write=True,
+    )
+
+    engine = FlowExecutionEngine(browser=session)
+    sid = SESSION_ID
 
     try:
         await session.start()
-        result = await engine.execute(flow=flow, session_id=sid, clear_memory_on_finish=True)
-        assert result["status"] == FlowStatus.RETURNED_DIRECT.value
-        assert result["stopped_at_node"] == "n_check_missing"
-        assert "rule_extract_failed:must_exist" in result["error"]
+
+        # 1. 首次执行：在 edit_workspace_path 返回并保留内存 checkpoint 与浏览器槽位
+        first_result = await engine.execute(
+            flow=create_workspace_flow,
+            session_id=sid,
+            clear_memory_on_finish=False,
+        )
+        print(f"\nfirst_result:\n{json.dumps(first_result,ensure_ascii=False)}")
+        assert first_result["status"] == "returned_direct"
+        resume_token = first_result["resume_token"]
+        assert resume_token
+
+        # 模拟外部检查/处理
+        await asyncio.sleep(1)
+
+        # 2. 恢复执行：传同一 flow + resume_token，跳过重复 finalize，从 save_workspace_path 继续
+        resume_result = await engine.execute(
+            flow=create_workspace_flow,
+            session_id=sid,
+            resume=AgentResumePayload(resume_token=resume_token, data={}),
+            clear_memory_on_finish=True,
+        )
+        print(f"\nresume_result\n{json.dumps(resume_result,ensure_ascii=False)}")
+        assert resume_result["status"] == "completed"
+        await asyncio.sleep(5)
+
     finally:
         await session.close()

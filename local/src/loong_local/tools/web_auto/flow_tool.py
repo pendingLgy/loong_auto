@@ -474,23 +474,30 @@ class FlowExecutionEngine:
             history: List[Dict[str, Any]] = ckpt["history"]
             state_vars.update(resume.data)
 
-            node = flow.nodes[node_index]
-            outcome = await self._finalize_node(
-                flow=flow,
-                store=store,
-                ls_store=ls_store,
-                session_id=session_id,
-                node=node,
-                url=resolved_url,
-                attempt=attempt,
-                state_vars=state_vars,
-                history=history,
-                used_agent_callback=True,
-                extracted=extracted,
-            )
-            if outcome is not None:
-                return outcome
-            start_index = node_index + 1
+            # 节点已由 continue_on_success=False 完成收口时，按 resume 语义直接跳过重复 finalize
+            if ckpt.get("skip_finalize_on_resume"):
+                if history:
+                    history[-1]["resumed_from_external_agent"] = True
+                start_index = node_index + 1
+            else:
+                node = flow.nodes[node_index]
+                outcome = await self._finalize_node(
+                    flow=flow,
+                    store=store,
+                    ls_store=ls_store,
+                    session_id=session_id,
+                    node=node,
+                    url=resolved_url,
+                    attempt=attempt,
+                    state_vars=state_vars,
+                    history=history,
+                    used_agent_callback=True,
+                    extracted=extracted,
+                    checkpoint_on_return=False,
+                )
+                if outcome is not None:
+                    return outcome
+                start_index = node_index + 1
         else:
             state_vars = dict(initial_vars or {})
             history = []
@@ -634,6 +641,7 @@ class FlowExecutionEngine:
                         history=history,
                         used_agent_callback=False,
                         extracted=extracted,
+                        checkpoint_on_return=True,
                     )
                     if outcome is not None:
                         return outcome
@@ -730,6 +738,8 @@ class FlowExecutionEngine:
         history: List[Dict[str, Any]],
         used_agent_callback: bool,
         extracted: Dict[str, Any],
+        *,
+        checkpoint_on_return: bool = True,
     ) -> Optional[Dict[str, Any]]:
         cookie_meta: Optional[Dict[str, Any]] = None
         if node.cookies.save:
@@ -779,12 +789,32 @@ class FlowExecutionEngine:
         )
 
         if not node.continue_on_success:
+            resume_token: Optional[str] = None
+            if checkpoint_on_return:
+                node_index = next(
+                    (i for i, n in enumerate(flow.nodes) if n.node_id == node.node_id),
+                    len(flow.nodes) - 1,
+                )
+                resume_token = f"ckpt_{uuid.uuid4().hex}"
+                self._checkpoints[resume_token] = {
+                    "session_id": session_id,
+                    "flow_name": flow.flow_name,
+                    "version": flow.version,
+                    "node_index": node_index,
+                    "attempt": attempt,
+                    "url": url,
+                    "state_vars": dict(state_vars),
+                    "extracted": dict(extracted),
+                    "history": list(history),
+                    "skip_finalize_on_resume": True,
+                }
             return {
                 "status": FlowStatus.RETURNED_DIRECT.value,
                 "flow_name": flow.flow_name,
                 "version": flow.version,
                 "session_id": session_id,
                 "stopped_at_node": node.node_id,
+                "resume_token": resume_token,
                 "vars": state_vars,
                 "history": history,
             }
