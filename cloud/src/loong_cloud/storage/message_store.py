@@ -12,13 +12,14 @@ from loong_contracts.response.base import BasePageResponse
 from loong_contracts.response.message import RawMessageResponse
 from loong_contracts.response.session import SessionSimpleResponse
 from loong_contracts.utils.datetime_util import utcnow
-from sqlalchemy import func, insert, or_, select, update
+from sqlalchemy import and_, func, insert, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from loong_cloud import schema
 from loong_cloud.core.exceptions import StorageError
 from loong_cloud.db.db_proxy import AsyncDatabaseProxy
 from loong_cloud.model import MessageRecord, ToolExecutionRecord, ToolStatusUpdate
+from loong_cloud.utils.messages_utils import assemble_messages_by_parent
 from loong_cloud.utils.snowflake import next_id
 
 
@@ -417,24 +418,70 @@ class MessageStore:
 
         return BasePageResponse(rows=new_rows, child=new_child, msg=f"row:{len(rows)} child:{len(child_rows)}", total=total, page=page, page_size=page_size)
 
-    async def list_session_messages(self, tenant_id: int, user_id: int, working_directory_id: int | None = None, page: int = 1, page_size: int = 20) -> BasePageResponse:
-        page = max(page, 1)
-        page_size = max(min(page_size, 100), 1)
-        conditions = [
-            self.session_message_table.c.tenant_id == tenant_id,
-            self.session_message_table.c.user_id == user_id,
-            self.session_message_table.c.is_deleted == 0,
-        ]
-        if working_directory_id is not None:
-            conditions.append(self.session_message_table.c.working_directory_id == working_directory_id)
+    async def _attach_tool_execution_statuses(
+        self,
+        tenant_id: int,
+        user_id: int,
+        session_id: str,
+        rows: list[RawMessageResponse],
+    ) -> list[RawMessageResponse]:
+        """把工具执行表的审核状态与运行状态附加到工具结果消息。"""
+        targets: list[tuple[str, str, RawMessageResponse]] = []
+        keys: set[tuple[str, str]] = set()
+        for row in rows:
+            row_parent_id = str(row.message_id)
+            for tool_message in row.tool_call_messages or []:
+                if not tool_message.tool_call_id:
+                    continue
+                parent_message_id = str(tool_message.parent_message_id or row_parent_id)
+                tool_call_id = str(tool_message.tool_call_id)
+                key = (parent_message_id, tool_call_id)
+                keys.add(key)
+                targets.append((parent_message_id, tool_call_id, tool_message))
+        if not targets:
+            return rows
 
         async with self.db.session() as session:
-            total = await session.scalar(select(func.count()).select_from(self.session_message_table).where(*conditions))
-            rows = (
-                (await session.execute(select(self.session_message_table).where(*conditions).order_by(self.session_message_table.c.id.desc()).offset((page - 1) * page_size).limit(page_size)))
-                .mappings()
-                .all()
-            )
+            execution_rows = (
+                await session.execute(
+                    select(self.tool_execution_table).where(
+                        self.tool_execution_table.c.tenant_id == tenant_id,
+                        self.tool_execution_table.c.user_id == user_id,
+                        self.tool_execution_table.c.session_id == session_id,
+                        or_(*[
+                            and_(
+                                self.tool_execution_table.c.parent_message_id == parent_message_id,
+                                self.tool_execution_table.c.tool_call_id == tool_call_id,
+                            )
+                            for parent_message_id, tool_call_id in keys
+                        ]),
+                    )
+                )
+            ).mappings().all()
 
-        items = [SessionSimpleResponse.model_validate(row) for row in rows]
-        return BasePageResponse(rows=items, total=total, page=page, page_size=page_size)
+        status_by_key = {
+            (str(item["parent_message_id"]), str(item["tool_call_id"])): item
+            for item in execution_rows
+        }
+        for parent_message_id, tool_call_id, tool_message in targets:
+            status = status_by_key.get((parent_message_id, tool_call_id))
+            if status is None:
+                continue
+            tool_message.approval_status = ToolApprovalStatus(status["approval_status"])
+            tool_message.run_status = ToolRunStatus(status["run_status"])
+        return rows
+
+    async def list_tree_message(self, tenant_id: int, user_id: int, session_id: str,
+                                page: int = 1, page_size: int = 20) -> BasePageResponse[RawMessageResponse]:
+        """分页查询消息，并将工具结果子消息合并到父消息。"""
+        result = await self.list_messages(tenant_id, user_id, session_id, page, page_size)
+        rows = assemble_messages_by_parent(result.rows or [], result.child or [])
+        rows = await self._attach_tool_execution_statuses(tenant_id, user_id, session_id, rows)
+        return BasePageResponse(
+            rows=rows,
+            child=[],
+            msg=result.msg,
+            total=result.total,
+            page=result.page,
+            page_size=result.page_size,
+        )

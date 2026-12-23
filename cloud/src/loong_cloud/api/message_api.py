@@ -29,3 +29,23 @@ async def list_messages(
         page_size,
     )
     return PageResponse.ok(request, page=result, msg=result.msg)
+
+
+@router.get("/tree", response_model=BasePageResponse[list[RawMessageResponse]])
+@inject
+async def list_tree_messages(
+    request: Request,
+    session_id: str = Query(min_length=1),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    message_store: MessageStore = Depends(Provide["MessageStore"]),
+):
+    """分页查询消息，并返回按父消息组装后的结果。"""
+    result = await message_store.list_tree_message(
+        request.state.tenant_id,
+        request.state.identity.id,
+        session_id,
+        page,
+        page_size,
+    )
+    return PageResponse.ok(request, page=result, msg=result.msg)

@@ -1,6 +1,6 @@
 """HTTPX 云端 SDK：按调用传入令牌，禁止自动重试。"""
 
-from typing import TypeVar
+from typing import List, TypeVar
 from urllib.parse import quote
 
 import httpx
@@ -126,6 +126,14 @@ class MessagesAPI:
             "GET",
             f"{self.prefix}/api/messages",
             BasePageResponse[list[RawMessageResponse]],
+            params={"session_id": session_id, "page": page, "page_size": page_size},
+        )
+
+    async def list_tree(self, session_id: str, *, page: int = 1, page_size: int = 20) -> BasePageResponse[List[RawMessageResponse]]:
+        return await self.client.request(
+            "GET",
+            f"{self.prefix}/api/messages/tree",
+            BasePageResponse[List[RawMessageResponse]],
             params={"session_id": session_id, "page": page, "page_size": page_size},
         )
 
