@@ -3,7 +3,10 @@ import json
 from typing import Any
 
 from loguru import logger
-from loong_contracts.common.tool_constant import ToolTaskStatus
+from loong_contracts.common.tool_constant import (
+    ToolApprovalStatus,
+    ToolRunStatus,
+)
 from loong_contracts.utils.datetime_util import utcnow
 from sqlalchemy import delete, select, update
 
@@ -42,7 +45,8 @@ class PendingToolTaskService:
             parent_message_id: str | None = None,
             *,
             user_token: str,
-            status: ToolTaskStatus,
+            approval_status: ToolApprovalStatus,
+            run_status: ToolRunStatus,
             result_content: str | None,
     ) -> None:
         if not user_token:
@@ -61,8 +65,11 @@ class PendingToolTaskService:
             existing = result.first()
 
             if existing:
-                # 3. 已进入终态的任务不能被重复 SSE 事件覆盖回 PENDING。
-                if existing["status"] != ToolTaskStatus.PENDING.value:
+                # 3. 已审批或已运行过的任务不能被重复 SSE 事件覆盖回 PENDING。
+                if (
+                    existing["approval_status"] != ToolApprovalStatus.PENDING.value
+                    or existing["run_status"] != ToolRunStatus.PENDING.value
+                ):
                     return
 
                 update_stmt = (
@@ -79,7 +86,8 @@ class PendingToolTaskService:
                         dangerous=dangerous,
                         risk_reason=risk_reason or "",
                         parent_message_id=parent_message_id or None,
-                        status=status.value,
+                        approval_status=approval_status.value,
+                        run_status=run_status.value,
                         result_content=result_content,
                         updated_at=now
                     )
@@ -98,7 +106,8 @@ class PendingToolTaskService:
                     dangerous=dangerous,
                     risk_reason=risk_reason or "",
                     parent_message_id=parent_message_id or None,
-                    status=status.value,
+                    approval_status=approval_status.value,
+                    run_status=run_status.value,
                     result_content=result_content,
                     created_at=now,
                     updated_at=now
@@ -130,12 +139,24 @@ class PendingToolTaskService:
 
             return PendingToolTaskModel.model_validate(data)
 
-    async def update_status(self, session_id: str, tool_id: str, status: ToolTaskStatus, *,
-                            user_token: str, result: str | None) -> None:
-        """
-        更新任务状态（例如：approved, rejected, failed 等）
-        """
-
+    async def update_status(
+            self,
+            session_id: str,
+            tool_id: str,
+            *,
+            user_token: str,
+            result: str | None,
+            approval_status: ToolApprovalStatus | None = None,
+            run_status: ToolRunStatus | None = None,
+    ) -> None:
+        """一次性更新审核状态和/或运行状态。"""
+        values: dict[str, Any] = {}
+        if approval_status is not None:
+            values["approval_status"] = approval_status.value
+        if run_status is not None:
+            values["run_status"] = run_status.value
+        if not values:
+            return
         async with self.db.session(write=True) as session:
             stmt = (
                 update(self.pending_tool_tasks_table)
@@ -144,7 +165,7 @@ class PendingToolTaskService:
                     self.pending_tool_tasks_table.c.tool_id == tool_id,
                     self.pending_tool_tasks_table.c.user_token == user_token,
                 )
-                .values(status=status, result_content=result, updated_at=utcnow())
+                .values(**values, result_content=result, updated_at=utcnow())
             )
             await session.execute(stmt)
 
@@ -172,6 +193,7 @@ class PendingToolTaskService:
         rows_dict:list[PendingToolTaskModel] = []
         for row in rows:
             data = dict(row)
+            data["tool_call_status"] = data.get("run_status")
             data["summary"] = None
             data["request_data"] = None
             rows_dict.append(PendingToolTaskModel.model_validate(data))

@@ -5,7 +5,7 @@ import {useUiI18n} from "../i18n";
 import {copyText} from "./copy";
 
 export type ChatToolStatus = "pending" | "approved" | "rejected";
-export type ChatToolCallStatus = "success" | "fail";
+export type ChatToolCallStatus = "pending" | "running" | "success" | "failed";
 
 export interface ChatTool {
   id: string;
@@ -14,7 +14,6 @@ export interface ChatTool {
   content: string;
   result?: string;
   dangerous?: boolean;
-  executed?: boolean;
   status?: ChatToolStatus;
   toolCallStatus?: ChatToolCallStatus;
   created?: number | string | null;
@@ -61,12 +60,33 @@ function ToolItem(props: {
     timer = setTimeout(() => setCopied(false), 1500);
   };
 
+  const callStatus = () => props.tool.toolCallStatus ?? "pending";
+  const statusDotClass = () => ({
+    pending: "bg-slate-400",
+    running: "bg-indigo-500 animate-pulse",
+    success: "bg-emerald-500",
+    failed: "bg-red-500",
+  }[callStatus()]);
+  const statusLabel = () => ({
+    pending: t("chat.toolPending", "未执行"),
+    running: t("chat.running", "运行中"),
+    success: t("chat.toolSuccess", "已完成"),
+    failed: t("chat.toolFailed", "执行失败"),
+  }[callStatus()]);
+  const statusTextClass = () => ({
+    pending: "text-slate-400 dark:text-slate-500",
+    running: "text-indigo-600 dark:text-indigo-300",
+    success: "text-emerald-600 dark:text-emerald-400",
+    failed: "text-red-600 dark:text-red-400",
+  }[callStatus()]);
+
   return (
     <details class="group/tool-item">
       <summary class="flex cursor-pointer list-none select-none items-center gap-2 px-2 py-1.5 text-[12px] text-slate-600 outline-none transition focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-300 [&::-webkit-details-marker]:hidden">
-        <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-500" aria-hidden="true" />
+        <span class={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass()}`} aria-hidden="true" />
         <span class="min-w-0 truncate">{props.tool.description || props.tool.name}</span>
         <SummaryArrow class="h-4 w-4 group-open/tool-item:rotate-90" />
+        <span class={`shrink-0 flex-1 text-end text-[10px] ${statusTextClass()}`}>{statusLabel()}</span>
       </summary>
       <div class="relative">
         <button

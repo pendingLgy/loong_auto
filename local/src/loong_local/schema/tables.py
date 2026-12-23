@@ -30,7 +30,8 @@ def get_tool_tasks_table(metadata: MetaData, prefix: str = "") -> Table:
         Column("summary", Text, nullable=False, comment="操作摘要"),
         Column("dangerous", Boolean, default=False, nullable=False, comment="危险操作"),
         Column("risk_reason", Text, nullable=True, comment="高风险原因说明"),
-        Column("status", String(32), default="pending", nullable=False, index=True, comment="任务状态"),
+        Column("approval_status", String(32), default="pending", nullable=False, index=True, comment="审核状态: pending / approved / rejected"),
+        Column("run_status", String(32), default="pending", nullable=False, index=True, comment="运行状态: pending / running / success / failed"),
         Column("result_content", Text, nullable=True, comment="工具执行结果内容"),
         Column("created_at", DateTime, default=None, nullable=True, comment="挂起创建时间"),
         Column("updated_at", DateTime, default=None, nullable=True, comment="状态更新时间"),
@@ -41,8 +42,9 @@ def get_tool_tasks_table(metadata: MetaData, prefix: str = "") -> Table:
         sqlite_autoincrement=True,
     )
 
-    # 复合索引优化：按 session_id + status 快速查询未完成任务
-    Index(f"{prefix}idx_session_status", pending_tool_tasks_table.c.session_id, pending_tool_tasks_table.c.status)
+    # 复合索引优化：按 session_id + 审核/运行状态快速查询任务
+    Index(f"{prefix}idx_session_approval_status", pending_tool_tasks_table.c.session_id, pending_tool_tasks_table.c.approval_status)
+    Index(f"{prefix}idx_session_run_status", pending_tool_tasks_table.c.session_id, pending_tool_tasks_table.c.run_status)
 
     return pending_tool_tasks_table
 

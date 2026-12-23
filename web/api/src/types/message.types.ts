@@ -8,7 +8,6 @@ export interface ToolCall {
   name: string;
   arguments: Record<string, unknown>;
   location: ToolLocation;
-  executed: boolean;
 }
 
 /** 工具结果消息。 */
@@ -21,6 +20,8 @@ export interface ToolCallMessage {
   content: string;
   tool_call_id: string | null;
   created?: string | number | null;
+  approval_status?: string | null;
+  run_status?: string | null;
 }
 
 export interface MessageResponse {
@@ -40,12 +41,24 @@ export interface MessageResponse {
   tool_call_messages: ToolCallMessage[] | null;
   remote_tool_calls: ToolCall[] | null;
   tool_call_id: string | null;
+  thinking_messages?: MessageResponse[] | null;
+  stop_flag?: boolean | null;
+  approval_status?: string | null;
+  run_status?: string | null;
 }
 
 export interface MessageListRequest {
   session_id: string;
   page?: number;
   page_size?: number;
+}
+
+export interface MessageListTreeRequest {
+  sessionId: string;
+  query?: {
+    page?: number;
+    page_size?: number;
+  };
 }
 
 export interface MessagePageResponse {
@@ -90,4 +103,3 @@ export enum MessageStatus {
     ALL_MESSAGES = "all_messages",  // return all message, not include usage data
     ERROR = "error",
 }
-

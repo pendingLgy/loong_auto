@@ -6,11 +6,10 @@ from dataclasses import dataclass
 import httpx
 from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, Request
-from httpx import HTTPStatusError, HTTPError
 from loguru import logger
 from loong_contracts.agent.models import LoopEvent, ToolCall
 from loong_contracts.common.llm_message_constant import GlobalMessageStatus
-from loong_contracts.common.tool_constant import ToolTaskStatus
+from loong_contracts.common.tool_constant import ToolApprovalStatus, ToolRunStatus
 from starlette.responses import Response, StreamingResponse
 
 from loong_local.commons.rebuild_header import rebuild_cloud_request_header
@@ -115,7 +114,8 @@ async def subscribe(
                     # first tool message not have parent_message_id repace message_id, mark tool is message child
                     parent_message_id=pending.parent_message_id or pending.message_id,
                     user_token=request.state.user_token,
-                    status=ToolTaskStatus.FAILED,
+                    approval_status=ToolApprovalStatus.REJECTED,
+                    run_status=ToolRunStatus.FAILED,
                     result_content=str(guard_error),
                 )
                 if pending.ready is not None and not pending.ready.done():
@@ -134,7 +134,8 @@ async def subscribe(
                 # first tool message not have parent_message_id repace message_id, mark tool is message child
                 parent_message_id=pending.parent_message_id or pending.message_id,
                 user_token=request.state.user_token,
-                status=ToolTaskStatus.PENDING,
+                approval_status=ToolApprovalStatus.PENDING,
+                run_status=ToolRunStatus.PENDING,
                 result_content=None
             )
         except Exception as exc:

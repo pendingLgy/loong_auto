@@ -71,17 +71,35 @@ class SSEStream:
 
 
 async def approve_pending_tool(client, session_id: str, tool_id: str) -> dict:
-    """等待后台 Worker 落库后提交审批，返回执行结果对应的 tool 消息。"""
+    """等待后台 Worker 落库后提交审批，并轮询到工具执行完成。"""
     for _ in range(20):
         response = await client.post(
             APPROVE_PATH.format(session_id=session_id, tool_id=tool_id),
             json={"approved": True})
         if response.status_code == 200:
             data = response.json()["data"]
-            tool_call_status = data.pop("tool_call_status", None)
-            if tool_call_status != "success":
-                pytest.fail(f"审批接口返回失败：{tool_call_status} {data}")
-            return data
+            status = data.get("tool_call_status")
+            parent_message_id = data.get("parent_message_id")
+            if status == "success":
+                data.pop("tool_call_status", None)
+                return data
+            if status not in {"pending", "running"}:
+                pytest.fail(f"审批接口返回失败：{status} {data}")
+            for _ in range(240):
+                results = await client.get(
+                    f"/api/tools/{session_id}/results",
+                    params={"parent_message_id": parent_message_id},
+                )
+                if results.status_code == 200:
+                    for item in results.json().get("data") or []:
+                        if item.get("tool_call_id") != tool_id:
+                            continue
+                        final_status = item.get("tool_call_status")
+                        if final_status in {"success", "failed"}:
+                            item.pop("tool_call_status", None)
+                            return item
+                await asyncio.sleep(0.1)
+            pytest.fail("等待工具执行完成超时")
         if response.status_code != 404:
             pytest.fail(f"审批接口异常：{response.status_code} {response.text}")
         # 挂起任务由 subscribe 的后台 Worker 异步写入，稍等后重试。

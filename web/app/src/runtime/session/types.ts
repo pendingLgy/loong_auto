@@ -24,6 +24,9 @@ export interface LocalChatMessage {
   tool_call_messages?: LocalChatMessage[] | null;
   remote_tool_calls?: ToolCall[] | null;
   tool_call_id?: string | null;
+  tool_call_status?: string | null;
+  approval_status?: string | null;
+  run_status?: string | null;
   history: boolean;
   streaming: boolean;
 }
@@ -73,6 +76,8 @@ export interface LoopChatMessage {
   content?: string;
   tool_calls?: ToolCall[];
   tool_call_id?: string;
+  tool_call_status?: string | null;
+  approval_status?: string | null;
 }
 
 /** SSE 循环事件。 */
@@ -86,5 +91,3 @@ export interface LoopEvent {
   tool_calls?: ToolCall[];
   remote_tool_calls?: ToolCall[];
 }
-
-

@@ -1,6 +1,6 @@
 import {LocalChatMessage} from "./types";
 import {MessageResponse, MessageRoles, MessageStatus, type ToolCall} from "@loong/web-api";
-import type {ChatTool} from "@loong/ui";
+import type {ChatTool, ChatToolCallStatus, ChatToolStatus} from "@loong/ui";
 
 
 const callKey = (call: ToolCall, index: number) =>
@@ -59,6 +59,9 @@ export const toLocalToolResult = (
   tool_call_messages: null,
   remote_tool_calls: null,
   tool_call_id: child.tool_call_id,
+  tool_call_status: child.tool_call_status ?? child.run_status ?? null,
+  approval_status: child.approval_status ?? null,
+  run_status: child.run_status ?? null,
   history: true,
   streaming: false,
 });
@@ -68,25 +71,6 @@ export const markToolSubmitFlag = (message: LocalChatMessage) => {
     message.tool_all_submit_flag = message.tool_call_messages?.length >= message.tool_calls?.length
   }
 }
-
-export const markExecutedToolCalls = (message: LocalChatMessage) => {
-  const resultIds = new Set(
-    (message.tool_call_messages ?? [])
-      .map((result) => result.tool_call_id)
-      .filter((id): id is string => typeof id === "string"),
-  );
-
-  const mark = (calls: ToolCall[] | null | undefined) =>
-    calls?.map((call) => (
-      resultIds.has(String(call.id ?? ""))
-        ? {...call, executed: true}
-        : call
-    )) ?? null;
-
-  message.tool_calls = mark(message.tool_calls);
-  message.remote_tool_calls = mark(message.remote_tool_calls);
-};
-
 
 export const findWaitingExecuteToolCalls = (toolMsg: LocalChatMessage): ToolCall[] => {
   const resultIds = new Set(
@@ -149,6 +133,9 @@ export const dedupeMessagesById = (source: LocalChatMessage[]): LocalChatMessage
 /**
  * 双循环构建 Map<parent, childs>，再按父子关系拼接消息。
  */
+/**
+ * 双循环构建 Map<parent, childs>，再按父子关系拼接消息。
+ */
 export function assembleMessagesByParent(
   source: LocalChatMessage[],
 ): LocalChatMessage[] {
@@ -163,7 +150,6 @@ export function assembleMessagesByParent(
       : message.tool_call_messages,
   }));
 
-
   const parentSet = new Set<LocalChatMessage>();
   const childrenMaps = new Map<string, LocalChatMessage[]>();
 
@@ -171,8 +157,8 @@ export function assembleMessagesByParent(
     const parentId = parent.message_id ?? parent.id;
     if (!parentId) continue;
 
-    if(!parent.parent_message_id) {
-      parentSet.add(parent)
+    if (!parent.parent_message_id) {
+      parentSet.add(parent);
     }
 
     const children: LocalChatMessage[] = [];
@@ -220,9 +206,9 @@ export function assembleMessagesByParent(
       }
       else if (child.role === MessageRoles.ASSISTANT) {
         if (!child.tool_calls?.length) {
-          if(child.status == MessageStatus.STOP){
-            parent.stop_messages = [...(parent.stop_messages ?? []), child]
-            parent.stop_flag = true
+          if (child.status == MessageStatus.STOP) {
+            parent.stop_messages = [...(parent.stop_messages ?? []), child];
+            parent.stop_flag = true;
           }
           if (child.content) parent.content = child.content;
           if (child.reasoning) parent.reasoning = child.reasoning;
@@ -231,8 +217,8 @@ export function assembleMessagesByParent(
           }
         } else {
           parent.tool_calls = mergeToolCallsByKey(parent.tool_calls, child.tool_calls);
-          parent.remote_tool_calls = mergeToolCallsByKey(parent.remote_tool_calls,child.remote_tool_calls);
-          parent.tool_call_messages = mergeToolMessageArray(parent.tool_call_messages,child.tool_call_messages);
+          parent.remote_tool_calls = mergeToolCallsByKey(parent.remote_tool_calls, child.remote_tool_calls);
+          parent.tool_call_messages = mergeToolMessageArray(parent.tool_call_messages, child.tool_call_messages);
           if (child.reasoning) parent.reasoning = child.reasoning;
           if (child.thinking_messages?.length) {
             parent.thinking_messages = [...(parent.thinking_messages ?? []), ...child.thinking_messages];
@@ -245,8 +231,6 @@ export function assembleMessagesByParent(
   const consumed = new Set<LocalChatMessage>();
   parentSet.forEach((parent) => {
     mergeChildren(parent);
-    // 父消息的子消息全部合并完成后，再统一标记工具执行状态。
-    markExecutedToolCalls(parent);
     consumed.add(parent);
   });
 
@@ -326,13 +310,19 @@ export const toChatTools = (
   );
 
   return (toolCalls ?? []).map((call, index) => {
-    const raw = call as ToolCall & {
-      function?: Record<string, unknown>;
-      executed?: boolean;
-    };
+    const raw = call as ToolCall & {function?: Record<string, unknown>};
     const fn = raw.function;
     const args = (call.arguments ?? fn?.arguments) as
       Record<string, unknown> | undefined;
+
+    const resultMessage = resultMessages.get(String(call.id ?? ""));
+    const toolCallStatus: ChatToolCallStatus = resultMessage
+      ? ((resultMessage.tool_call_status as ChatToolCallStatus | undefined)
+        ?? (resultMessage.run_status as ChatToolCallStatus | undefined)
+        ?? "success")
+      : "pending";
+    const approvalStatus: ChatToolStatus | undefined =
+      resultMessage?.approval_status as ChatToolStatus | undefined;
 
     return {
       id: String(call.id ?? fn?.name ?? `tool-${index}`),
@@ -341,11 +331,11 @@ export const toChatTools = (
         ? args.description
         : undefined,
       content: formatToolArguments(args),
-      result: resultMessages.get(String(call.id ?? ""))?.content,
-      created: resultMessages.get(String(call.id ?? ""))?.created ?? null,
+      result: resultMessage?.content,
+      created: resultMessage?.created ?? null,
       dangerous: args?.dangerous === true,
-      executed: raw.executed,
-      status: raw.executed ? "approved" : undefined,
+      toolCallStatus: toolCallStatus,
+      status: approvalStatus,
     };
   });
 };
@@ -362,11 +352,15 @@ export const fromServerMessage = (message: MessageResponse): LocalChatMessage =>
   status: message.status ?? "stop",
   content: message.content ?? "",
   reasoning: null,
-  thinking_messages: null,
+  thinking_messages: (message.thinking_messages as unknown as LocalChatMessage[] | null) ?? null,
   tool_calls: message.tool_calls,
   tool_call_messages: message.tool_call_messages as unknown as LocalChatMessage[] | null,
   remote_tool_calls: message.remote_tool_calls,
   tool_call_id: message.tool_call_id,
+  tool_call_status: message.run_status ?? null,
+  approval_status: message.approval_status ?? null,
+  run_status: message.run_status ?? null,
+  stop_flag: message.stop_flag ?? undefined,
   history: true,
   streaming: false,
 });
@@ -394,4 +388,3 @@ export function newId(prefix: string | null): string {
     return `${crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`}`;
   }
 }
-

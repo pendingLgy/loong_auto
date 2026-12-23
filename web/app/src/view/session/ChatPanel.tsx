@@ -240,10 +240,12 @@ export function ChatPanel(props: ChatPanelProps) {
     const previousTop = scrollRef?.scrollTop ?? 0;
 
     try {
-      const messageResponse = await serverApiClient.message.list({
-        session_id: targetSessionId,
-        page,
-        page_size: pageSize(),
+      const messageResponse = await serverApiClient.message.listTree({
+        sessionId: targetSessionId,
+        query: {
+          page,
+          page_size: pageSize(),
+        },
       });
 
       // new chat
@@ -269,7 +271,7 @@ export function ChatPanel(props: ChatPanelProps) {
       }
       const serverMessagesRaw = [...rawServerMessages.values()].map(fromServerMessage);
 
-      const processed = assembleMessagesByParent([...messages(),...serverMessagesRaw])
+      const processed = ([...messages(),...serverMessagesRaw])
         .sort((left, right) =>
           messageTime(left.created) - messageTime(right.created));
 
@@ -374,8 +376,7 @@ export function ChatPanel(props: ChatPanelProps) {
 
     nextList.push(...newMsgMap.values());
 
-    const processed = assembleMessagesByParent(nextList)
-      .sort((left, right) =>messageTime(left.created) - messageTime(right.created));
+    const processed = nextList.sort((left, right) =>messageTime(left.created) - messageTime(right.created));
 
     const lastProcessedMsg = processed.at(-1)
     if (lastProcessedMsg && lastProcessedMsg.role != MessageRoles.USER) {
@@ -396,7 +397,7 @@ export function ChatPanel(props: ChatPanelProps) {
     if (permissionReady()) {
       if (lastProcessedMsg && lastProcessedMsg.role === MessageRoles.ASSISTANT && lastProcessedMsg.status === MessageStatus.TOOL_CALLING) {
         if (lastProcessedMsg.tool_all_submit_flag !== true) {
-          void toolExecutionLoop.autoExecute(lastProcessedMsg, permission(), provider(), model(), thinkingLevel());
+          void toolExecutionLoop.autoExecute(lastProcessedMsg, sessionId(), permission(), provider(), model(), thinkingLevel());
         }
       }
     }

@@ -28,7 +28,6 @@ export {
   mergeIncrementalMessage,
   mergeToolCallsByKey,
   mergeToolMessageArray,
-  markExecutedToolCalls,
   markToolSubmitFlag,
   toLocalToolResult,
   dedupeMessagesById,

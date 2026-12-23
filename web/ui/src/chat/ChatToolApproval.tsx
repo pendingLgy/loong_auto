@@ -85,7 +85,7 @@ export function ChatToolApproval(props: ChatToolApprovalProps) {
   const pending = createMemo(() =>
     (props.tools ?? []).filter((tool) =>
       tool.dangerous === true
-      && (tool.status ?? "pending") === "pending"
+      && (tool.toolCallStatus ?? "pending") === "pending"
       && !handled().has(tool.id)
       && Boolean(props.onApprove || props.onReject)));
 

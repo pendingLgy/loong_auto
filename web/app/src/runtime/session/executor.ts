@@ -15,7 +15,7 @@ import {
   PendingChatMessage,
 } from "./types";
 import {
-  markExecutedToolCalls, markToolSubmitFlag,
+  markToolSubmitFlag,
   mergeToolCallsByKey,
   mergeToolMessageArray,
   newId,
@@ -388,7 +388,8 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
 
     const list = getMessages(sessionId);
     // must be have parent_message_id
-    const parent_msg = list.find((item) => item.id === message.parent_message_id);
+    const parent_msg = list.find((item) =>
+      item.id === message.parent_message_id || item.message_id === message.parent_message_id);
     if (!parent_msg) {
       console.error("Not find parent message. thinking_id:" + message.id)
       return;
@@ -408,14 +409,13 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     }
 
     const content = message.content ?? "";
-
-    const existing = list.find((item) => item.id === message.id);
+    const thinkingMessages = [...(parent_msg.thinking_messages ?? [])];
+    const existing = thinkingMessages.find((item) => item.id === message.id || item.message_id === message.id);
     if (existing) {
       existing.content = end_flag ? content : existing.content + content;
       Object.assign(existing, fields);
-      parent_msg.content = existing.content
     } else {
-      list.push({
+      thinkingMessages.push({
         id: message.id,
         message_id: message.id,
         parent_message_id: message.parent_message_id ?? null,
@@ -424,12 +424,14 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
         role: MessageRoles.ASSISTANT,
         content,
       } as LocalChatMessage);
-
-      parent_msg.content = content
     }
+    parent_msg.thinking_messages = thinkingMessages;
+    parent_msg.reasoning = thinkingMessages
+      .map((item) => item.content)
+      .filter((value): value is string => Boolean(value && value.trim()))
+      .join("\n");
 
     saveMessages(sessionId);
-
   }
 
 
@@ -486,6 +488,9 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
 
     const sessionId = payload.session_id;
     const message: LoopChatMessage = payload.messages[0]
+    const toolCalls = (message.tool_calls ?? payload.tool_calls ?? null) as ToolCall[] | null;
+    const remoteToolCalls = (payload.remote_tool_calls ?? null) as ToolCall[] | null;
+    const toolCallMessages = (payload.tool_call_messages ?? null) as LocalChatMessage[] | null;
 
     const fields = {
       message_id: message.id,
@@ -494,23 +499,38 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       parent_message_id: message.parent_message_id ?? null,
       model: message.model ?? null,
       created: message.created ?? Math.floor(Date.now() / 1000),
-      finish_reason: message.finish_reason ?? "tool_calls",
+      finish_reason: message.finish_reason ?? "",
       status: message.status ?? MessageStatus.TOOL_CALLING,
       content: message.content ?? "",
-      tool_calls: (payload.tool_calls ?? null) as ToolCall[] | null,
-      tool_call_messages: (payload.tool_call_messages ?? null) as LocalChatMessage[] | null,
-      remote_tool_calls: (payload.remote_tool_calls ?? null) as ToolCall[] | null,
+      tool_calls: toolCalls,
+      tool_call_messages: toolCallMessages,
+      remote_tool_calls: remoteToolCalls,
       tool_call_id: message.tool_call_id ?? null,
       history: true,
       streaming: false,
     } as LocalChatMessage;
 
     const list = getMessages(sessionId);
+    const parent_msg = message.parent_message_id
+      ? list.find((item) => item.message_id === message.parent_message_id) : undefined;
+
     const existing = list.find((item) => item.message_id === message.id);
-    if (existing) {
+
+    if (parent_msg && parent_msg !== existing) {
+      parent_msg.tool_calls = mergeToolCallsByKey(parent_msg.tool_calls, toolCalls);
+      parent_msg.remote_tool_calls = mergeToolCallsByKey(parent_msg.remote_tool_calls, remoteToolCalls);
+      parent_msg.tool_call_messages = mergeToolMessageArray(parent_msg.tool_call_messages, toolCallMessages);
+      markToolSubmitFlag(parent_msg);
+      if (existing) {
+        const index = list.indexOf(existing);
+        if (index >= 0) list.splice(index, 1);
+      }
+    } else if (existing) {
       Object.assign(existing, fields);
+      markToolSubmitFlag(existing);
     } else {
       list.push(fields);
+      markToolSubmitFlag(fields);
     }
 
     saveMessages(sessionId);
@@ -527,7 +547,8 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
 
     const list = getMessages(sessionId);
     // must be have parent_message_id
-    const parent_msg = list.find((item) => item.id === message.parent_message_id);
+    const parent_msg = list.find((item) =>
+      item.message_id === message.parent_message_id);
     if (!parent_msg) {
       console.error("Not find parent message. tool_called_id:" + message.id)
       return;
@@ -539,39 +560,33 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       status: type,
       history: true,
       streaming: false,
-      tool_call_id: message.tool_call_id
+      tool_call_id: message.tool_call_id,
+      tool_call_status: message.tool_call_status ?? null,
+      approval_status: message.approval_status ?? null,
     }
     const content = message.content ?? "";
 
-    let newToolCalled:LocalChatMessage
-    const existing = list.find((item) => item.id === message.id);
-    if (existing) {
-      existing.content = content
-      Object.assign(existing, fields);
-      newToolCalled = existing
-    } else {
-      newToolCalled = {
-        id: message.id,
-        message_id: message.id,
-        parent_message_id: message.parent_message_id ?? null,
-        session_id: sessionId,
-        ...fields,
-        role: MessageRoles.TOOL,
-        content,
-      } as LocalChatMessage
-
-      list.push(newToolCalled);
-    }
+    const newToolCalled: LocalChatMessage = {
+      id: message.id,
+      message_id: message.id,
+      parent_message_id: message.parent_message_id ?? null,
+      session_id: sessionId,
+      ...fields,
+      role: MessageRoles.TOOL,
+      content,
+    } as LocalChatMessage
 
     const toolCallMessage = toLocalToolResult(newToolCalled)
     const results = [...(parent_msg.tool_call_messages ?? [])];
     const index = results.findIndex((item) =>
-      (toolCallMessage.tool_call_id && String(item.tool_call_id ?? "") === String(toolCallMessage.tool_call_id)));
+      (item.id === message.id)
+      || (toolCallMessage.tool_call_id && String(item.tool_call_id ?? "") === String(toolCallMessage.tool_call_id)));
 
-    if (index >= 0) results[index] = toolCallMessage;
+    if (index >= 0) results[index] = { ...results[index], ...toolCallMessage };
     else results.push(toolCallMessage);
 
     parent_msg.tool_call_messages = results;
+    markToolSubmitFlag(parent_msg);
 
     saveMessages(sessionId);
 
@@ -646,49 +661,6 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
   }
 
 
-  const mergeParentToolsData = (payload: LoopEvent) => {
-    if (!Array.isArray(payload.messages)) return;
-    if (!payload.session_id) return;
-
-    const sessionId = payload.session_id;
-    const message: LoopChatMessage = payload.messages[0]
-
-    const list = getMessages(sessionId);
-    const child = list.find((item) => item.message_id === message.id);
-    if (!child) {
-      console.error("Not find message.", {
-        message_id: message.id,
-        payload,
-      });
-      return;
-    }
-    // must be have parent_message_id
-    const parent_msg = list.find((item) => item.id === message.parent_message_id || item.id === message.id);
-    if (!parent_msg) {
-      console.error("Not find parent message.", {
-        message_id: message.id,
-        payload,
-      });
-      return;
-    }
-
-    const tool_call_messages: LocalChatMessage[] = [];
-
-    if (child.role === MessageRoles.TOOL) {
-      tool_call_messages.push(toLocalToolResult(child));
-    } else if (child.tool_call_messages?.length) {
-      tool_call_messages.push(...child.tool_call_messages);
-    }
-
-    parent_msg.tool_calls = mergeToolCallsByKey(parent_msg.tool_calls, child.tool_calls);
-    parent_msg.remote_tool_calls = mergeToolCallsByKey(parent_msg.remote_tool_calls, child.remote_tool_calls);
-    parent_msg.tool_call_messages = mergeToolMessageArray(parent_msg.tool_call_messages, tool_call_messages);
-
-    markExecutedToolCalls(parent_msg)
-    markToolSubmitFlag(parent_msg)
-    saveMessages(sessionId);
-  }
-
   const handleEvent = (current: Connection, event: SseEvent) => {
     if (connection !== current) return;
     let payload: LoopEvent;
@@ -753,10 +725,8 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
 
       } else if (type === MessageStatus.TOOL_CALLING) {
         appendToolCallingEvent(payload)
-        mergeParentToolsData(payload)
       } else if (type === MessageStatus.TOOL_CALLED) {
         appendToolCalledEvent(payload)
-        mergeParentToolsData(payload)
       }
     } catch (e) {
       console.error(e)
@@ -858,6 +828,8 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
         status: MessageStatus.TOOL_CALLED,
         content: result.content ?? "",
         tool_call_id: result.tool_call_id ?? "",
+        tool_call_status: result.tool_call_status ?? null,
+        approval_status: result.approval_status ?? null,
       };
 
       const payload: LoopEvent = {
@@ -868,7 +840,6 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       }
 
       appendToolCalledEvent(payload)
-      mergeParentToolsData(payload)
 
     },
     clearAll: () => {

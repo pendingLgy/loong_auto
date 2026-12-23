@@ -3,7 +3,10 @@ from datetime import datetime
 from typing import Any
 
 from loong_contracts.agent.models import Message
-from loong_contracts.common.tool_constant import GlobalToolCallStatus, ToolTaskStatus
+from loong_contracts.common.tool_constant import (
+    ToolApprovalStatus,
+    ToolRunStatus,
+)
 from pydantic import BaseModel, ConfigDict, Field
 
 from loong_local.commons.constant import WorkspaceModelType
@@ -13,7 +16,8 @@ from loong_local.schema.request import BigIntId
 class ToolCalledResponse(Message):
     model_config = ConfigDict(from_attributes=True)
 
-    tool_call_status: GlobalToolCallStatus | None = Field(default=None, description="工具执行结果")
+    tool_call_status: ToolRunStatus | None = Field(default=None, description="工具运行状态")
+    approval_status: ToolApprovalStatus | None = Field(default=None, description="工具审核状态")
 
 class PendingToolTaskModel(BaseModel):
     """
@@ -32,9 +36,10 @@ class PendingToolTaskModel(BaseModel):
 
     summary: str | None = Field(default=None, description="操作摘要（如具体的 Shell 命令）")
     risk_reason: str | None = Field(default=None, description="高风险原因说明")
-    status: ToolTaskStatus = Field(default=ToolTaskStatus.PENDING, description="任务状态")
+    approval_status: ToolApprovalStatus = Field(default=ToolApprovalStatus.PENDING, description="审核状态")
+    run_status: ToolRunStatus = Field(default=ToolRunStatus.PENDING, description="运行状态")
     result_content: str | None = Field(default=None, description="工具执行结果内容")
-    tool_call_status: GlobalToolCallStatus = Field(default=GlobalToolCallStatus.FAIL, description="工具执行结果")
+    tool_call_status: ToolRunStatus = Field(default=ToolRunStatus.PENDING, description="工具运行状态")
 
     created_at: datetime | None = Field(default=None, description="挂起创建时间")
     updated_at: datetime | None = Field(default=None, description="状态更新时间")
