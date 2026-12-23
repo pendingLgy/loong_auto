@@ -394,13 +394,13 @@ export function ChatPanel(props: ChatPanelProps) {
       console.log(processed);
     }
 
-    if (permissionReady()) {
-      if (lastProcessedMsg && lastProcessedMsg.role === MessageRoles.ASSISTANT && lastProcessedMsg.status === MessageStatus.TOOL_CALLING) {
-        if (lastProcessedMsg.tool_all_submit_flag !== true) {
-          void toolExecutionLoop.autoExecute(lastProcessedMsg, sessionId(), permission(), provider(), model(), thinkingLevel());
-        }
-      }
-    }
+    // if (permissionReady()) {
+    //   if (lastProcessedMsg && lastProcessedMsg.role === MessageRoles.ASSISTANT && lastProcessedMsg.status === MessageStatus.TOOL_CALLING) {
+    //     if (lastProcessedMsg.tool_all_submit_flag !== true) {
+    //       void toolExecutionLoop.autoExecute(lastProcessedMsg, sessionId(), permission(), provider(), model(), thinkingLevel());
+    //     }
+    //   }
+    // }
 
     setMessages(processed);
     setSseMsgCount((c) => c + 1);

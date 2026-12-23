@@ -11,15 +11,18 @@ import httpx
 from fastapi import FastAPI
 from loguru import logger
 from loong_cloud_client import CloudClient
+from loong_contracts.agent.models import LoopEvent
 from loong_contracts.utils.ant_url import CompiledUrlMatcher
 from loong_contracts.utils.ip_matcher import IpMatcher
 from loong_contracts.utils.uuid_util import identifier
 
 from loong_local.api import router
+from loong_local.brige import CloudSSEBridge
 from loong_local.config.config_global import GlobalConfig
 from loong_local.core.container import ApplicationContainer
 from loong_local.core.logging import configure_logging, log_exception
 from loong_local.db.sqlite_db import AsyncSqliteDB
+from loong_local.executor import ToolExecutionScheduler
 from loong_local.exception_handlers import register_exception_handlers
 from loong_local.install_setting import SERVICE_TARGETS, WIRE_TARGETS, init_tools
 from loong_local.middleware.loading_middleware import loading_middleware
@@ -123,6 +126,12 @@ def create_app() -> FastAPI:
             raise
         finally:
             try:
+                bridge = getattr(app.state, "cloud_sse_bridge", None)
+                if bridge is not None:
+                    await bridge.stop()
+            except Exception as exc:
+                log_exception(exc, "关闭 Cloud SSE 桥接失败")
+            try:
                 if sqlite_db.status:
                     await sqlite_db.close()
             except Exception as exc:
@@ -163,6 +172,20 @@ def create_app() -> FastAPI:
         timeout=global_config.timeout,
         follow_redirects=False, trust_env=False,
     ))
+
+    app.state.tool_execution_scheduler = ToolExecutionScheduler(
+        client_id=app.state.client_id,
+    )
+
+    app.state.cloud_sse_bridge = CloudSSEBridge(
+        app.state.cloud_client,
+        app.state.client_id,
+    )
+
+    def publish_tool_called(loop_event: LoopEvent) -> None:
+        app.state.cloud_sse_bridge.publish(loop_event)
+
+    app.state.tool_execution_scheduler.add_completion_hook(publish_tool_called)
 
     loading_middleware(app)
 

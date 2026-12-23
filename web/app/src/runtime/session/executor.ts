@@ -25,8 +25,10 @@ import {ServerApiClient} from "../http/http-executor";
 import {TokenManager} from "../http/refresh-token";
 import {toErrorMessage} from "../http/http-client";
 
-const IDLE_CLOSE_MS = 40_000;
 const RECONNECT_MS = 1_000;
+const SSE_MAX_RECONNECT_ATTEMPTS = 5;
+const SSE_CHECK_INTERVAL_MS = 5_000;
+const SSE_RESPONSE_TIMEOUT_MS = 20_000;
 const COMPENSATION_MS = 3_000;
 const CONNECT_TIMEOUT_MS = 5_000;
 const MAX_SUBMIT_ATTEMPTS = 3;
@@ -47,6 +49,10 @@ export interface ChatExecutorOptions {
   onSessionExpired: () => void;
   identity: () => ChatIdentity;
   onError?: (message: string) => void;
+  onConnectionError?: (attempt: number, maxAttempts: number) => void;
+  onConnectionFailed?: (maxAttempts: number) => void;
+  onServerError?: (message: string) => void;
+  onConnected?: () => void;
 }
 
 export interface ChatExecutor {
@@ -66,8 +72,9 @@ export interface ChatExecutor {
 interface Connection {
   sse: SseEventConnection;
   connected: boolean;
-  idleTimer?: ReturnType<typeof setTimeout>;
+  lastEventAt: number;
   handshakeTimer?: ReturnType<typeof setTimeout>;
+  healthTimer?: ReturnType<typeof setInterval>;
 }
 
 /** 创建聊天消息队列与 SSE 处理 pipeline。 */
@@ -83,6 +90,9 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
   let connection: Connection | undefined;
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   let compensationTimer: ReturnType<typeof setInterval> | undefined;
+  let stopped = false;
+  let reconnectAttempts = 0;
+  let retryExhausted = false;
   const attempts = new Map<string, number>();
 
 
@@ -140,15 +150,6 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
   };
 
 
-  const hasWork = () => queues.size > 0 || busySessions.size > 0;
-
-  const clearIdleTimer = (current: Connection) => {
-    if (current.idleTimer) {
-      clearTimeout(current.idleTimer);
-      current.idleTimer = undefined;
-    }
-  };
-
   const clearHandshakeTimer = (current: Connection) => {
     if (current.handshakeTimer) {
       clearTimeout(current.handshakeTimer);
@@ -156,12 +157,11 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     }
   };
 
-  const scheduleIdleClose = (current: Connection) => {
-    if (hasWork() || current.idleTimer) return;
-    current.idleTimer = setTimeout(() => {
-      current.idleTimer = undefined;
-      current.sse.close();
-    }, IDLE_CLOSE_MS);
+  const clearHealthCheck = (current: Connection) => {
+    if (current.healthTimer) {
+      clearInterval(current.healthTimer);
+      current.healthTimer = undefined;
+    }
   };
 
   const submitPending = async (pending: PendingChatMessage) => {
@@ -275,9 +275,13 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
 
   const connect = () => {
     if (connection) {
-      clearIdleTimer(connection);
       drain()
       return;
+    }
+    if (stopped || retryExhausted) return;
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = undefined;
     }
 
     const query = new URLSearchParams({clientId});
@@ -286,6 +290,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     const current: Connection = {
       sse: {close: () => undefined, closed: () => false},
       connected: false,
+      lastEventAt: Date.now(),
     };
 
     const headers = new Headers(options.headers?.());
@@ -302,25 +307,44 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       onOpen: () => {
         clearHandshakeTimer(current);
         current.connected = true;
+        current.lastEventAt = Date.now();
+        reconnectAttempts = 0;
+        retryExhausted = false;
+        options.onConnected?.();
         void drain();
       },
-      onEvent: (event) => handleEvent(current, event),
+      onEvent: (event) => {
+        current.lastEventAt = Date.now();
+        handleEvent(current, event);
+      },
       onError: (reason) => report(reason),
       onClose: () => {
+        clearHealthCheck(current);
         if (connection !== current) return;
         clearHandshakeTimer(current);
-        clearIdleTimer(current);
         current.connected = false;
         connection = undefined;
-        if (hasWork()) {
-          reconnectTimer = setTimeout(() => {
-            reconnectTimer = undefined;
-            connect();
-          }, RECONNECT_MS);
+        if (stopped) return;
+        reconnectAttempts += 1;
+        if (reconnectAttempts > SSE_MAX_RECONNECT_ATTEMPTS) {
+          retryExhausted = true;
+          options.onConnectionFailed?.(SSE_MAX_RECONNECT_ATTEMPTS);
+          return;
         }
+        options.onConnectionError?.(reconnectAttempts, SSE_MAX_RECONNECT_ATTEMPTS);
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = undefined;
+          connect();
+        }, RECONNECT_MS);
       },
     });
 
+    current.healthTimer = setInterval(() => {
+      if (connection !== current) return;
+      if (Date.now() - current.lastEventAt <= SSE_RESPONSE_TIMEOUT_MS) return;
+      clearHealthCheck(current);
+      current.sse.close();
+    }, SSE_CHECK_INTERVAL_MS);
     connection = current;
   };
 
@@ -561,7 +585,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       history: true,
       streaming: false,
       tool_call_id: message.tool_call_id,
-      tool_call_status: message.tool_call_status ?? null,
+      tool_call_status: message.tool_call_status ?? message.run_status ?? null,
       approval_status: message.approval_status ?? null,
     }
     const content = message.content ?? "";
@@ -678,16 +702,17 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     }
     if (type === MessageStatus.STOP) {
       appendParentStopMessage(payload)
-      scheduleIdleClose(current);
       if (payload.session_id) {
         publish_listener(payload.session_id)
       }
       return;
     } else if (type === MessageStatus.ERROR) {
-      appendErrorMessage(payload)
-      scheduleIdleClose(current);
-      if (payload.session_id) {
+      if (payload.session_id && payload.messages?.length) {
+        appendErrorMessage(payload)
         publish_listener(payload.session_id)
+      } else {
+        const message = payload.messages?.[0]?.content?.trim();
+        options.onServerError?.(message || "服务端异常");
       }
       return;
     }
@@ -706,7 +731,6 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
 
       // receive empty content message
       if (type === MessageStatus.START) {
-        clearIdleTimer(current);
         appendStartEvent(payload)
 
       } else if (type === MessageStatus.THINKING_START
@@ -737,10 +761,14 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
   };
 
   const start = () => {
+    stopped = false;
+    retryExhausted = false;
+    reconnectAttempts = 0;
     connect();
   };
 
   const stop = () => {
+    stopped = true;
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = undefined;
@@ -750,10 +778,11 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       compensationTimer = undefined;
     }
     if (connection) {
-      clearHandshakeTimer(connection);
-      clearIdleTimer(connection);
-      connection.sse.close();
+      const current = connection;
       connection = undefined;
+      clearHandshakeTimer(current);
+      clearHealthCheck(current);
+      current.sse.close();
     }
   };
 

@@ -1,7 +1,4 @@
 """工具审批恢复接口：确认后异步执行工具，并保存执行结果供轮询。"""
-import asyncio
-import json
-
 from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, Query, Request
 
@@ -19,12 +16,8 @@ from loong_local.schema.model import PendingToolTaskModel, ToolCalledResponse
 from loong_local.schema.request import ApprovalDecisionRequest
 from loong_local.service.pending_tool_task_service import PendingToolTaskService
 from loong_local.service.session_config_service import SessionConfigService
-from loong_local.tools.tool_executor import ToolCallRequest
 
 router = APIRouter(prefix="/tools", tags=["工具审批"])
-
-_running_tool_tasks: dict[tuple[str, str], asyncio.Task[None]] = {}
-
 
 def _tool_message(
     tool_id: str,
@@ -96,156 +89,6 @@ def _task_response(
     )
 
 
-async def _execute_approved_tool(
-    *,
-    pending_tool_task_service: PendingToolTaskService,
-    executor,
-    pending_task: PendingToolTaskModel,
-    policy,
-    workspaces,
-    user_token: str,
-) -> None:
-    try:
-        result = await executor.execute(
-            ToolCallRequest(
-                tool_id=pending_task.tool_id,
-                tool_name=pending_task.tool_name,
-                arguments=pending_task.request_data,
-            ),
-            approved=True,
-            policy=policy,
-            workspaces=tuple(workspaces),
-        )
-        content = json.dumps(result.model_dump(), ensure_ascii=False)
-        await pending_tool_task_service.update_status(
-            pending_task.session_id,
-            pending_task.tool_id,
-            run_status=ToolRunStatus.SUCCESS,
-            user_token=user_token,
-            result=content,
-        )
-    except asyncio.CancelledError:
-        try:
-            await pending_tool_task_service.update_status(
-                pending_task.session_id,
-                pending_task.tool_id,
-                run_status=ToolRunStatus.FAILED,
-                user_token=user_token,
-                result="Run tool cancelled",
-            )
-        except Exception:
-            log_exception(Exception("更新取消状态失败"), "工具执行取消")
-        raise
-    except Exception as exc:
-        log_exception(exc, "工具执行失败")
-        try:
-            await pending_tool_task_service.update_status(
-                pending_task.session_id,
-                pending_task.tool_id,
-                run_status=ToolRunStatus.FAILED,
-                user_token=user_token,
-                result="Run tool failed",
-            )
-        except Exception as update_exc:
-            log_exception(update_exc, "更新工具执行状态失败")
-
-
-def _has_running_task(session_id: str, tool_id: str) -> bool:
-    task = _running_tool_tasks.get((session_id, tool_id))
-    return task is not None and not task.done()
-
-
-def _start_tool_execution(
-    *,
-    pending_tool_task_service: PendingToolTaskService,
-    executor,
-    pending_task: PendingToolTaskModel,
-    policy,
-    workspaces,
-    user_token: str,
-) -> bool:
-    """启动后台执行；已有活跃任务时返回 False，避免重复执行。"""
-    key = (pending_task.session_id, pending_task.tool_id)
-    existing = _running_tool_tasks.get(key)
-    if existing is not None and not existing.done():
-        return False
-    task = asyncio.create_task(_execute_approved_tool(
-        pending_tool_task_service=pending_tool_task_service,
-        executor=executor,
-        pending_task=pending_task,
-        policy=policy,
-        workspaces=workspaces,
-        user_token=user_token,
-    ))
-    _running_tool_tasks[key] = task
-
-    def cleanup(done: asyncio.Task[None]) -> None:
-        if _running_tool_tasks.get(key) is done:
-            _running_tool_tasks.pop(key, None)
-
-    task.add_done_callback(cleanup)
-    return True
-
-
-async def _recover_running_tasks(
-    *,
-    request: Request,
-    pending_tool_task_service: PendingToolTaskService,
-    session_config_service: SessionConfigService,
-    session_id: str,
-    results: list[PendingToolTaskModel],
-) -> None:
-    """服务重启后，为数据库仍处于 running 但内存无任务的记录重新提交执行。"""
-    recoverable = [
-        task for task in results
-        if task.approval_status == ToolApprovalStatus.APPROVED
-           and task.run_status in {ToolRunStatus.PENDING, ToolRunStatus.RUNNING}
-           and not _has_running_task(task.session_id, task.tool_id)
-    ]
-    if not recoverable:
-        return
-    session_config = await session_config_service.get(
-        session_id,
-        user_token=request.state.user_token,
-    )
-    if session_config is None:
-        return
-    policy = SessionConfigService.to_policy(session_config)
-    workspaces = SessionConfigService.to_workspaces(session_config)
-    sse_context = getattr(request.state, "sse_context", None)
-    executor = getattr(sse_context, "tool_executor", None) or request.app.state.tool_executor
-
-    for pending_task in recoverable:
-        if _has_running_task(pending_task.session_id, pending_task.tool_id):
-            continue
-        # 重新读取一次数据库，避免和刚刚完成的后台任务产生竞态。
-        latest = await pending_tool_task_service.get_task(
-            session_id=pending_task.session_id,
-            tool_id=pending_task.tool_id,
-            user_token=request.state.user_token,
-        )
-        if latest is None or latest.approval_status != ToolApprovalStatus.APPROVED:
-            continue
-        if latest.run_status not in {ToolRunStatus.PENDING, ToolRunStatus.RUNNING}:
-            continue
-        if latest.run_status == ToolRunStatus.PENDING:
-            await pending_tool_task_service.update_status(
-                latest.session_id,
-                latest.tool_id,
-                run_status=ToolRunStatus.RUNNING,
-                user_token=request.state.user_token,
-                result=None,
-            )
-        _start_tool_execution(
-            pending_tool_task_service=pending_tool_task_service,
-            executor=executor,
-            pending_task=latest,
-            policy=policy,
-            workspaces=workspaces,
-            user_token=request.state.user_token,
-        )
-
-
 @router.post("/{session_id}/approved/{tool_id}", response_model=BaseResponse[ToolCalledResponse])
 @inject
 async def resume_tool_endpoint(
@@ -257,6 +100,7 @@ async def resume_tool_endpoint(
     session_config_service: SessionConfigService = Depends(Provide["SessionConfigService"])
 ):
     context: SSEContext = request.state.sse_context
+    scheduler = request.app.state.tool_execution_scheduler
 
     session_config = await session_config_service.get(session_id,
                                                       user_token=request.state.user_token)
@@ -278,7 +122,7 @@ async def resume_tool_endpoint(
         if (
             pending_task.approval_status == ToolApprovalStatus.APPROVED
             and pending_task.run_status in {ToolRunStatus.PENDING, ToolRunStatus.RUNNING}
-            and not _has_running_task(pending_task.session_id, pending_task.tool_id)
+            and not scheduler.has_running_task(pending_task.session_id, pending_task.tool_id)
         ):
             # 服务重启后内存任务表为空，但数据库仍是 running；重新提交执行。
             latest = await pending_tool_task_service.get_task(
@@ -299,7 +143,7 @@ async def resume_tool_endpoint(
                         result=None,
                     )
                 executor = context.tool_executor or request.app.state.tool_executor
-                _start_tool_execution(
+                scheduler.start(
                     pending_tool_task_service=pending_tool_task_service,
                     executor=executor,
                     pending_task=latest,
@@ -340,7 +184,7 @@ async def resume_tool_endpoint(
             user_token=request.state.user_token,
             result=None,
         )
-        _start_tool_execution(
+        scheduler.start(
             pending_tool_task_service=pending_tool_task_service,
             executor=executor,
             pending_task=pending_task,
@@ -389,12 +233,15 @@ async def list_tool_results(
         parent_message_id=parent_message_id,
         user_token=request.state.user_token,
     )
-    await _recover_running_tasks(
-        request=request,
+    sse_context = getattr(request.state, "sse_context", None)
+    executor = getattr(sse_context, "tool_executor", None) or request.app.state.tool_executor
+    await request.app.state.tool_execution_scheduler.recover_running_tasks(
         pending_tool_task_service=pending_tool_task_service,
         session_config_service=session_config_service,
         session_id=session_id,
         results=results,
+        executor=executor,
+        user_token=request.state.user_token,
     )
     data = [
         _task_response(result, parent_message_id=parent_message_id)

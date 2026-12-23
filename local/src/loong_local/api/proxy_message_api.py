@@ -5,19 +5,64 @@ from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, Path, Query, Request
 from loguru import logger
 from pydantic import SecretStr
+from sqlalchemy import select
 
 from loong_contracts.agent.models import ToolDefinition
+from loong_contracts.common.llm_message_constant import GlobalMessageRole, GlobalMessageStatus
 from loong_contracts.request.message import AddMessageRequest, LLMParamRequest
 from loong_contracts.response import BaseResponse
 from loong_contracts.response.base import BasePageResponse
 from loong_contracts.utils import Response
+from loong_local.brige import CloudSSEConnectionError
 from loong_local.commons.rebuild_header import rebuild_cloud_request_header
 from loong_local.core.context import SSEContext
 from loong_local.core.exceptions import CloudHttpError
+from loong_local import schema
+from loong_local.schema.model import PendingToolTaskModel
 from loong_local.service.supplier_config_service import SupplierConfigService
 from loong_local.tools import GLOBAL_TOOL_REGISTRY
 
 router = APIRouter(prefix="/session", tags=["消息提交接口转发"])
+
+
+async def _attach_pending_tool_tasks(request: Request, result: BasePageResponse,
+                                     session_id: str) -> BasePageResponse:
+    """给 assistant tool_calling 消息附加对应的本地待处理工具任务。"""
+    rows = [
+        row for row in (result.rows or [])
+        if row.role == GlobalMessageRole.ASSISTANT.value
+        and row.status == GlobalMessageStatus.TOOL_CALLING.value
+        and row.message_id
+    ]
+    if not rows:
+        return result
+
+    parent_ids = {str(row.message_id) for row in rows}
+    table = schema.GLOBAL_TABLES.pending_tool_tasks_table
+    async with request.app.state.container.db.session() as db_session:
+        task_rows = (
+            await db_session.execute(
+                select(table).where(
+                    table.c.session_id == session_id,
+                    table.c.user_token == request.state.user_token,
+                    table.c.parent_message_id.in_(parent_ids),
+                ).order_by(table.c.id.asc())
+            )
+        ).mappings().all()
+
+    tasks_by_parent: dict[str, list[dict]] = {}
+    for row in task_rows:
+        data = dict(row)
+        data["tool_call_status"] = data.get("run_status")
+        try:
+            task = PendingToolTaskModel.model_validate(data).model_dump(mode="json")
+        except Exception:
+            task = data
+        tasks_by_parent.setdefault(str(row["parent_message_id"]), []).append(task)
+
+    for row in rows:
+        row.tool_tasks = tasks_by_parent.get(str(row.message_id), [])
+    return result
 
 
 @router.post("/{session_id}/message")
@@ -28,6 +73,12 @@ async def submit_message(request: Request, session_id: str, body: AddMessageRequ
     context: SSEContext = request.state.sse_context
 
     cloud_client = context.cloud_client
+
+    try:
+        await request.app.state.cloud_sse_bridge.ensure_connected()
+    except CloudSSEConnectionError as exc:
+        logger.warning("SSE 订阅失败 session_id={} error={}", session_id, exc)
+        return Response.fail(request, msg="SSE连接失败")
 
     if not body.llm:
         return Response.fail(request, msg="请求选择模型")
@@ -137,6 +188,7 @@ async def list_tree(request: Request,
     try:
         result: BasePageResponse = await cloud_client.messages.list_tree(session_id, page=page,
                                                                          page_size=page_size)
+        result = await _attach_pending_tool_tasks(request, result, session_id)
         logger.info("path={} status={}", request.url.path, result.code,
                     request_id=result.request_id,
                     request_date=result.request_date)

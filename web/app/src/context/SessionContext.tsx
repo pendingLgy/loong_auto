@@ -18,6 +18,8 @@ export interface SessionContextValue {
   sessionPinToggleFunc: (sessionId: string) => void;
   sessionLoading: Accessor<boolean>;
   sessionError: Accessor<string | null>;
+  connectionError: Accessor<string | null>;
+  clearConnectionError: () => void;
   sessionLoadFunc: (workspaceId: string) => Promise<void>;
   sessionClearFunc: () => void;
   sessionChatExecutor: ChatExecutor;
@@ -33,11 +35,22 @@ const sessionCtx = createSimpleContext<SessionContextValue>({
     const {serverApiClient, tokenManager} = useServerContext();
     const {loginUser, loginSessionExpired} = useLoginContext();
     const [createChatSelectWorkspace, setCreateChatSelectWorkspace] = createSignal<WorkspaceResponse | null>(null);
+    const [connectionError, setConnectionError] = createSignal<string | null>(null);
 
     const sessionChatExecutor = createChatExecutor({
       apiClient: () => serverApiClient,
       tokenManager: tokenManager,
       onSessionExpired: loginSessionExpired,
+      onConnectionError: (attempt, maxAttempts) => {
+        setConnectionError(`连接异常，正在重试 ${attempt}/${maxAttempts}`);
+      },
+      onConnectionFailed: (maxAttempts) => {
+        setConnectionError(`连接异常，重试 ${maxAttempts} 次失败`);
+      },
+      onServerError: (message) => {
+        setConnectionError(message ? `连接异常：${message}` : "连接异常");
+      },
+      onConnected: () => setConnectionError(null),
       identity: () => {
         const user = loginUser();
         return {tenant_id: user?.tenant_id ?? "", user_id: user?.id ?? ""};
@@ -123,6 +136,7 @@ const sessionCtx = createSimpleContext<SessionContextValue>({
       setSessionPinnedIds(new Set<string>());
       setSessionLoading(false);
       setSessionError(null);
+      setConnectionError(null);
     };
 
     const sessionLoadFunc = async (workspaceId: string) => {
@@ -169,10 +183,7 @@ const sessionCtx = createSimpleContext<SessionContextValue>({
     });
 
     onSettled(() => {
-      const queueSize = sessionChatExecutor.pendingCount()
-      if (queueSize > 0) {
-        sessionChatExecutor.start()
-      }
+      sessionChatExecutor.start()
     })
 
     return {
@@ -184,6 +195,8 @@ const sessionCtx = createSimpleContext<SessionContextValue>({
       sessionPinToggleFunc,
       sessionLoading,
       sessionError,
+      connectionError,
+      clearConnectionError: () => setConnectionError(null),
       sessionLoadFunc,
       sessionClearFunc,
       sessionChatExecutor,

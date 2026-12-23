@@ -14,7 +14,7 @@ from starlette.types import Receive, Scope, Send
 
 from loong_cloud.core.logging import log_exception
 
-HEARTBEAT_INTERVAL_SECONDS = 15
+HEARTBEAT_INTERVAL_SECONDS = 5
 HEARTBEAT_SEND_TIMEOUT_SECONDS = 5
 HEARTBEAT_MAX_FAILURES = 5
 HEARTBEAT_BACKOFF_SECONDS = 1

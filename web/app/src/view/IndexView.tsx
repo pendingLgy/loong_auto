@@ -1,6 +1,7 @@
 import {LayoutProvider} from "../context/LayoutContext";
 import {LoginProvider} from "../context/LoginContext";
 import {SessionProvider} from "../context/SessionContext";
+import {SessionConnectionTips} from "./session/SessionConnectionTips";
 import {ServerProvider} from "../context/ServerContext";
 import {Router} from "./session/router";
 import {ShowLoginDialog} from "./login/LoginDialog";
@@ -16,6 +17,7 @@ export function IndexView() {
             <LayoutProvider>
               <SessionProvider>
                 <Router/>
+                <SessionConnectionTips/>
               </SessionProvider>
             </LayoutProvider>
           </ShowLoginDialog>

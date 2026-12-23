@@ -10,6 +10,23 @@ export interface ToolCall {
   location: ToolLocation;
 }
 
+export interface ToolTask {
+  id?: number | null;
+  tool_id: string;
+  parent_message_id?: string | null;
+  session_id?: string;
+  tool_name?: string;
+  request_data?: Record<string, unknown> | null;
+  summary?: string | null;
+  risk_reason?: string | null;
+  approval_status?: string | null;
+  run_status?: string | null;
+  result_content?: string | null;
+  tool_call_status?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
 /** 工具结果消息。 */
 export interface ToolCallMessage {
   id: string | null;
@@ -45,6 +62,7 @@ export interface MessageResponse {
   stop_flag?: boolean | null;
   approval_status?: string | null;
   run_status?: string | null;
+  tool_tasks?: ToolTask[] | null;
 }
 
 export interface MessageListRequest {

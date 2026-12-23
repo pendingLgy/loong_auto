@@ -10,8 +10,9 @@ from loguru import logger
 from loong_contracts.agent.models import LoopEvent, ToolCall
 from loong_contracts.common.llm_message_constant import GlobalMessageStatus
 from loong_contracts.common.tool_constant import ToolApprovalStatus, ToolRunStatus
-from starlette.responses import Response, StreamingResponse
+from starlette.responses import StreamingResponse
 
+from loong_local.brige import CloudSSEBridge
 from loong_local.commons.rebuild_header import rebuild_cloud_request_header
 from loong_local.core.context import SSEContext
 from loong_local.core.logging import log_exception
@@ -52,23 +53,13 @@ async def subscribe(
 
     cloud_client.http.headers = headers
 
-    # 1. 直接获取上游打开 the response 句柄
-    try:
-        upstream_response = await cloud_client.events.subscribe(context.client_id)
-    except httpx.HTTPStatusError as e:
-        # 服务端有返回响应状态码（如 401、404、502 等）
-        code = e.response.status_code
-        return Response(
-            content=f"Upstream error ({code})",
-            status_code=code,
-        )
-    except httpx.HTTPError as e:
-        # 连接失败、超时等没有响应体的错误，通常映射为 502 Bad Gateway 或 504 Gateway Timeout
-        fallback_status = 504 if isinstance(e, httpx.TimeoutException) else 502
-        return Response(
-            content=f"Upstream connect failed",
-            status_code=fallback_status,
-        )
+    # Cloud SSE 连接按 client_id 复用；同一个桥接器按 session_id 分发缓存和
+    # 实时消息，避免每个 HTTP 订阅都创建一条上游连接。
+    bridge:CloudSSEBridge = request.app.state.cloud_sse_bridge
+    if not bridge.running:
+        await bridge.start()
+
+    subscription = bridge.subscribe()
 
     # 定义专属的任务队列（容量可以根据需要限制，比如 1000）
     task_queue: asyncio.Queue[PendingToolCall | None] = asyncio.Queue(maxsize=TOOL_QUEUE_MAXSIZE)
@@ -170,75 +161,87 @@ async def subscribe(
     # 启动后台 Worker 任务
     worker_task = asyncio.create_task(db_worker())
 
+    async def persist_remote_tool_calls(loop_event: LoopEvent) -> None:
+        if loop_event.last_message_event != GlobalMessageStatus.TOOL_CALLING:
+            return
+        if not loop_event.remote_tool_calls or not loop_event.messages:
+            return
+        message = loop_event.messages[0]
+        pending_calls: list[PendingToolCall] = []
+
+        for tool_call in loop_event.remote_tool_calls:
+            pending = PendingToolCall(
+                session_id=loop_event.session_id,
+                tool_call=tool_call,
+                message_id=message.id,
+                parent_message_id=message.parent_message_id,
+                ready=asyncio.get_running_loop().create_future(),
+            )
+            pending_calls.append(pending)
+
+            try:
+                await asyncio.wait_for(
+                    task_queue.put(pending),
+                    timeout=TOOL_PERSIST_TIMEOUT_SECONDS,
+                )
+            except Exception as put_error:
+                if pending.ready is not None and not pending.ready.done():
+                    pending.ready.set_exception(put_error)
+                log_exception(put_error, f"工具任务入队失败 tool={tool_call.name}")
+
+        if pending_calls:
+            # 先等待任务落库，避免客户端收到 tool_calling 后审批时任务还不存在。
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(
+                        *(pending.ready for pending in pending_calls if pending.ready is not None),
+                        return_exceptions=True,
+                    ),
+                    timeout=TOOL_PERSIST_TIMEOUT_SECONDS,
+                )
+            except TimeoutError:
+                logger.warning("工具任务落库等待超时，client_id={}", context.client_id)
+
     # 2. 定义流式生成器：生命周期完全由 generator 的 finally 托管
     async def generate_proxy_stream():
         try:
-            async for raw_chunk in upstream_response.aiter_raw():
+            # 先推送内存中该 session 的缓存事件，再拼接实时事件。
+            for cached_message in subscription.history:
+                cached_event = cached_message.loop_event
+                if cached_event.last_message_event == GlobalMessageStatus.TOOL_CALLING:
+                    try:
+                        await persist_remote_tool_calls(cached_event)
+                    except Exception as tool_error:
+                        log_exception(
+                            tool_error,
+                            f"缓存工具任务持久化失败 session_id={cached_event.session_id}",
+                        )
+                yield cached_event.to_sse()
 
-                # 拼接缓冲区并按行切分，防止网络分包截断 JSON
-                data_content = raw_chunk.decode("utf-8", errors="ignore").strip()
-                lines = data_content.split("\n")
-                if not lines:
+            while True:
+                try:
+                    message = await asyncio.wait_for(subscription.get(), timeout=3.0)
+                except asyncio.TimeoutError:
+                    if not bridge.running:
+                        break
                     continue
 
-                current_event = lines[0][len("event:"):].strip()
-                if current_event in [GlobalMessageStatus.TOOL_CALLING.value]:
+                loop_event = message.loop_event
+                if loop_event.last_message_event == GlobalMessageStatus.TOOL_CALLING:
                     try:
-                        data = lines[1][len("data:"):].strip()
-                        loop_event: LoopEvent = LoopEvent.model_validate_json(data)
-                        if loop_event.remote_tool_calls:
-                            message = loop_event.messages[0]
-                            pending_calls: list[PendingToolCall] = []
+                        await persist_remote_tool_calls(loop_event)
+                    except Exception as tool_error:
+                        log_exception(
+                            tool_error,
+                            f"工具任务持久化失败 session_id={loop_event.session_id}",
+                        )
 
-                            for tool_call in loop_event.remote_tool_calls or []:
-                                pending = PendingToolCall(
-                                    session_id=loop_event.session_id,
-                                    tool_call=tool_call,
-                                    message_id=message.id,
-                                    parent_message_id=message.parent_message_id,
-                                    ready=asyncio.get_running_loop().create_future(),
-                                )
-                                pending_calls.append(pending)
+                yield loop_event.to_sse()
 
-                                try:
-                                    await asyncio.wait_for(
-                                        task_queue.put(pending),
-                                        timeout=TOOL_PERSIST_TIMEOUT_SECONDS,
-                                    )
-                                except Exception as put_error:
-                                    if pending.ready is not None and not pending.ready.done():
-                                        pending.ready.set_exception(put_error)
-                                    log_exception(put_error,
-                                                  f"工具任务入队失败 tool={tool_call.name}")
-
-                            if pending_calls:
-                                # 先等待任务落库，避免客户端收到 tool_calling 后审批时任务还不存在。
-                                try:
-                                    await asyncio.wait_for(
-                                        asyncio.gather(
-                                            *(pending.ready for pending in pending_calls
-                                              if pending.ready is not None),
-                                            return_exceptions=True,
-                                        ),
-                                        timeout=TOOL_PERSIST_TIMEOUT_SECONDS,
-                                    )
-                                except TimeoutError:
-                                    logger.warning(
-                                        "工具任务落库等待超时，client_id={}",
-                                        context.client_id,
-                                    )
-
-                    except Exception as parse_err:
-                        log_exception(parse_err,
-                                      f"解析或推送持久化任务失败: {parse_err}, 原始数据: {data_content}")
-
-                yield raw_chunk
-
-        except Exception as e:
-            raise e
         finally:
+            subscription.close()
             logger.info(f"{context.client_id} close sse")
-            # 3. 清理收尾：通知后台 Worker 优雅退出，并关闭上游连接
+            # 3. 清理收尾：通知后台 Worker 优雅退出
             try:
                 await asyncio.wait_for(
                     task_queue.put(None),
@@ -248,18 +251,13 @@ async def subscribe(
                 logger.warning(f"{context.client_id} SSE 关闭时保存队列已满，跳过停止信号")
 
             try:
-                # 等待队列中剩余任务处理完毕（可设超时防死等）
                 await asyncio.wait_for(task_queue.join(), timeout=3.0)
             except TimeoutError:
                 logger.warning(f"{context.client_id} SSE 关闭时部分后台持久化任务未能在超时时间内完成")
 
-            # 取消 Worker 任务，并等待其退出，避免遗留半完成事务。
             worker_task.cancel()
             with suppress(asyncio.CancelledError):
                 await worker_task
-
-            # 安全关闭上游代理连接
-            await upstream_response.aclose()
 
     return StreamingResponse(
         generate_proxy_stream(),
@@ -268,7 +266,7 @@ async def subscribe(
             "Cache-Control": "no-cache",
             "X-Accel-Buffering": "no",
             "X-Local-Request-ID": context.local_request_id,
-            "X-Request-ID": upstream_response.headers.get("x-request-id", "-"),
-            "X-Request-Date": upstream_response.headers.get("x-request-date", "-"),
+            "X-Request-ID": bridge.response_headers.get("x-request-id", "-"),
+            "X-Request-Date": bridge.response_headers.get("x-request-date", "-"),
         }
     )

@@ -360,6 +360,7 @@ export const fromServerMessage = (message: MessageResponse): LocalChatMessage =>
   tool_call_status: message.run_status ?? null,
   approval_status: message.approval_status ?? null,
   run_status: message.run_status ?? null,
+  tool_tasks: message.tool_tasks ?? null,
   stop_flag: message.stop_flag ?? undefined,
   history: true,
   streaming: false,
