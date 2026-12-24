@@ -29,6 +29,7 @@ class AgentLoop:
         self.request = request
 
         self.client_id = request.client_id
+        self.sub_id = request.sub_id
         self.session_id = request.session_id
         self.enable_summary = request.enable_summary
 
@@ -69,6 +70,7 @@ class AgentLoop:
                             message = event
                             yield LoopEvent(
                                 client_id=self.client_id,
+                                sub_id=self.sub_id,
                                 session_id=self.session_id,
                                 messages=[message],
                                 tool_call_messages=None,
@@ -81,7 +83,9 @@ class AgentLoop:
                             GlobalMessageStatus.THINKING_END.value]:
                             all_messages.append(event)
                             last_message_event = event.status
-                            yield LoopEvent(client_id=self.client_id, session_id=self.session_id,
+                            yield LoopEvent(client_id=self.client_id,
+                                            sub_id=self.sub_id,
+                                            session_id=self.session_id,
                                             messages=[event], tool_calls=None,
                                             remote_tool_calls=None,
                                             last_message_event=last_message_event)
@@ -116,6 +120,7 @@ class AgentLoop:
                             if remote_calls:
                                 yield LoopEvent(
                                     client_id=self.client_id,
+                                    sub_id=self.sub_id,
                                     session_id=self.session_id,
                                     messages=[message],
                                     tool_call_messages=tool_call_messages,
@@ -129,8 +134,12 @@ class AgentLoop:
                                                                        tool_calls)
 
                                 loop_event = LoopEvent(
-                                    client_id=self.client_id, session_id=self.session_id,
-                                    messages=[event], tool_calls=None, remote_tool_calls=None,
+                                    client_id=self.client_id,
+                                    sub_id=self.sub_id,
+                                    session_id=self.session_id,
+                                    messages=[event],
+                                    tool_calls=None,
+                                    remote_tool_calls=None,
                                     last_message_event=last_message_event
                                 )
                                 yield loop_event
@@ -138,7 +147,9 @@ class AgentLoop:
                         else:
                             last_message_event = event.status
                             loop_event = LoopEvent(client_id=self.client_id,
-                                                   session_id=self.session_id, messages=[event],
+                                                   sub_id=self.sub_id,
+                                                   session_id=self.session_id,
+                                                   messages=[event],
                                                    tool_calls=None, remote_tool_calls=None,
                                                    last_message_event=last_message_event)
                             yield loop_event
@@ -147,6 +158,7 @@ class AgentLoop:
                     yield LoopEvent(
                         last_message_event=GlobalMessageStatus.ERROR,
                         client_id=self.client_id,
+                        sub_id=self.sub_id,
                         session_id=self.session_id,
                         error=False,
                         messages=[
@@ -168,8 +180,12 @@ class AgentLoop:
                 if response:
                     summary_messages.append(response)
 
-                yield LoopEvent(client_id=self.client_id, session_id=self.session_id, summary=True,
-                                messages=summary_messages, tool_calls=None,
+                yield LoopEvent(client_id=self.client_id,
+                                sub_id=self.sub_id,
+                                session_id=self.session_id,
+                                summary=True,
+                                messages=summary_messages,
+                                tool_calls=None,
                                 last_message_event=GlobalMessageStatus.ALL_MESSAGES)
                 return
         except Exception as e:
@@ -178,6 +194,7 @@ class AgentLoop:
             yield LoopEvent(
                 last_message_event=GlobalMessageStatus.ERROR,
                 client_id=self.client_id,
+                sub_id=self.sub_id,
                 session_id=self.session_id,
                 error=True,
                 messages=[

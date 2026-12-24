@@ -80,7 +80,7 @@ async def test_gemini_normal_message(client, settings, tmp_path):
         session_title=name,
         llm=LLMParamRequest(
             provider="gemini",
-            model="gemini-3.8-flash",
+            model="gemini-3.6-flash",
             temperature=1,
             api_key=key,
         ),
@@ -95,9 +95,11 @@ async def test_gemini_normal_message(client, settings, tmp_path):
     )
 
     client_id = "client-" + uuid4().hex
+    sub_id = "sub-" + uuid4().hex
+    headers = {"X-Client-ID": client_id}
 
     async with asyncio.timeout(180):
-        response = await cloud.events.subscribe(client_id)
+        response = await cloud.events.subscribe(headers=headers)
         assert response.status_code == 200
         try:
             lines = response.aiter_lines()
@@ -105,7 +107,7 @@ async def test_gemini_normal_message(client, settings, tmp_path):
             assert event == "connected"
             assert connected["client_id"] == client_id
 
-            submitted = await cloud.events.submit(client_id, session_id, body)
+            submitted = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
 
             events: list[tuple[str, dict]] = []
@@ -156,9 +158,11 @@ async def test_gemini_thinking_normal_message(client, settings, tmp_path):
     )
 
     client_id = "client-" + uuid4().hex
+    sub_id = "sub-" + uuid4().hex
+    headers = {"X-Client-ID": client_id}
 
     async with asyncio.timeout(180):
-        response = await cloud.events.subscribe(client_id)
+        response = await cloud.events.subscribe(headers=headers)
         assert response.status_code == 200
         try:
             lines = response.aiter_lines()
@@ -166,7 +170,7 @@ async def test_gemini_thinking_normal_message(client, settings, tmp_path):
             assert event == "connected"
             assert connected["client_id"] == client_id
 
-            submitted = await cloud.events.submit(client_id, session_id, body)
+            submitted = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
 
             events: list[tuple[str, dict]] = []
@@ -185,7 +189,7 @@ async def test_gemini_thinking_normal_message(client, settings, tmp_path):
                 )
             )
 
-            submitted = await cloud.events.submit(client_id, session_id, body)
+            submitted = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
             while True:
                 event, payload = await _read_event(lines)
@@ -233,7 +237,7 @@ async def test_gemini_tool_call_message(client, settings, tmp_path):
         session_title=name,
         llm=LLMParamRequest(
             provider="gemini",
-            model="gemini-3.8-flash",
+            model="gemini-3.6-flash",
             temperature=1,
             api_key=key,
         ),
@@ -248,9 +252,11 @@ async def test_gemini_tool_call_message(client, settings, tmp_path):
     )
 
     client_id = "client-" + uuid4().hex
+    sub_id = "sub-" + uuid4().hex
+    headers = {"X-Client-ID": client_id}
 
-    async with asyncio.timeout(45):
-        response = await cloud.events.subscribe(client_id)
+    async with asyncio.timeout(180):
+        response = await cloud.events.subscribe(headers=headers)
         assert response.status_code == 200
         try:
             lines = response.aiter_lines()
@@ -258,7 +264,7 @@ async def test_gemini_tool_call_message(client, settings, tmp_path):
             assert event == "connected"
             assert connected["client_id"] == client_id
 
-            submitted = await cloud.events.submit(client_id, session_id, body)
+            submitted = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
 
             events: list[tuple[str, dict]] = []
@@ -327,10 +333,13 @@ async def test_gemini_tool_execution(client, settings, tmp_path):
     )
 
     client_id = "client-" + uuid4().hex
+    sub_id = "sub-" + uuid4().hex
+    headers = {"X-Client-ID": client_id}
+
     tool_result = json.dumps({"content": "GEMINI_TOOL_EXECUTED_OK"}, ensure_ascii=False)
 
     async with asyncio.timeout(300):
-        response = await cloud.events.subscribe(client_id)
+        response = await cloud.events.subscribe(headers=headers)
         assert response.status_code == 200
         try:
             lines = response.aiter_lines()
@@ -338,7 +347,7 @@ async def test_gemini_tool_execution(client, settings, tmp_path):
             assert event == "connected"
             assert connected["client_id"] == client_id
 
-            submitted: BaseResponse = await cloud.events.submit(client_id, session_id, body)
+            submitted: BaseResponse = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
 
             tool_event: LoopEvent | None = None
@@ -374,7 +383,7 @@ async def test_gemini_tool_execution(client, settings, tmp_path):
                     content=tool_result,
                 )
             ]
-            submitted = await cloud.events.submit(client_id, session_id, body)
+            submitted = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
 
             final_content = ""
@@ -429,7 +438,7 @@ async def test_gemini_multiple_turn_execution(client, settings, tmp_path):
         session_title=name,
         llm=LLMParamRequest(
             provider="gemini",
-            model="gemini-3.6-flash",
+            model="gemini-3.5-flash-lite",
             temperature=1,
             api_key=key,
         ),
@@ -444,10 +453,13 @@ async def test_gemini_multiple_turn_execution(client, settings, tmp_path):
     )
 
     client_id = "client-" + uuid4().hex
+    sub_id = "sub-" + uuid4().hex
+    headers = {"X-Client-ID": client_id}
+
     tool_result = json.dumps({"content": "GEMINI_TOOL_EXECUTED_OK"}, ensure_ascii=False)
 
     async with asyncio.timeout(300):
-        response = await cloud.events.subscribe(client_id)
+        response = await cloud.events.subscribe(headers=headers)
         assert response.status_code == 200
         try:
             lines = response.aiter_lines()
@@ -455,7 +467,7 @@ async def test_gemini_multiple_turn_execution(client, settings, tmp_path):
             assert event == "connected"
             assert connected["client_id"] == client_id
 
-            submitted: BaseResponse = await cloud.events.submit(client_id, session_id, body)
+            submitted: BaseResponse = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
 
             tool_event: LoopEvent | None = None
@@ -491,7 +503,7 @@ async def test_gemini_multiple_turn_execution(client, settings, tmp_path):
                     content=tool_result,
                 )
             ]
-            submitted = await cloud.events.submit(client_id, session_id, body)
+            submitted = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
 
             final_content = ""
@@ -519,7 +531,7 @@ async def test_gemini_multiple_turn_execution(client, settings, tmp_path):
                     content="你好厉害啊",
                 )
             ]
-            submitted = await cloud.events.submit(client_id, session_id, body)
+            submitted = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
 
             while True:
@@ -580,7 +592,7 @@ async def test_gemini_two_tools_execution(client, settings, tmp_path):
         session_title=name,
         llm=LLMParamRequest(
             provider="gemini",
-            model="gemini-3.6-flash",
+            model="gemini-3.5-flash-lite",
             temperature=1,
             api_key=key,
         ),
@@ -600,6 +612,9 @@ async def test_gemini_two_tools_execution(client, settings, tmp_path):
     )
 
     client_id = "client-" + uuid4().hex
+    sub_id = "sub-" + uuid4().hex
+    headers = {"X-Client-ID": client_id}
+
     marker_a = "GEMINI_TOOL_A_OK"
     marker_b = "GEMINI_TOOL_B_OK"
     tool_results = {
@@ -608,7 +623,7 @@ async def test_gemini_two_tools_execution(client, settings, tmp_path):
     }
 
     async with asyncio.timeout(300):
-        response = await cloud.events.subscribe(client_id)
+        response = await cloud.events.subscribe(headers=headers)
         assert response.status_code == 200
         try:
             lines = response.aiter_lines()
@@ -616,7 +631,7 @@ async def test_gemini_two_tools_execution(client, settings, tmp_path):
             assert event == "connected"
             assert connected["client_id"] == client_id
 
-            submitted: BaseResponse = await cloud.events.submit(client_id, session_id, body)
+            submitted: BaseResponse = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
 
             tool_event: LoopEvent | None = None
@@ -648,7 +663,7 @@ async def test_gemini_two_tools_execution(client, settings, tmp_path):
                 )
                 for index, call in enumerate(calls)
             ]
-            submitted = await cloud.events.submit(client_id, session_id, body)
+            submitted = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
 
             final_content = ""

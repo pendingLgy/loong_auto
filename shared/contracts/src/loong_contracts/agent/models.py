@@ -69,7 +69,8 @@ class ToolDefinition(BaseModel):
 class ModelRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    client_id: str | None = Field(default=None)
+    client_id: str
+    sub_id: str
     session_id: str | None = Field(default=None)
     parent_message_id: str | None = Field(default=None)
     messages: list[Message] = Field(default_factory=list, min_length=1)
@@ -91,7 +92,8 @@ class ModelRequest(BaseModel):
 class LoopEvent(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    client_id: str | None = Field(default=None, description="client_id")
+    client_id: str = Field(description="client_id")
+    sub_id: str | None = Field(default=None, description="sub_id")
     error: bool = Field(default=False, description="错误标识")
     summary: bool = Field(default=False, description="汇总消息标识")
     session_id: str | None = Field(default=None, description="session_id")

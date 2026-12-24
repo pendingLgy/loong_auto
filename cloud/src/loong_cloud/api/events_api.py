@@ -38,19 +38,23 @@ from loong_cloud.storage.session_store import SessionStore
 router = APIRouter(prefix="/events", tags=["对话事件"])
 
 
-@router.get("/chat/{client_id}/sse")
+@router.get("/chat/sse_sub")
 @inject
-async def chat_sse(
+async def sse_sub(
     request: Request,
-    client_id: str,
     message_store: MessageStore = Depends(Provide["MessageStore"]),
     session_store: SessionStore = Depends(Provide["SessionStore"]),
 ) -> StreamingResponse:
     """先建立订阅；对话完成后保持连接，空闲时每 15 秒发送心跳。"""
+
+    client_id = request.headers.get("x-client-id")
+    if not client_id:
+        raise HTTPException(status_code=500, detail="Request param error")
+
     sessions = _sessions(request)
     key = _session_key(request, client_id)
     if key in sessions:
-        raise HTTPException(status_code=409, detail="当前客户端已有 SSE 连接")
+        raise HTTPException(status_code=409, detail="SSE Connect exist")
 
     tenant_id = request.state.identity.tenant_id
     user_id = request.state.identity.id
@@ -158,16 +162,20 @@ async def chat_sse(
     )
 
 
-@router.post("/chat/{client_id}/messages/{session_id}")
+@router.post("/chat/{sub_id}/messages/{session_id}")
 @inject
 async def submit_message(
     request: Request,
-    client_id: str,
+    sub_id: str,
     session_id: str,
     body: AddMessageRequest,
     message_store: MessageStore = Depends(Provide["MessageStore"]),
 ):
     """保存消息后启动对话任务，结果通过已建立的 SSE 连接推送。"""
+    client_id = request.headers.get("x-client-id")
+    if not client_id:
+        return Response.fail(request, msg="Request param error")
+
     supplier = request.app.state.supplier
     if not body.llm:
         return Response.fail(request, msg="Please select model")
@@ -217,6 +225,7 @@ async def submit_message(
 
         model_request = ModelRequest(
             client_id=client_id,
+            sub_id=sub_id,
             session_id=session_id,
             parent_message_id=body.parent_message_id,
             messages=messages,
@@ -338,7 +347,8 @@ async def _run_dialogue(
     request: ModelRequest,
 ) -> None:
     client_id = request.client_id
-    session_id = request.session_id
+    sub_id = request.sub_id
+    session_id = request.session_id or ""
     parent_message_id = request.parent_message_id
 
     try:
@@ -370,6 +380,7 @@ async def _run_dialogue(
                 LoopEvent(
                     last_message_event=GlobalMessageStatus.ERROR,
                     client_id=client_id,
+                    sub_id=sub_id,
                     session_id=session_id,
                     error=False,
                     messages=[
@@ -389,6 +400,7 @@ async def _run_dialogue(
                 LoopEvent(
                     last_message_event=GlobalMessageStatus.STOP,
                     client_id=client_id,
+                    sub_id=sub_id,
                     session_id=session_id,
                     error=True,
                     messages=[

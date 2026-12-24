@@ -69,7 +69,8 @@ class CloudClient:
     async def send(self, request, *, stream=False):
         return await self.http.send(request, stream=stream)
 
-    async def request(self, method: str, path: str, response_type: type[T], *, body=None, params=None, headers: httpx.Headers | dict[str, str] | list[tuple[str, str]] | None = None) -> T:
+    async def request(self, method: str, path: str, response_type: type[T], *, body=None, params=None,
+                      headers: httpx.Headers | dict[str, str] | list[tuple[str, str]] | None = None) -> T:
         request = self.build_request(method, path, json=_wire(body) if body is not None else None, params=params, headers=headers)
         response = await self.send(request)
         response.raise_for_status()
@@ -77,12 +78,16 @@ class CloudClient:
 
         return TypeAdapter(response_type).validate_python(data)
 
-    async def stream_response(self, method: str, path: str, *, body=None) -> httpx.Response:
+    async def stream_response(self, method: str, path: str, *, body=None,
+                              headers: httpx.Headers | dict[str, str] | list[tuple[str, str]] | None = None) -> httpx.Response:
         """
         发送 SSE 流式请求，返回打开的 httpx.Response 对象。
         【注意】关闭连接的责任完全交由调用方（在消费完流或发生异常后调用 response.aclose()）。
         """
-        request = self.build_request(method, path, headers={"Accept": "text/event-stream"}, json=_wire(body) if body else None)
+
+        headers = headers or {}
+        headers.setdefault("Accept","text/event-stream")
+        request = self.build_request(method, path, headers=headers, json=_wire(body) if body else None)
         response = await self.send(request, stream=True)
         try:
             response.raise_for_status()
@@ -156,13 +161,13 @@ class EventsAPI:
         self.client: CloudClient = client
         self.prefix = prefix
 
-    async def subscribe(self, client_id: str) -> httpx.Response:
+    async def subscribe(self,headers: httpx.Headers | dict[str, str] | list[tuple[str, str]] | None = None) -> httpx.Response:
         """返回事件订阅的 SSE 响应对象，由调用方管理生命周期。"""
-        return await self.client.stream_response("GET", f"{self.prefix}/api/events/chat/{_segment(client_id)}/sse")
+        return await self.client.stream_response("GET", f"{self.prefix}/api/events/chat/sse_sub",headers=headers)
 
     async def submit(
         self,
-        client_id: str,
+        sub_id: str,
         session_id: str,
         body: AddMessageRequest,
         *,
@@ -171,7 +176,7 @@ class EventsAPI:
         """向已订阅的连接提交一轮消息。"""
         return await self.client.request(
             "POST",
-            f"{self.prefix}/api/events/chat/{_segment(client_id)}/messages/{_segment(session_id)}",
+            f"{self.prefix}/api/events/chat/{_segment(sub_id)}/messages/{_segment(session_id)}",
             BaseResponse[None],
             body=body,
             headers=headers,
@@ -179,7 +184,7 @@ class EventsAPI:
 
     async def retry(
         self,
-        client_id: str,
+        sub_id: str,
         session_id: str,
         body: AddMessageRequest,
         *,
@@ -188,7 +193,7 @@ class EventsAPI:
         """向已订阅的连接提交一轮消息。"""
         return await self.client.request(
             "POST",
-            f"{self.prefix}/api/events/chat/{_segment(client_id)}/messages/{_segment(session_id)}/retry",
+            f"{self.prefix}/api/events/chat/{_segment(sub_id)}/messages/{_segment(session_id)}/retry",
             BaseResponse[None],
             body=body,
             headers=headers,

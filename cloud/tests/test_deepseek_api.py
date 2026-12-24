@@ -97,8 +97,11 @@ async def test_deepseek_thinking_mode_returns_reason(client, settings, tmp_path)
     )
 
     client_id = "client-" + uuid4().hex
+    sub_id = "sub-" + uuid4().hex
+    headers = {"X-Client-ID":client_id}
+
     messages: list[dict] = []
-    response = await cloud.events.subscribe(client_id)
+    response = await cloud.events.subscribe(headers=headers)
     assert response.status_code == 200
     try:
         async with asyncio.timeout(180):
@@ -107,7 +110,7 @@ async def test_deepseek_thinking_mode_returns_reason(client, settings, tmp_path)
             assert event == "connected"
             assert connected["client_id"] == client_id
 
-            submitted = await cloud.events.submit(client_id, session_id, body)
+            submitted = await cloud.events.submit(sub_id, session_id, body,headers=headers)
             assert submitted.code == 200
 
             while True:
@@ -129,7 +132,7 @@ async def test_deepseek_thinking_mode_returns_reason(client, settings, tmp_path)
                 )
             )
 
-            submitted = await cloud.events.submit(client_id, session_id, body)
+            submitted = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
 
             while True:
@@ -188,8 +191,11 @@ async def test_deepseek_normal_message(client, settings, tmp_path):
     )
 
     client_id = "client-" + uuid4().hex
+    sub_id = "sub-" + uuid4().hex
+    headers = {"X-Client-ID": client_id}
+
     messages: list[dict] = []
-    response = await cloud.events.subscribe(client_id)
+    response = await cloud.events.subscribe(headers=headers)
     assert response.status_code == 200
     try:
         lines = response.aiter_lines()
@@ -197,7 +203,7 @@ async def test_deepseek_normal_message(client, settings, tmp_path):
         assert event == "connected"
         assert connected["client_id"] == client_id
 
-        submitted: BaseResponse = await cloud.events.submit(client_id, session_id, body)
+        submitted: BaseResponse = await cloud.events.submit(sub_id, session_id, body,headers=headers)
         assert submitted.code == 200
 
         async with asyncio.timeout(180):
@@ -263,8 +269,11 @@ async def test_deepseek_single_tool_call(client, settings, tmp_path):
     )
 
     client_id = "client-" + uuid4().hex
+    sub_id = "sub-" + uuid4().hex
+    headers = {"X-Client-ID": client_id}
+
     tool_event: LoopEvent | None = None
-    response = await cloud.events.subscribe(client_id)
+    response = await cloud.events.subscribe(headers=headers)
     assert response.status_code == 200
     try:
         lines = response.aiter_lines()
@@ -272,7 +281,7 @@ async def test_deepseek_single_tool_call(client, settings, tmp_path):
         assert event == "connected"
         assert connected["client_id"] == client_id
 
-        submitted: BaseResponse = await cloud.events.submit(client_id, session_id, body)
+        submitted: BaseResponse = await cloud.events.submit(sub_id, session_id, body, headers=headers)
         assert submitted.code == 200
 
         async with asyncio.timeout(180):
@@ -355,8 +364,11 @@ async def test_deepseek_multiple_tool_calls(client, settings, tmp_path):
     )
 
     client_id = "client-" + uuid4().hex
+    sub_id = "sub-" + uuid4().hex
+    headers = {"X-Client-ID": client_id}
+
     tool_event: LoopEvent | None = None
-    response = await cloud.events.subscribe(client_id)
+    response = await cloud.events.subscribe(headers=headers)
     assert response.status_code == 200
     try:
         lines = response.aiter_lines()
@@ -364,7 +376,7 @@ async def test_deepseek_multiple_tool_calls(client, settings, tmp_path):
         assert event == "connected"
         assert connected["client_id"] == client_id
 
-        submitted: BaseResponse = await cloud.events.submit(client_id, session_id, body)
+        submitted: BaseResponse = await cloud.events.submit(sub_id, session_id, body, headers=headers)
         assert submitted.code == 200
 
         async with asyncio.timeout(180):
@@ -436,10 +448,13 @@ async def test_deepseek_tool_execution(client, settings, tmp_path):
     )
 
     client_id = "client-" + uuid4().hex
+    sub_id = "sub-" + uuid4().hex
+    headers = {"X-Client-ID": client_id}
+
     tool_result = json.dumps({"content": "DEEPSEEK_TOOL_EXECUTED_OK"}, ensure_ascii=False)
 
     async with asyncio.timeout(300):
-        response = await cloud.events.subscribe(client_id)
+        response = await cloud.events.subscribe(headers=headers)
         assert response.status_code == 200
         try:
             lines = response.aiter_lines()
@@ -447,7 +462,7 @@ async def test_deepseek_tool_execution(client, settings, tmp_path):
             assert event == "connected"
             assert connected["client_id"] == client_id
 
-            submitted: BaseResponse = await cloud.events.submit(client_id, session_id, body)
+            submitted: BaseResponse = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
 
             tool_event: LoopEvent | None = None
@@ -482,7 +497,7 @@ async def test_deepseek_tool_execution(client, settings, tmp_path):
                     content=tool_result,
                 )
             ]
-            submitted = await cloud.events.submit(client_id, session_id, body)
+            submitted = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
 
             final_content = ""
@@ -567,6 +582,9 @@ async def test_deepseek_two_tools_execution(client, settings, tmp_path):
     )
 
     client_id = "client-" + uuid4().hex
+    sub_id = "sub-" + uuid4().hex
+    headers = {"X-Client-ID": client_id}
+
     marker_a = "DEEPSEEK_TOOL_A_OK"
     marker_b = "DEEPSEEK_TOOL_B_OK"
     tool_results = {
@@ -575,7 +593,7 @@ async def test_deepseek_two_tools_execution(client, settings, tmp_path):
     }
 
     async with asyncio.timeout(300):
-        response = await cloud.events.subscribe(client_id)
+        response = await cloud.events.subscribe(headers=headers)
         assert response.status_code == 200
         try:
             lines = response.aiter_lines()
@@ -583,7 +601,7 @@ async def test_deepseek_two_tools_execution(client, settings, tmp_path):
             assert event == "connected"
             assert connected["client_id"] == client_id
 
-            submitted: BaseResponse = await cloud.events.submit(client_id, session_id, body)
+            submitted: BaseResponse = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
 
             tool_event: LoopEvent | None = None
@@ -619,7 +637,7 @@ async def test_deepseek_two_tools_execution(client, settings, tmp_path):
 
             body.parent_message_id = tool_event.messages[-1].id
 
-            submitted = await cloud.events.submit(client_id, session_id, body)
+            submitted = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
 
             final_content = ""

@@ -96,9 +96,11 @@ async def test_claude_normal_message(client, settings, tmp_path):
     )
 
     client_id = "client-" + uuid4().hex
+    sub_id = "sub-" + uuid4().hex
+    headers = {"X-Client-ID": client_id}
 
     async with asyncio.timeout(45):
-        response = await cloud.events.subscribe(client_id)
+        response = await cloud.events.subscribe(headers=headers)
         assert response.status_code == 200
         try:
             lines = response.aiter_lines()
@@ -106,7 +108,7 @@ async def test_claude_normal_message(client, settings, tmp_path):
             assert event == "connected"
             assert connected["client_id"] == client_id
 
-            submitted = await cloud.events.submit(client_id, session_id, body)
+            submitted = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
 
             events: list[tuple[str, dict]] = []
@@ -154,9 +156,11 @@ async def test_claude_thinking_normal_message(client, settings, tmp_path):
     )
 
     client_id = "client-" + uuid4().hex
+    sub_id = "sub-" + uuid4().hex
+    headers = {"X-Client-ID": client_id}
 
     async with asyncio.timeout(180):
-        response = await cloud.events.subscribe(client_id)
+        response = await cloud.events.subscribe(headers=headers)
         assert response.status_code == 200
         try:
             lines = response.aiter_lines()
@@ -164,7 +168,7 @@ async def test_claude_thinking_normal_message(client, settings, tmp_path):
             assert event == "connected"
             assert connected["client_id"] == client_id
 
-            submitted = await cloud.events.submit(client_id, session_id, body)
+            submitted = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
 
             events: list[tuple[str, dict]] = []
@@ -183,7 +187,7 @@ async def test_claude_thinking_normal_message(client, settings, tmp_path):
                 )
             )
 
-            submitted = await cloud.events.submit(client_id, session_id, body)
+            submitted = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
             while True:
                 event, payload = await _read_event(lines)
@@ -200,7 +204,7 @@ async def test_claude_thinking_normal_message(client, settings, tmp_path):
                 )
             )
 
-            submitted = await cloud.events.submit(client_id, session_id, body)
+            submitted = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
             while True:
                 event, payload = await _read_event(lines)
@@ -264,9 +268,11 @@ async def test_claude_tool_call_message(client, settings, tmp_path):
     )
 
     client_id = "client-" + uuid4().hex
+    sub_id = "sub-" + uuid4().hex
+    headers = {"X-Client-ID": client_id}
 
     async with asyncio.timeout(45):
-        response = await cloud.events.subscribe(client_id)
+        response = await cloud.events.subscribe(headers=headers)
         assert response.status_code == 200
         try:
             lines = response.aiter_lines()
@@ -274,7 +280,7 @@ async def test_claude_tool_call_message(client, settings, tmp_path):
             assert event == "connected"
             assert connected["client_id"] == client_id
 
-            submitted = await cloud.events.submit(client_id, session_id, body)
+            submitted = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
 
             events: list[tuple[str, dict]] = []
@@ -344,10 +350,13 @@ async def test_claude_tool_execution(client, settings, tmp_path):
     )
 
     client_id = "client-" + uuid4().hex
+    sub_id = "sub-" + uuid4().hex
+    headers = {"X-Client-ID": client_id}
+
     tool_result = json.dumps({"content": "CLAUDE_TOOL_EXECUTED_OK"}, ensure_ascii=False)
 
     async with asyncio.timeout(300):
-        response = await cloud.events.subscribe(client_id)
+        response = await cloud.events.subscribe(headers=headers)
         assert response.status_code == 200
         try:
             lines = response.aiter_lines()
@@ -355,7 +364,7 @@ async def test_claude_tool_execution(client, settings, tmp_path):
             assert event == "connected"
             assert connected["client_id"] == client_id
 
-            submitted: BaseResponse = await cloud.events.submit(client_id, session_id, body)
+            submitted: BaseResponse = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
 
             tool_event: LoopEvent | None = None
@@ -363,7 +372,7 @@ async def test_claude_tool_execution(client, settings, tmp_path):
                 event, payload = await _read_event(lines)
                 if event == "heartbeat":
                     continue
-                print(f"\nevent:{event} data:{json.dumps(payload, ensure_ascii=False)}")
+                print(f"\nevent:{event} \ndata:\n{json.dumps(payload, ensure_ascii=False)}")
 
                 current = LoopEvent.model_validate(payload)
                 assert not current.error, "工具调用执行失败"
@@ -390,7 +399,7 @@ async def test_claude_tool_execution(client, settings, tmp_path):
                     content=tool_result,
                 )
             ]
-            submitted = await cloud.events.submit(client_id, session_id, body)
+            submitted = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
 
             final_content = ""
@@ -398,7 +407,7 @@ async def test_claude_tool_execution(client, settings, tmp_path):
                 event, payload = await _read_event(lines)
                 if event == "heartbeat":
                     continue
-                print(f"\n2 event:{event} data:{json.dumps(payload, ensure_ascii=False)}")
+                print(f"\n2 event:{event} \ndata:\n{json.dumps(payload, ensure_ascii=False)}")
                 loop_event = LoopEvent.model_validate(payload)
                 assert not loop_event.error, "工具结果提交失败"
                 for message in loop_event.messages or []:
@@ -460,10 +469,13 @@ async def test_claude_multiple_turn_execution(client, settings, tmp_path):
     )
 
     client_id = "client-" + uuid4().hex
+    sub_id = "sub-" + uuid4().hex
+    headers = {"X-Client-ID": client_id}
+
     tool_result = json.dumps({"content": "CLAUDE_TOOL_EXECUTED_OK"}, ensure_ascii=False)
 
     async with asyncio.timeout(300):
-        response = await cloud.events.subscribe(client_id)
+        response = await cloud.events.subscribe(headers=headers)
         assert response.status_code == 200
         try:
             lines = response.aiter_lines()
@@ -471,7 +483,7 @@ async def test_claude_multiple_turn_execution(client, settings, tmp_path):
             assert event == "connected"
             assert connected["client_id"] == client_id
 
-            submitted: BaseResponse = await cloud.events.submit(client_id, session_id, body)
+            submitted: BaseResponse = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
 
             tool_event: LoopEvent | None = None
@@ -506,7 +518,7 @@ async def test_claude_multiple_turn_execution(client, settings, tmp_path):
                     content=tool_result,
                 )
             ]
-            submitted = await cloud.events.submit(client_id, session_id, body)
+            submitted = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
 
             final_content = ""
@@ -533,7 +545,7 @@ async def test_claude_multiple_turn_execution(client, settings, tmp_path):
                     content="你好厉害啊",
                 )
             ]
-            submitted = await cloud.events.submit(client_id, session_id, body)
+            submitted = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
 
             while True:
@@ -614,6 +626,9 @@ async def test_claude_two_tools_execution(client, settings, tmp_path):
     )
 
     client_id = "client-" + uuid4().hex
+    sub_id = "sub-" + uuid4().hex
+    headers = {"X-Client-ID": client_id}
+
     marker_a = "CLAUDE_TOOL_A_OK"
     marker_b = "CLAUDE_TOOL_B_OK"
     tool_results = {
@@ -622,7 +637,7 @@ async def test_claude_two_tools_execution(client, settings, tmp_path):
     }
 
     async with asyncio.timeout(300):
-        response = await cloud.events.subscribe(client_id)
+        response = await cloud.events.subscribe(headers=headers)
         assert response.status_code == 200
         try:
             lines = response.aiter_lines()
@@ -630,7 +645,7 @@ async def test_claude_two_tools_execution(client, settings, tmp_path):
             assert event == "connected"
             assert connected["client_id"] == client_id
 
-            submitted: BaseResponse = await cloud.events.submit(client_id, session_id, body)
+            submitted: BaseResponse = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
 
             tool_event: LoopEvent | None = None
@@ -662,7 +677,7 @@ async def test_claude_two_tools_execution(client, settings, tmp_path):
                 )
                 for index, call in enumerate(calls)
             ]
-            submitted = await cloud.events.submit(client_id, session_id, body)
+            submitted = await cloud.events.submit(sub_id, session_id, body, headers=headers)
             assert submitted.code == 200
 
             final_content = ""
