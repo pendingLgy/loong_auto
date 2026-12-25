@@ -1,10 +1,10 @@
 import {Show} from "solid-js";
 import {MessageTips} from "@loong/ui";
 
-import {useSessionContext} from "../../context/SessionContext";
+import {useChatContext} from "../../context/ChatContext";
 
 export function SessionConnectionTips() {
-  const {connectionError, clearConnectionError} = useSessionContext();
+  const {connectionError, clearConnectionError} = useChatContext();
   return (
     <Show when={connectionError()}>
       {(message) => (

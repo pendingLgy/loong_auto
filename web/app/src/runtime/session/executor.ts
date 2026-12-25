@@ -80,7 +80,6 @@ interface Connection {
 /** 创建聊天消息队列与 SSE 处理 pipeline。 */
 export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
   const storage: ChatStorage = createChatStorage(window.localStorage);
-  const clientId = newId("web");
 
   const queues = new Map<string, PendingChatMessage>();
   const busySessions = new Set<string>();
@@ -284,8 +283,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       reconnectTimer = undefined;
     }
 
-    const query = new URLSearchParams({clientId});
-    const url = `/api/cloud/sse/subscribe?${query.toString()}`;
+    const url = `/api/cloud/sse/subscribe`;
 
     const current: Connection = {
       sse: {close: () => undefined, closed: () => false},
@@ -749,6 +747,8 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
 
       } else if (type === MessageStatus.TOOL_CALLING) {
         appendToolCallingEvent(payload)
+      } else if (type === MessageStatus.TOOL_WAITING_APPROVED) {
+        appendToolCalledEvent(payload)
       } else if (type === MessageStatus.TOOL_CALLED) {
         appendToolCalledEvent(payload)
       }

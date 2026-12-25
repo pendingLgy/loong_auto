@@ -1,12 +1,9 @@
-import {type Accessor, createEffect, createSignal, onCleanup, onSettled, Setter} from "solid-js";
+import {type Accessor, createEffect, createSignal, onCleanup, Setter} from "solid-js";
 import type {SessionResponse, WorkspaceResponse} from "@loong/web-api";
 
 import {createSimpleContext} from "./ContextHelper";
 import {useServerContext} from "./ServerContext";
 import {useLoginContext} from "./LoginContext";
-import {type ChatExecutor, createChatExecutor} from "../runtime/session";
-import {readAuthSession} from "../store/auth";
-import {readServerConfig} from "../store/server";
 import {readSessionTabs, saveSessionTabs} from "../store/session-tabs";
 
 export interface SessionContextValue {
@@ -18,11 +15,8 @@ export interface SessionContextValue {
   sessionPinToggleFunc: (sessionId: string) => void;
   sessionLoading: Accessor<boolean>;
   sessionError: Accessor<string | null>;
-  connectionError: Accessor<string | null>;
-  clearConnectionError: () => void;
   sessionLoadFunc: (workspaceId: string) => Promise<void>;
   sessionClearFunc: () => void;
-  sessionChatExecutor: ChatExecutor;
   refreshWorkSpaceFunc: (workspaceId: string) => Promise<void>;
   setCreateChatSelectWorkspace: Setter<WorkspaceResponse | null>
   createChatSelectWorkspace: Accessor<WorkspaceResponse | null>
@@ -32,39 +26,9 @@ const sessionCtx = createSimpleContext<SessionContextValue>({
   name: "SessionContext",
   gate: true,
   init: () => {
-    const {serverApiClient, tokenManager} = useServerContext();
-    const {loginUser, loginSessionExpired} = useLoginContext();
+    const {serverApiClient} = useServerContext();
+    const {loginUser} = useLoginContext();
     const [createChatSelectWorkspace, setCreateChatSelectWorkspace] = createSignal<WorkspaceResponse | null>(null);
-    const [connectionError, setConnectionError] = createSignal<string | null>(null);
-
-    const sessionChatExecutor = createChatExecutor({
-      apiClient: () => serverApiClient,
-      tokenManager: tokenManager,
-      onSessionExpired: loginSessionExpired,
-      onConnectionError: (attempt, maxAttempts) => {
-        setConnectionError(`连接异常，正在重试 ${attempt}/${maxAttempts}`);
-      },
-      onConnectionFailed: (maxAttempts) => {
-        setConnectionError(`连接异常，重试 ${maxAttempts} 次失败`);
-      },
-      onServerError: (message) => {
-        setConnectionError(message ? `连接异常：${message}` : "连接异常");
-      },
-      onConnected: () => setConnectionError(null),
-      identity: () => {
-        const user = loginUser();
-        return {tenant_id: user?.tenant_id ?? "", user_id: user?.id ?? ""};
-      },
-      headers: () => {
-        const auth = readAuthSession();
-        const config = readServerConfig();
-        const headers: Record<string, string> = {};
-        if (auth?.access_token) headers.Authorization = `Bearer ${auth.access_token}`;
-        if (auth?.user_token) headers["X-User-Token"] = auth.user_token;
-        if (config?.security_token) headers["X-Security-Token"] = config.security_token;
-        return headers;
-      },
-    });
 
     const storedSessionTabs = readSessionTabs();
     const [sessionItems, setSessionItems] = createSignal<SessionResponse[]>([]);
@@ -136,7 +100,6 @@ const sessionCtx = createSimpleContext<SessionContextValue>({
       setSessionPinnedIds(new Set<string>());
       setSessionLoading(false);
       setSessionError(null);
-      setConnectionError(null);
     };
 
     const sessionLoadFunc = async (workspaceId: string) => {
@@ -171,7 +134,6 @@ const sessionCtx = createSimpleContext<SessionContextValue>({
       () => loginUser()?.id ?? null,
       (userId, previousUserId) => {
         if (!previousUserId || userId) return;
-        sessionChatExecutor.clearAll();
         setSessionTabs([]);
         setSessionPinnedIds(new Set<string>());
       },
@@ -179,12 +141,8 @@ const sessionCtx = createSimpleContext<SessionContextValue>({
 
     onCleanup(() => {
       requestId += 1;
-      sessionChatExecutor.stop();
     });
 
-    onSettled(() => {
-      sessionChatExecutor.start()
-    })
 
     return {
       sessionItems,
@@ -195,11 +153,8 @@ const sessionCtx = createSimpleContext<SessionContextValue>({
       sessionPinToggleFunc,
       sessionLoading,
       sessionError,
-      connectionError,
-      clearConnectionError: () => setConnectionError(null),
       sessionLoadFunc,
       sessionClearFunc,
-      sessionChatExecutor,
       refreshWorkSpaceFunc: sessionLoadFunc,
       setCreateChatSelectWorkspace,
       createChatSelectWorkspace,

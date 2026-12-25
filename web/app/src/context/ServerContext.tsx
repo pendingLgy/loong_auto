@@ -94,6 +94,10 @@ const serverCtx = createSimpleContext<ServerContextValue>({
         if (authSession?.user_token) {
           authHeader.set("X-User-Token", authSession.user_token);
         }
+        if (authSession?.user) {
+          authHeader.set("X-Tenant-Id", authSession.user.tenant_id);
+          authHeader.set("X-User-Id", authSession.user.id);
+        }
 
         const securityToken = baseConfig()?.securityToken;
         if (securityToken) {
@@ -146,11 +150,13 @@ const serverCtx = createSimpleContext<ServerContextValue>({
       try {
         await serverApiClient.health.securityToken()
         setServerConfigured(true);
+        setServerSessionExpired(false);
         setServerConnected(true);
         setServerConnectionFailed(false);
         return true;
       } catch (error) {
         setServerConnected(false);
+        setServerSessionExpired(true);
         setServerConnectionFailed(true);
         setBaseConfig(prevConfig);
         throw error;

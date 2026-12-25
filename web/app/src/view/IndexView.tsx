@@ -6,6 +6,7 @@ import {ServerProvider} from "../context/ServerContext";
 import {Router} from "./session/router";
 import {ShowLoginDialog} from "./login/LoginDialog";
 import {ServerConfig} from "./server/ServerConfig";
+import {ChatProvider} from "../context/ChatContext";
 
 /** Web 首页视图。 */
 export function IndexView() {
@@ -15,10 +16,12 @@ export function IndexView() {
         <LoginProvider>
           <ShowLoginDialog>
             <LayoutProvider>
-              <SessionProvider>
-                <Router/>
+              <ChatProvider>
+                <SessionProvider>
+                  <Router/>
+                </SessionProvider>
                 <SessionConnectionTips/>
-              </SessionProvider>
+              </ChatProvider>
             </LayoutProvider>
           </ShowLoginDialog>
         </LoginProvider>

@@ -28,7 +28,6 @@ export interface ToolExecutionLoop {
   autoExecute: (
     message: LocalChatMessage,
     sessionId: string,
-    permission: "read" | "edit" | "full",
     provider: string,
     model: string,
     thinking_level?: string | null
@@ -36,7 +35,6 @@ export interface ToolExecutionLoop {
   /** 清除当前消息的工具去重记录后重新执行（重试按钮使用）。 */
   retry: (
     message: LocalChatMessage,
-    permission: "read" | "edit" | "full",
     provider: string,
     model: string,
     thinking_level?: string | null,
@@ -48,59 +46,21 @@ export function createToolExecutionLoop(
   options: ToolExecutionLoopOptions,
 ): ToolExecutionLoop {
 
-  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-  const waitForToolResults = async (
-    sessionId: string,
-    messageId: string,
-  ) => {
-    const deadline = Date.now() + 120_000;
-    let toolInfoList = await options.client().tools.results({
-      sessionId,
-      parent_message_id: messageId,
-    });
-    while (Date.now() < deadline) {
-      if (toolInfoList.length === 0) {
-        await sleep(300);
-      } else {
-        const hasPendingApproval = toolInfoList.some(
-          (toolInfo) => toolInfo.approval_status === "pending",
-        );
-        if (hasPendingApproval) {
-          return toolInfoList;
-        }
-        const hasRunningTask = toolInfoList.some(
-          (toolInfo) =>
-            toolInfo.tool_call_status === "pending"
-            || toolInfo.tool_call_status === "running",
-        );
-        if (!hasRunningTask) {
-          return toolInfoList;
-        }
-        await sleep(500);
-      }
-      toolInfoList = await options.client().tools.results({
-        sessionId,
-        parent_message_id: messageId,
-      });
-    }
-    return toolInfoList;
-  };
-
   const submitAllTollDoneMsg = async (
     sessionId: string, messageId: string, provider: string,
     model: string,
     thinking_level?: string | null
   ) => {
-    const toolInfoList: ToolInfoResponse[] = await waitForToolResults(sessionId, messageId);
-    for (const toolInfo of toolInfoList) {
-      if (toolInfo.approval_status === "pending") continue;
-      options.chatExecutor.saveToolResult(sessionId, messageId, toolInfo);
-    }
+
+    let toolInfoList = await options.client().tools.results({
+      sessionId,
+      parent_message_id: messageId,
+    });
 
     const isDone = (toolInfo: ToolInfoResponse) =>
       toolInfo.tool_call_status === "success" || toolInfo.tool_call_status === "failed";
     const allToolCount = toolInfoList.length
+
     const doneToolCount = toolInfoList.reduce(
       (count, toolInfo) => count + (isDone(toolInfo) ? 1 : 0),
       0,
@@ -163,7 +123,6 @@ export function createToolExecutionLoop(
   const autoExecute = async (
     message: LocalChatMessage,
     sessionId:string,
-    permission: "read" | "edit" | "full",
     provider: string,
     model: string,
     thinking_level?: string | null,
@@ -179,34 +138,14 @@ export function createToolExecutionLoop(
       (toolInfo) =>
         toolInfo.approval_status === "pending" && toolInfo.tool_call_status === "pending",
     );
-    if (waiting_execute_tools.length === 0) return;
-    const remoteCallsById = new Map(
-      (message.remote_tool_calls ?? [])
-        .filter((call) => Boolean(call.id))
-        .map((call) => [String(call.id), call]),
-    );
-    let ranTool = false;
-    for (const toolInfo of waiting_execute_tools) {
-      const toolId = String(toolInfo.tool_call_id ?? "");
-      if (!toolId) continue;
-
-      const dangerous = Boolean(
-        (remoteCallsById.get(toolId)?.arguments as Record<string, unknown> | undefined)?.dangerous,
-      );
-      if (permission === "edit" && dangerous) continue;
-
-      await runTool(toolId, true);
-      ranTool = true;
-    }
-
-    if (ranTool) {
+    if (waiting_execute_tools.length === 0) {
       await submitAllTollDoneMsg(sessionId, messageId, provider, model, thinking_level);
+      return;
     }
   };
 
   const retry = async (
     message: LocalChatMessage,
-    permission: "read" | "edit" | "full",
     provider: string,
     model: string,
     thinking_level?: string | null,
@@ -216,7 +155,6 @@ export function createToolExecutionLoop(
       await autoExecute(
         message,
         message.session_id ?? options.sessionId(),
-        permission,
         provider,
         model,
         thinking_level,

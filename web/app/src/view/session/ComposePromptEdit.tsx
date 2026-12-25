@@ -19,6 +19,7 @@ import {WorkspaceSelector} from "./WorkspaceSelector";
 import {saveSessionConfig} from "../../store/session-config";
 import {emitRefreshWorkspaceSessions} from "../../event-bus";
 import {toErrorMessage} from "../../runtime/http/http-client";
+import {useChatContext} from "../../context/ChatContext";
 
 export interface ComposePromptEditProps {
   conversationId?: string;
@@ -36,7 +37,8 @@ export interface ComposePromptEditProps {
 export function ComposePromptEdit(props: ComposePromptEditProps) {
   const {serverApiClient} = useServerContext();
   const {loginUser} = useLoginContext();
-  const {sessionChatExecutor, refreshWorkSpaceFunc} = useSessionContext();
+  const {refreshWorkSpaceFunc} = useSessionContext();
+  const {sessionChatExecutor} = useChatContext();
   const {t} = useLocaleContext();
   const navigate = useNavigate();
 

@@ -32,6 +32,7 @@ import {ThreeDotsLoadingIcon} from "../../assets/icons/ThreeDotsLoadingIcon";
 import {StreamingAssistantMessage} from "./StreamingMessage";
 import {emitOpenFile} from "../../event-bus";
 import {useLoginContext} from "../../context/LoginContext";
+import {useChatContext} from "../../context/ChatContext";
 
 const measuredHeightCache = new Map<string, number>();
 
@@ -74,7 +75,7 @@ export interface ChatPanelProps {
 /** 对话主面板；按动态路由中的对话 ID 加载消息。 */
 export function ChatPanel(props: ChatPanelProps) {
   const {serverApiClient} = useServerContext();
-  const {sessionChatExecutor} = useSessionContext();
+  const {sessionChatExecutor} = useChatContext();
   const {setRightOpenFunc} = useLayoutContext();
 
   const [loading, setLoading] = createSignal(false);
@@ -221,7 +222,6 @@ export function ChatPanel(props: ChatPanelProps) {
     try {
       await toolExecutionLoop.retry(
         msg,
-        permission(),
         provider(),
         model(),
         thinkingLevel(),
@@ -394,13 +394,11 @@ export function ChatPanel(props: ChatPanelProps) {
       console.log(processed);
     }
 
-    // if (permissionReady()) {
-    //   if (lastProcessedMsg && lastProcessedMsg.role === MessageRoles.ASSISTANT && lastProcessedMsg.status === MessageStatus.TOOL_CALLING) {
-    //     if (lastProcessedMsg.tool_all_submit_flag !== true) {
-    //       void toolExecutionLoop.autoExecute(lastProcessedMsg, sessionId(), permission(), provider(), model(), thinkingLevel());
-    //     }
-    //   }
-    // }
+    if (permissionReady()) {
+      if (lastProcessedMsg && lastProcessedMsg.role === MessageRoles.ASSISTANT && lastProcessedMsg.status === MessageStatus.TOOL_CALLED) {
+        void toolExecutionLoop.autoExecute(lastProcessedMsg, sessionId(), provider(), model(), thinkingLevel());
+      }
+    }
 
     setMessages(processed);
     setSseMsgCount((c) => c + 1);

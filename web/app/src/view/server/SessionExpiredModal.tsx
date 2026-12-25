@@ -11,7 +11,7 @@ export function SessionExpiredDialog() {
     setSeconds((current) => {
       if (current <= 1) {
         window.clearInterval(timer);
-        window.location.reload();
+        // window.location.reload();
         return 0;
       }
       return current - 1;

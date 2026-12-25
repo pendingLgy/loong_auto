@@ -382,10 +382,20 @@ export const messageDate = (value: string | number | null) => {
 };
 
 
+let fallbackSeq = 0;
+
+function fallbackId(): string {
+  fallbackSeq = (fallbackSeq + 1) % 0xffff;
+  const rand = Math.random().toString(36).slice(2, 10);
+  return `${Date.now().toString(36)}-${fallbackSeq.toString(36)}-${rand}`;
+}
+
 export function newId(prefix: string | null): string {
-  if (prefix) {
-    return `${prefix}-${crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`}`;
-  } else {
-    return `${crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`}`;
-  }
+  const uuid =
+    typeof globalThis.crypto !== "undefined" &&
+    typeof globalThis.crypto.randomUUID === "function"
+      ? globalThis.crypto.randomUUID()
+      : fallbackId();
+
+  return prefix ? `${prefix}-${uuid}` : uuid;
 }

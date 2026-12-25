@@ -11,7 +11,7 @@ export const MESSAGE_ENDPOINTS = {
     "/api/cloud/common/api/messages",
   ),
   listTree: defineEndpoint<MessageListTreeRequest, MessagePageResponse>(
-    "POST",
+    "GET",
     "/api/cloud/session/{sessionId}/message/tree",
   ),
 } as const;
