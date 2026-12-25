@@ -36,6 +36,7 @@ async def test_auth_register_login_me_refresh_logout(http_client):
     assert logged_in.data.expires_in > 0
     token = logged_in.data.access_token
     http_client.headers["Authorization"] = f"Bearer {token}"
+    http_client.headers["x-user-token"] = f"{uuid4().hex}"
     try:
         current = await cloud.auth.me()
         assert current.data.id == registered.data.id

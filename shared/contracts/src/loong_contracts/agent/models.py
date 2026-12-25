@@ -41,14 +41,8 @@ class Message(BaseModel):
     content: str = ""
     tool_calls: list[ToolCall] | None = Field(default=None)
     tool_call_id: str | None = None
-    approval_status: ToolApprovalStatus | None = Field(
-        default=None,
-        description="工具审核状态",
-    )
-    run_status: ToolRunStatus | None = Field(
-        default=None,
-        description="工具执行状态",
-    )
+    approval_status: ToolApprovalStatus | None = Field(default=None, description="工具审核状态")
+    run_status: ToolRunStatus | None = Field(default=None, description="工具执行状态")
 
 
 class ToolDetail(BaseModel):

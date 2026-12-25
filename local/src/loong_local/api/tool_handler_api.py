@@ -19,76 +19,6 @@ from loong_local.service.session_config_service import SessionConfigService
 
 router = APIRouter(prefix="/tools", tags=["工具审批"])
 
-def _tool_message(
-    tool_id: str,
-    parent_message_id: str,
-    tool_call_status: ToolRunStatus | None,
-    content: str,
-    *,
-    approval_status: ToolApprovalStatus | None = None,
-) -> ToolCalledResponse:
-    return ToolCalledResponse(
-        id=uuid_str(),
-        parent_message_id=parent_message_id,
-        role=GlobalMessageRole.TOOL,
-        status=GlobalMessageStatus.TOOL_CALLED,
-        tool_call_status=tool_call_status,
-        tool_call_id=tool_id,
-        content=content,
-        approval_status=approval_status,
-    )
-
-
-def _task_response(
-    task: PendingToolTaskModel,
-    *,
-    parent_message_id: str | None = None,
-) -> ToolCalledResponse:
-    parent_id = parent_message_id or task.parent_message_id
-    if task.approval_status == ToolApprovalStatus.PENDING:
-        return _tool_message(
-            task.tool_id,
-            parent_id,
-            ToolRunStatus.PENDING,
-            "",
-            approval_status=task.approval_status,
-        )
-    if (
-        task.approval_status == ToolApprovalStatus.APPROVED
-        and task.run_status in {ToolRunStatus.PENDING, ToolRunStatus.RUNNING}
-    ):
-        return _tool_message(
-            task.tool_id,
-            parent_id,
-            ToolRunStatus.RUNNING,
-            "Tool is running",
-            approval_status=task.approval_status,
-        )
-    if task.approval_status == ToolApprovalStatus.REJECTED:
-        return _tool_message(
-            task.tool_id,
-            parent_id,
-            ToolRunStatus.SUCCESS,
-            task.result_content or "User rejected the tool",
-            approval_status=task.approval_status,
-        )
-    if task.run_status == ToolRunStatus.SUCCESS:
-        return _tool_message(
-            task.tool_id,
-            parent_id,
-            ToolRunStatus.SUCCESS,
-            task.result_content or "",
-            approval_status=task.approval_status,
-        )
-    return _tool_message(
-        task.tool_id,
-        parent_id,
-        ToolRunStatus.FAILED,
-        task.result_content or "Run tool failed",
-        approval_status=task.approval_status,
-    )
-
-
 @router.post("/{session_id}/approved/{tool_id}", response_model=BaseResponse[ToolCalledResponse])
 @inject
 async def resume_tool_endpoint(
@@ -248,3 +178,74 @@ async def list_tool_results(
         for result in results
     ]
     return Response.ok(request, data)
+
+
+
+def _tool_message(
+    tool_id: str,
+    parent_message_id: str | None,
+    tool_call_status: ToolRunStatus | None,
+    content: str,
+    *,
+    approval_status: ToolApprovalStatus | None = None,
+) -> ToolCalledResponse:
+    return ToolCalledResponse(
+        id=uuid_str(),
+        parent_message_id=parent_message_id,
+        role=GlobalMessageRole.TOOL,
+        status=GlobalMessageStatus.TOOL_CALLED,
+        run_status=tool_call_status,
+        tool_call_id=tool_id,
+        content=content,
+        approval_status=approval_status,
+    )
+
+
+def _task_response(
+    task: PendingToolTaskModel,
+    *,
+    parent_message_id: str | None = None,
+) -> ToolCalledResponse:
+    parent_id = parent_message_id or task.parent_message_id
+    if task.approval_status == ToolApprovalStatus.PENDING:
+        return _tool_message(
+            task.tool_id,
+            parent_id,
+            ToolRunStatus.PENDING,
+            "",
+            approval_status=task.approval_status,
+        )
+    if (
+        task.approval_status == ToolApprovalStatus.APPROVED
+        and task.run_status in {ToolRunStatus.PENDING, ToolRunStatus.RUNNING}
+    ):
+        return _tool_message(
+            task.tool_id,
+            parent_id,
+            ToolRunStatus.RUNNING,
+            "Tool is running",
+            approval_status=task.approval_status,
+        )
+    if task.approval_status == ToolApprovalStatus.REJECTED:
+        return _tool_message(
+            task.tool_id,
+            parent_id,
+            ToolRunStatus.SUCCESS,
+            task.result_content or "User rejected the tool",
+            approval_status=task.approval_status,
+        )
+    if task.run_status == ToolRunStatus.SUCCESS:
+        return _tool_message(
+            task.tool_id,
+            parent_id,
+            ToolRunStatus.SUCCESS,
+            task.result_content or "",
+            approval_status=task.approval_status,
+        )
+    return _tool_message(
+        task.tool_id,
+        parent_id,
+        ToolRunStatus.FAILED,
+        task.result_content or "Run tool failed",
+        approval_status=task.approval_status,
+    )

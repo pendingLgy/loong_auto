@@ -1,110 +1,68 @@
 """SSE 事件的内存存储。"""
 
+from __future__ import annotations
+
 import asyncio
-from collections import deque
-from collections.abc import Callable
-from dataclasses import dataclass
-from threading import Lock
+from typing import Optional
 
 from loong_contracts.agent.models import LoopEvent
 
 
-@dataclass(frozen=True, slots=True)
-class SSEMessage:
-    """一条已解析的 Cloud SSE 事件。"""
-
-    loop_event: LoopEvent
-
-
-class SSEEventStore:
-    """按到达顺序在内存中保存 SSE 事件。"""
-
-    def __init__(self, max_events: int = 1000):
-        if max_events < 1:
-            raise ValueError("max_events must be greater than 0")
-        self._events: deque[SSEMessage] = deque(maxlen=max_events)
-        self._listeners: set[Callable[[SSEMessage], None]] = set()
-        self._lock = Lock()
-
-    def append(self, message: SSEMessage) -> None:
-        with self._lock:
-            self._events.append(message)
-            listeners = list(self._listeners)
-        for listener in listeners:
-            listener(message)
-
-    def history(
-        self,
-        *,
-        event: str | None = None,
-    ) -> list[SSEMessage]:
-        """返回事件快照，可按事件名过滤。"""
-        with self._lock:
-            events = list(self._events)
-        if event is not None:
-            events = [
-                item for item in events
-                if (
-                    item.loop_event.last_message_event.value
-                    if hasattr(item.loop_event.last_message_event, "value")
-                    else item.loop_event.last_message_event
-                ) == event
-            ]
-        return events
-
-    def latest(
-        self,
-        *,
-        event: str | None = None,
-    ) -> SSEMessage | None:
-        events = self.history(event=event)
-        return events[-1] if events else None
-
-    def clear(self) -> None:
-        with self._lock:
-            self._events.clear()
-
-    def add_listener(self, listener: Callable[[SSEMessage], None]) -> None:
-        with self._lock:
-            self._listeners.add(listener)
-
-    def remove_listener(self, listener: Callable[[SSEMessage], None]) -> None:
-        with self._lock:
-            self._listeners.discard(listener)
-
-    def __len__(self) -> int:
-        with self._lock:
-            return len(self._events)
-
-    def subscribe(self) -> "SSESubscription":
-        """创建订阅，先返回当前缓存，再继续接收后续事件。"""
-        return SSESubscription(self)
-
-
 class SSESubscription:
-    """SSE 事件订阅器；创建时原子地记录历史并注册实时监听。"""
+    """SSE 事件订阅器；支持缓冲消费、排空等待与安全关闭。"""
 
-    def __init__(self, store: SSEEventStore):
-        self._store = store
-        self._queue: asyncio.Queue[SSEMessage] = asyncio.Queue()
+    def __init__(self, sub_id: str, maxsize: int = 0) -> None:
+        self.sub_id = sub_id
+        self._queue: asyncio.Queue[Optional[LoopEvent]] = asyncio.Queue(maxsize=maxsize)
         self._closed = False
+        self._drained = asyncio.Event()
+        self._drained.set()
 
-        def listener(message: SSEMessage) -> None:
-            if self._closed:
-                return
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    def enqueue(self, message: LoopEvent) -> None:
+        if self._closed:
+            return
+        try:
             self._queue.put_nowait(message)
+        except asyncio.QueueFull:
+            # 队列满时丢弃最旧事件，防止慢消费者拖垮桥接器
+            try:
+                self._queue.get_nowait()
+                self._queue.put_nowait(message)
+            except asyncio.QueueEmpty:
+                pass
+        self._drained.clear()
 
-        self._listener = listener
-        with store._lock:
-            self.history = list(store._events)
-            store._listeners.add(listener)
+    async def get(self) -> Optional[LoopEvent]:
+        msg = await self._queue.get()
+        if self._queue.empty():
+            self._drained.set()
+        return msg
 
-    async def get(self) -> SSEMessage:
-        return await self._queue.get()
+    def task_done(self) -> None:
+        self._queue.task_done()
 
-    def close(self) -> None:
+    async def close(self, timeout: Optional[float] = 5.0) -> None:
         if self._closed:
             return
         self._closed = True
-        with self._store._lock:
-            self._store._listeners.discard(self._listener)
+
+        if not self._queue.empty():
+            try:
+                await asyncio.wait_for(self._drained.wait(), timeout=timeout)
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                while not self._queue.empty():
+                    try:
+                        self._queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        break
+                self._drained.set()
+
+        # 哨兵值唤醒可能阻塞在 get() 上的消费者
+        try:
+            self._queue.put_nowait(None)
+        except asyncio.QueueFull:
+            pass

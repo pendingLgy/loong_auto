@@ -5,7 +5,7 @@ import inspect
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Iterable
 
 from loong_contracts.common.tool_constant import (
     ToolApprovalStatus,
@@ -18,7 +18,8 @@ from loong_contracts.utils.uuid_util import uuid_str
 from loong_local.core.logging import log_exception
 from loong_local.schema.model import PendingToolTaskModel
 from loong_local.service.pending_tool_task_service import PendingToolTaskService
-from loong_local.tools.tool_executor import ToolCallRequest
+from loong_local.service.session_config_service import SessionConfigService
+from loong_local.tools.tool_executor import ToolCallRequest, ToolExecutor
 
 
 @dataclass(frozen=True)
@@ -33,22 +34,32 @@ class ToolExecutionResult:
     run_status: ToolRunStatus
     content: str
 
-
+CompletionHook = Callable[[LoopEvent], Any]
 class ToolExecutionScheduler:
     """管理已审批工具调用的单步执行与去重。"""
 
-    def __init__(self, client_id: str | None = None) -> None:
+    def __init__(self,
+                 client_id: str,
+                 executor: ToolExecutor,
+                 pending_tool_task_service: PendingToolTaskService,
+                 session_config_service: SessionConfigService,
+                 completion_hooks: list[CompletionHook] | None = None,) -> None:
+
         self._running_tool_tasks: dict[tuple[str, str], asyncio.Task[None]] = {}
-        self._completion_hooks: list[Callable[[LoopEvent], Any]] = []
+        self._completion_hooks: list[CompletionHook] = completion_hooks or []
         self.client_id = client_id
+        self._pending_tool_task_service: PendingToolTaskService | None = None
+        self._session_config_service = None
+        self._executor = executor
 
-    def add_completion_hook(self, hook: Callable[[LoopEvent], Any]) -> None:
-        """注册工具执行完成钩子，支持同步或异步回调。"""
-        self._completion_hooks.append(hook)
+        self._pending_tool_task_service = pending_tool_task_service
+        self._session_config_service = session_config_service
 
-    async def _notify_completion(self, result: ToolExecutionResult) -> None:
+
+    async def _notify_completion(self, sub_id:str, result: ToolExecutionResult) -> None:
         loop_event = LoopEvent(
             client_id=self.client_id,
+            sub_id=sub_id,
             session_id=result.session_id,
             messages=[Message(
                 id=uuid_str(),
@@ -62,6 +73,28 @@ class ToolExecutionScheduler:
             )],
             last_message_event=GlobalMessageStatus.TOOL_CALLED,
         )
+        await self._dispatch_hooks(loop_event)
+
+    async def _notify_waiting_approved(self, sub_id:str, pending_task: PendingToolTaskModel) -> None:
+        loop_event = LoopEvent(
+            client_id=self.client_id,
+            sub_id=sub_id,
+            session_id=pending_task.session_id,
+            messages=[Message(
+                id=uuid_str(),
+                parent_message_id=pending_task.parent_message_id,
+                role=GlobalMessageRole.TOOL,
+                status=GlobalMessageStatus.TOOL_WAITING_APPROVED,
+                tool_call_id=pending_task.tool_id,
+                content=pending_task.risk_reason or "",
+                approval_status=ToolApprovalStatus.PENDING,
+                run_status=ToolRunStatus.PENDING,
+            )],
+            last_message_event=GlobalMessageStatus.TOOL_WAITING_APPROVED,
+        )
+        await self._dispatch_hooks(loop_event)
+
+    async def _dispatch_hooks(self, loop_event: LoopEvent) -> None:
         for hook in list(self._completion_hooks):
             try:
                 output = hook(loop_event)
@@ -73,6 +106,69 @@ class ToolExecutionScheduler:
     def has_running_task(self, session_id: str, tool_id: str) -> bool:
         task = self._running_tool_tasks.get((session_id, tool_id))
         return task is not None and not task.done()
+
+    async def run(self, session_id: str, tool_id: str, *, user_token: str) -> bool:
+        """按 session_id 和 tool_id 读取持久化任务后启动单步执行。"""
+        if (
+            self._pending_tool_task_service is None
+            or self._session_config_service is None
+            or self._executor is None
+        ):
+            raise RuntimeError("Tool Run Error")
+
+        pending_task = await self._pending_tool_task_service.get_task(
+            session_id=session_id,
+            tool_id=tool_id,
+            user_token=user_token,
+        )
+        if pending_task is None:
+            return False
+        if pending_task.run_status in {ToolRunStatus.SUCCESS, ToolRunStatus.FAILED}:
+            return False
+        if pending_task.approval_status == ToolApprovalStatus.REJECTED:
+            return False
+        if pending_task.approval_status == ToolApprovalStatus.PENDING:
+            if pending_task.dangerous:
+                await self._notify_waiting_approved(user_token, pending_task)
+                return False
+            await self._pending_tool_task_service.update_status(
+                session_id,
+                tool_id,
+                approval_status=ToolApprovalStatus.APPROVED,
+                run_status=ToolRunStatus.RUNNING,
+                user_token=user_token,
+                result=None,
+            )
+        elif pending_task.run_status == ToolRunStatus.PENDING:
+            await self._pending_tool_task_service.update_status(
+                session_id,
+                tool_id,
+                run_status=ToolRunStatus.RUNNING,
+                user_token=user_token,
+                result=None,
+            )
+
+        session_config = await self._session_config_service.get(
+            session_id,
+            user_token=user_token,
+        )
+        if session_config is None:
+            log_exception(
+                RuntimeError(f"会话配置不存在 session_id={session_id}"),
+                "读取会话配置失败",
+            )
+            return False
+        policy = self._session_config_service.to_policy(session_config)
+        workspaces = self._session_config_service.to_workspaces(session_config)
+
+        return self.start(
+            pending_tool_task_service=self._pending_tool_task_service,
+            executor=self._executor,
+            pending_task=pending_task,
+            policy=policy,
+            workspaces=workspaces,
+            user_token=user_token,
+        )
 
     def start(
         self,
@@ -136,9 +232,9 @@ class ToolExecutionScheduler:
                 user_token=user_token,
                 result=content,
             )
-            await self._notify_completion(ToolExecutionResult(
+            await self._notify_completion(sub_id=user_token,result=ToolExecutionResult(
                 session_id=pending_task.session_id,
-                parent_message_id=pending_task.parent_message_id,
+                parent_message_id=pending_task.parent_message_id or "",
                 tool_id=pending_task.tool_id,
                 tool_name=pending_task.tool_name,
                 approval_status=ToolApprovalStatus.APPROVED,
@@ -156,15 +252,17 @@ class ToolExecutionScheduler:
                 )
             except Exception as update_exc:
                 log_exception(update_exc, "更新取消状态失败")
-            await self._notify_completion(ToolExecutionResult(
+
+            await self._notify_completion(sub_id=user_token,result=ToolExecutionResult(
                 session_id=pending_task.session_id,
-                parent_message_id=pending_task.parent_message_id,
+                parent_message_id=pending_task.parent_message_id or "",
                 tool_id=pending_task.tool_id,
                 tool_name=pending_task.tool_name,
                 approval_status=ToolApprovalStatus.APPROVED,
                 run_status=ToolRunStatus.FAILED,
                 content="Run tool cancelled",
             ))
+
             raise
         except Exception as exc:
             log_exception(exc, "工具执行失败")
@@ -178,9 +276,9 @@ class ToolExecutionScheduler:
                 )
             except Exception as update_exc:
                 log_exception(update_exc, "更新工具执行状态失败")
-            await self._notify_completion(ToolExecutionResult(
+            await self._notify_completion(sub_id=user_token,result=ToolExecutionResult(
                 session_id=pending_task.session_id,
-                parent_message_id=pending_task.parent_message_id,
+                parent_message_id=pending_task.parent_message_id or "",
                 tool_id=pending_task.tool_id,
                 tool_name=pending_task.tool_name,
                 approval_status=ToolApprovalStatus.APPROVED,

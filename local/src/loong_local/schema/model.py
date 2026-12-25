@@ -16,7 +16,7 @@ from loong_local.schema.request import BigIntId
 class ToolCalledResponse(Message):
     model_config = ConfigDict(from_attributes=True)
 
-    tool_call_status: ToolRunStatus | None = Field(default=None, description="工具运行状态")
+    run_status: ToolRunStatus | None = Field(default=None, description="工具运行状态")
     approval_status: ToolApprovalStatus | None = Field(default=None, description="工具审核状态")
 
 class PendingToolTaskModel(BaseModel):
@@ -27,7 +27,7 @@ class PendingToolTaskModel(BaseModel):
 
     id: int | None = Field(default=None, description="数据库自增主键 ID")
     tool_id: str = Field(description="工具调用唯一ID (LLM tool_call_id)")
-    parent_message_id: str = Field(description="parent message id")
+    parent_message_id: str | None = Field(default=None, description="parent message id")
     session_id: str = Field(description="会话ID，用于关联聊天上下文")
     tool_name: str = Field(description="工具名称，如 execute_command")
 
@@ -36,6 +36,7 @@ class PendingToolTaskModel(BaseModel):
 
     summary: str | None = Field(default=None, description="操作摘要（如具体的 Shell 命令）")
     risk_reason: str | None = Field(default=None, description="高风险原因说明")
+    dangerous: bool | None = Field(default=False, description="是否危险操作")
     approval_status: ToolApprovalStatus = Field(default=ToolApprovalStatus.PENDING, description="审核状态")
     run_status: ToolRunStatus = Field(default=ToolRunStatus.PENDING, description="运行状态")
     result_content: str | None = Field(default=None, description="工具执行结果内容")

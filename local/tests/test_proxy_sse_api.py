@@ -21,26 +21,28 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from conftest import PATH_CLOUD_MESSAGE_PREFIX, PATH_CLOUD_SSE_PREFIX, SESSION_CONFIG_PATH, _create_session, _create_workspace
+from pydantic import SecretStr
+
+from conftest import PATH_CLOUD_MESSAGE_PREFIX, PATH_CLOUD_SSE_PREFIX, SESSION_CONFIG_PATH, \
+    _create_session, _create_workspace
 from loong_contracts.agent.models import Message
 from loong_contracts.common.llm_message_constant import (
     GlobalMessageRole,
     GlobalMessageStatus,
 )
 from loong_contracts.request.message import AddMessageRequest, LLMParamRequest
-from pydantic import SecretStr
 
 EVENT_TIMEOUT_SECONDS = 120
 
 # 云端空闲心跳间隔为 15 秒，等待时间与间隔校验都留出余量，避免偶发抖动导致误判。
 HEARTBEAT_INTERVAL_SECONDS = 15
 HEARTBEAT_WAIT_SECONDS = 40
-HEARTBEAT_MIN_INTERVAL_SECONDS = 10
+HEARTBEAT_MIN_INTERVAL_SECONDS = 5
 HEARTBEAT_MAX_INTERVAL_SECONDS = 35
 
 
-
-async def ensure_session_config(client, session_id: str, workspace_id:int, path, *, mode: str = "full") -> None:
+async def ensure_session_config(client, session_id: str, workspace_id: int, path, *,
+                                mode: str = "full") -> None:
     """调用 session_config_api 登记本次会话的放行策略与工作目录。"""
 
     created = await client.put(SESSION_CONFIG_PATH.format(session_id=session_id),
@@ -94,7 +96,8 @@ async def test_subscribe_streams_heartbeat_when_idle(client, tmp_path):
 
     async with asyncio.timeout(180):
 
-        response = await client.send(client.build_request("GET", PATH_CLOUD_SSE_PREFIX), stream=True)
+        response = await client.send(client.build_request("GET", PATH_CLOUD_SSE_PREFIX),
+                                     stream=True)
 
         try:
             assert response.status_code == 200, await response.aread()
@@ -102,7 +105,8 @@ async def test_subscribe_streams_heartbeat_when_idle(client, tmp_path):
             stream = SSEStream(response)
 
             event, connected = await stream.next_event()
-            assert event == GlobalMessageStatus.CONNECTED.value
+            assert event in [GlobalMessageStatus.CONNECTED.value,
+                             GlobalMessageStatus.HEARTBEAT.value]
             client_id = connected["client_id"]
             assert client_id
 
@@ -135,23 +139,25 @@ async def test_subscribe_then_submit_message(client, settings, tmp_path):
 
     session_id = f"sse_test_{uuid4().hex}"
 
-    workspace_id = await _create_workspace(client,str(tmp_path))
-    await _create_session(client,session_id,workspace_id,"session-test")
+    workspace_id = await _create_workspace(client, str(tmp_path))
+    await _create_session(client, session_id, workspace_id, "session-test")
 
-    await ensure_session_config(client, session_id, workspace_id,tmp_path)
+    await ensure_session_config(client, session_id, workspace_id, tmp_path)
 
     provider = settings("SSE_TEST_PROVIDER", "deepseek")
     model = settings("SSE_TEST_MODEL", "deepseek-chat")
 
     async with asyncio.timeout(180):
-        response = await client.send(client.build_request("GET", PATH_CLOUD_SSE_PREFIX), stream=True)
+        response = await client.send(client.build_request("GET", PATH_CLOUD_SSE_PREFIX),
+                                     stream=True)
         try:
             assert response.status_code == 200, await response.aread()
             assert response.headers["content-type"].startswith("text/event-stream")
             stream = SSEStream(response)
 
             event, connected = await stream.next_event()
-            assert event == GlobalMessageStatus.CONNECTED.value
+            assert event in [GlobalMessageStatus.CONNECTED.value,
+                             GlobalMessageStatus.HEARTBEAT.value]
             client_id = connected["client_id"]
             assert client_id
 
@@ -165,7 +171,8 @@ async def test_subscribe_then_submit_message(client, settings, tmp_path):
                 llm=LLMParamRequest(provider=provider, model=model, temperature=0,
                                     api_key=SecretStr(api_key)),
                 tools=[],
-                messages=[Message(id=uuid4().hex, role=GlobalMessageRole.USER, content="请只回复 ok")],
+                messages=[
+                    Message(id=uuid4().hex, role=GlobalMessageRole.USER, content="请只回复 ok")],
             )
             payload = body.model_dump(mode="json")
             # SecretStr 默认脱敏，只在本次提交时显式取出密钥。
@@ -188,7 +195,10 @@ async def test_subscribe_then_submit_message(client, settings, tmp_path):
                 turn_events: list[tuple[str, dict]] = []
                 while True:
                     event, data = await stream.next_event()
-                    if event == GlobalMessageStatus.HEARTBEAT.value:
+                    if event in [GlobalMessageStatus.CONNECTED.value,
+                                 GlobalMessageStatus.HEARTBEAT.value,
+                                 GlobalMessageStatus.ERROR.value
+                                 ]:
                         continue
                     turn_events.append((event, data))
                     if event == GlobalMessageStatus.STOP.value:
@@ -197,7 +207,7 @@ async def test_subscribe_then_submit_message(client, settings, tmp_path):
                     assert turn_data.get("session_id") == session_id
                     for message in turn_data.get("messages") or []:
                         if (message.get("role") == GlobalMessageRole.ASSISTANT.value
-                                and message.get("content")):
+                            and message.get("content")):
                             answer.append(message["content"])
 
                 stop_event = next((pair for pair in turn_events

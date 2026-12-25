@@ -252,16 +252,20 @@ async def submit_message(
     return Response.ok(request, msg="消息已提交")
 
 
-@router.post("/chat/{client_id}/messages/{session_id}/retry")
+@router.post("/chat/{sub_id}/messages/{session_id}/retry")
 @inject
 async def retry_message(
     request: Request,
-    client_id: str,
+    sub_id: str,
     session_id: str,
     body: AddMessageRequest,
     message_store: MessageStore = Depends(Provide["MessageStore"]),
 ):
     """保存消息后启动对话任务，结果通过已建立的 SSE 连接推送。"""
+    client_id = request.headers.get("x-client-id")
+    if not client_id:
+        return Response.fail(request, msg="Request param error")
+
     supplier = request.app.state.supplier
     if not body.llm:
         return Response.fail(request, msg="请求模型未配置")
@@ -314,6 +318,7 @@ async def retry_message(
 
         model_request = ModelRequest(
             client_id=client_id,
+            sub_id=sub_id,
             session_id=session_id,
             parent_message_id=body.parent_message_id,
             messages=messages,

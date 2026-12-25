@@ -6,6 +6,8 @@ from fastapi import APIRouter, Depends, Path, Query, Request
 from loguru import logger
 from pydantic import SecretStr
 from sqlalchemy import select
+from starlette import status
+from starlette.exceptions import HTTPException
 
 from loong_contracts.agent.models import ToolDefinition
 from loong_contracts.common.llm_message_constant import GlobalMessageRole, GlobalMessageStatus
@@ -74,8 +76,18 @@ async def submit_message(request: Request, session_id: str, body: AddMessageRequ
 
     cloud_client = context.cloud_client
 
+    headers = httpx.Headers(request.headers)
+    rebuild_cloud_request_header(headers, context.headers())
+    cloud_client.http.headers = headers
+
+    user_token = request.state.user_token
+    if not user_token:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Missing required header: x-user-token")
+
     try:
-        await request.app.state.cloud_sse_bridge.ensure_connected()
+        await request.app.state.cloud_sse_bridge.ensure_connected(user_token)
     except CloudSSEConnectionError as exc:
         logger.warning("SSE 订阅失败 session_id={} error={}", session_id, exc)
         return Response.fail(request, msg="SSE连接失败")
@@ -85,9 +97,6 @@ async def submit_message(request: Request, session_id: str, body: AddMessageRequ
 
     # 请求体会被重新序列化（SecretStr 脱敏字段还原、字段补全），长度与原请求不同，
     # 不能透传 content-length，否则云端按旧长度截断请求体，报 "There was an error parsing the body"。
-    headers = httpx.Headers(request.headers)
-    rebuild_cloud_request_header(headers, context.headers())
-
     llm: LLMParamRequest = body.llm
 
     provider_config = await supplier_config_service.get_config(llm.provider,
@@ -110,7 +119,7 @@ async def submit_message(request: Request, session_id: str, body: AddMessageRequ
     body.enable_summary = request.app.state.global_config.enable_summary
     try:
         result: BaseResponse = await cloud_client.events.submit(
-            context.client_id, session_id, body=body, headers=headers
+            request.state.user_token, session_id, body=body, headers=headers
         )
         logger.info("path={} status={}", request.url.path, result.code,
                     request_id=result.request_id,
@@ -132,14 +141,27 @@ async def retry_message(request: Request, session_id: str, body: AddMessageReque
 
     cloud_client = context.cloud_client
 
+    headers = httpx.Headers(request.headers)
+    rebuild_cloud_request_header(headers, context.headers())
+    cloud_client.http.headers = headers
+
+    user_token = request.state.user_token
+    if not user_token:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Missing required header: x-user-token")
+
+    try:
+        await request.app.state.cloud_sse_bridge.ensure_connected(user_token)
+    except CloudSSEConnectionError as exc:
+        logger.warning("SSE 订阅失败 session_id={} error={}", session_id, exc)
+        return Response.fail(request, msg="SSE连接失败")
+
     if not body.llm:
         return Response.fail(request, msg="请求选择模型")
 
     # 请求体会被重新序列化（SecretStr 脱敏字段还原、字段补全），长度与原请求不同，
     # 不能透传 content-length，否则云端按旧长度截断请求体，报 "There was an error parsing the body"。
-    headers = httpx.Headers(request.headers)
-    rebuild_cloud_request_header(headers, context.headers())
-
     llm: LLMParamRequest = body.llm
 
     provider_config = await supplier_config_service.get_config(llm.provider,
@@ -161,7 +183,7 @@ async def retry_message(request: Request, session_id: str, body: AddMessageReque
     body.enable_summary = request.app.state.global_config.enable_summary
     try:
         result: BaseResponse = await cloud_client.events.retry(
-            context.client_id, session_id, body=body, headers=headers
+            request.state.user_token, session_id, body=body, headers=headers
         )
         logger.info("path={} status={}", request.url.path, result.code,
                     request_id=result.request_id,

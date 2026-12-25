@@ -25,7 +25,7 @@ class SSEContext:
 
     def headers(self) -> Headers:
         headers = Headers()
-        for name, value in (("Authorization", self.authorization), ("X-Session-ID", self.client_id),
+        for name, value in (("Authorization", self.authorization), ("X-Client-ID", self.client_id),
                             ("X-Local-Request-ID", self.local_request_id), ("X-Platform", self.platform)):
             if value:
                 headers[name] = value

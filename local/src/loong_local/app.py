@@ -173,19 +173,22 @@ def create_app() -> FastAPI:
         follow_redirects=False, trust_env=False,
     ))
 
-    app.state.tool_execution_scheduler = ToolExecutionScheduler(
-        client_id=app.state.client_id,
-    )
-
     app.state.cloud_sse_bridge = CloudSSEBridge(
         app.state.cloud_client,
         app.state.client_id,
     )
 
     def publish_tool_called(loop_event: LoopEvent) -> None:
-        app.state.cloud_sse_bridge.publish(loop_event)
+        if loop_event.sub_id:
+            app.state.cloud_sse_bridge.publish_tool_msg(loop_event,loop_event.sub_id)
 
-    app.state.tool_execution_scheduler.add_completion_hook(publish_tool_called)
+    app.state.tool_execution_scheduler = ToolExecutionScheduler(
+        client_id=app.state.client_id,
+        pending_tool_task_service=app.state.container.PendingToolTaskService(),
+        session_config_service=app.state.container.SessionConfigService(),
+        executor=app.state.tool_executor,
+        completion_hooks=[publish_tool_called]
+    )
 
     loading_middleware(app)
 
