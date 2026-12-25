@@ -228,3 +228,112 @@ async def test_subscribe_then_submit_message(client, settings, tmp_path):
         finally:
             await response.aclose()
             await drop_session_config(client, session_id)
+
+async def test_turn_chat(client, settings, tmp_path):
+    """订阅事件流后提交一条消息，应收到真实模型增量并在 stop 帧结束。"""
+    api_key = settings("DEEPSEEK_API_KEY").strip()
+    if not api_key:
+        pytest.skip("未配置 DEEPSEEK_API_KEY，跳过真实模型测试")
+
+    session_id = f"sse_test_{uuid4().hex}"
+
+    workspace_id = await _create_workspace(client, str(tmp_path))
+    await _create_session(client, session_id, workspace_id, "session-test")
+    await ensure_session_config(client, session_id, workspace_id, tmp_path)
+    await ensure_supplier_config(settings, client)
+
+    provider = settings("SSE_TEST_PROVIDER", "deepseek")
+    model = settings("SSE_TEST_MODEL", "deepseek-chat")
+
+    async with asyncio.timeout(180):
+        try:
+            response = await client.send(client.build_request("GET", PATH_CLOUD_SSE_PREFIX),
+                                         stream=True)
+            response.raise_for_status()
+            lines = response.aiter_lines()
+
+            while True:
+                event, data = await _read_event(lines)
+                print(f"\n0 event:{event} \ndata:\n{json.dumps(data, ensure_ascii=False)}")
+                if event in [GlobalMessageStatus.HEARTBEAT]:
+                    break
+
+            body = AddMessageRequest(
+                # 云端以认证身份覆盖这两个字段，这里只需满足契约校验。
+                tenant_id=0,
+                user_id=0,
+                session_id=session_id,
+                workspace_id=workspace_id,
+                session_title="SSE 订阅测试",
+                llm=LLMParamRequest(provider=provider, model=model, temperature=0,
+                                    api_key=SecretStr(api_key)),
+                tools=[],
+                messages=[
+                    Message(id=uuid4().hex, role=GlobalMessageRole.USER, content="请只回复 ok")],
+            )
+            payload = body.model_dump(mode="json")
+            # SecretStr 默认脱敏，只在本次提交时显式取出密钥。
+            payload["llm"]["api_key"] = api_key
+
+            submitted = await client.post(
+                PATH_CLOUD_MESSAGE_PREFIX.format(session_id=session_id),
+                json=payload,
+            )
+            assert submitted.status_code == 200 , f"{submitted.text}"
+            assert submitted.json()["code"] == 200 , f"{submitted.text}"
+
+            stopEvent: LoopEvent
+            while True:
+                event, data = await _read_event(lines)
+                print(f"\n2 event:{event} \ndata:\n{json.dumps(data,ensure_ascii=False)}")
+
+                if event in [GlobalMessageStatus.ALL_MESSAGES]:
+                    break
+
+                if event in [GlobalMessageStatus.STOP]:
+                    stopEvent = LoopEvent.model_validate(data)
+
+            assert stopEvent is not None
+
+            asyncio.sleep(10)
+
+            body = AddMessageRequest(
+                # 云端以认证身份覆盖这两个字段，这里只需满足契约校验。
+                tenant_id=0,
+                user_id=0,
+                session_id=session_id,
+                workspace_id=workspace_id,
+                session_title="SSE 订阅测试",
+                llm=LLMParamRequest(provider=provider, model=model, temperature=0,
+                                    api_key=SecretStr(api_key)),
+                tools=[],
+                messages=[
+                    Message(id=uuid4().hex, role=GlobalMessageRole.USER, content="你好呀")],
+            )
+            payload = body.model_dump(mode="json")
+            # SecretStr 默认脱敏，只在本次提交时显式取出密钥。
+            payload["llm"]["api_key"] = api_key
+
+            submitted = await client.post(
+                PATH_CLOUD_MESSAGE_PREFIX.format(session_id=session_id),
+                json=payload,
+            )
+            assert submitted.status_code == 200 , f"{submitted.text}"
+            assert submitted.json()["code"] == 200 , f"{submitted.text}"
+
+            stopEvent: LoopEvent
+            while True:
+                event, data = await _read_event(lines)
+                print(f"\n3 event:{event} \ndata:\n{json.dumps(data,ensure_ascii=False)}")
+
+                if event in [GlobalMessageStatus.ALL_MESSAGES]:
+                    break
+
+                if event in [GlobalMessageStatus.STOP]:
+                    stopEvent = LoopEvent.model_validate(data)
+
+            assert stopEvent is not None
+
+        finally:
+            await response.aclose()
+            await drop_session_config(client, session_id)

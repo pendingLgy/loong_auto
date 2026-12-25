@@ -31,5 +31,4 @@ class RawMessageResponse(BaseModel):
     stop_flag: bool | None = None
     approval_status: ToolApprovalStatus | None = None
     run_status: ToolRunStatus | None = None
-    tool_tasks: list[dict[str, Any]] | None = None
     created_at: datetime

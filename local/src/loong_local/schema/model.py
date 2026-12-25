@@ -1,4 +1,5 @@
 # 任务状态字面量类型约束
+import json
 from datetime import datetime
 from typing import Any
 
@@ -7,7 +8,7 @@ from loong_contracts.common.tool_constant import (
     ToolApprovalStatus,
     ToolRunStatus,
 )
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from loong_local.commons.constant import WorkspaceModelType
 from loong_local.schema.request import BigIntId
@@ -42,9 +43,18 @@ class PendingToolTaskModel(BaseModel):
     result_content: str | None = Field(default=None, description="工具执行结果内容")
     tool_call_status: ToolRunStatus = Field(default=ToolRunStatus.PENDING, description="工具运行状态")
 
-    created_at: datetime | None = Field(default=None, description="挂起创建时间")
+    created_at: datetime = Field(description="挂起创建时间")
     updated_at: datetime | None = Field(default=None, description="状态更新时间")
 
+    @field_validator("request_data", mode="before")
+    @classmethod
+    def _parse_request_data(cls, value):
+        if isinstance(value, str):
+            value = value.strip()
+            if not value:
+                return None
+            return json.loads(value)
+        return value
 
 class SessionConfigModel(BaseModel):
     """接收 session_configs 表记录的数据模型。"""

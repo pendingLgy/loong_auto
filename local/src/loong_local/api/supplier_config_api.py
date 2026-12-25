@@ -230,15 +230,11 @@ async def _supplier_config_items(
         request: Request,
         store: SupplierConfigService,
 ) -> tuple[list[SupplierConfigResponse] | None, str | None]:
-    context: SessionContext = request.state.sse_context
-    cloud_client = context.cloud_client
-
-    headers = httpx.Headers(request.headers)
-    rebuild_cloud_request_header(headers, context.headers())
+    session_context: SessionContext = request.state.session_context
+    cloud_client = session_context.cloud_client
 
     try:
-        cloud_client.http.headers = headers
-        result: BaseResponse = await cloud_client.supplier.get()
+        result: BaseResponse = await cloud_client.supplier.get(headers=session_context.build_headers())
         logger.info("path={} status={}", request.url.path, result.code,
                     request_id=result.request_id,
                     request_date=result.request_date)

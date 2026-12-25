@@ -14,7 +14,10 @@ from loong_contracts.common.llm_message_constant import GlobalMessageRole, Globa
 from loong_contracts.request.message import AddMessageRequest, LLMParamRequest
 from loong_contracts.response import BaseResponse
 from loong_contracts.response.base import BasePageResponse
+from loong_contracts.response.message import RawMessageResponse
 from loong_contracts.utils import Response
+from loong_contracts.utils.datetime_util import to_millis
+from loong_contracts.utils.uuid_util import uuid_str
 from loong_local.brige import CloudSSEConnectionError
 from loong_local.commons.rebuild_header import rebuild_cloud_request_header
 from loong_local.core.context import SessionContext
@@ -174,7 +177,7 @@ async def list_tree(request: Request,
 async def _attach_pending_tool_tasks(request: Request, result: BasePageResponse,
                                      session_id: str) -> BasePageResponse:
     """给 assistant tool_calling 消息附加对应的本地待处理工具任务。"""
-    rows = [
+    rows: list[RawMessageResponse] = [
         row for row in (result.rows or [])
         if row.role == GlobalMessageRole.ASSISTANT.value
         and row.status == GlobalMessageStatus.TOOL_CALLING.value
@@ -196,17 +199,60 @@ async def _attach_pending_tool_tasks(request: Request, result: BasePageResponse,
             )
         ).mappings().all()
 
-    tasks_by_parent: dict[str, list[dict]] = {}
+    tasks_by_parent: dict[str, list[PendingToolTaskModel]] = {}
     for row in task_rows:
         data = dict(row)
         data["tool_call_status"] = data.get("run_status")
         try:
-            task = PendingToolTaskModel.model_validate(data).model_dump(mode="json")
-        except Exception:
-            task = data
-        tasks_by_parent.setdefault(str(row["parent_message_id"]), []).append(task)
+            task = PendingToolTaskModel.model_validate(data)
+            tasks_by_parent.setdefault(str(row["parent_message_id"]), []).append(task)
+        except Exception as e:
+            logger.exception(e)
+            pass
 
     for row in rows:
-        row.tool_tasks = tasks_by_parent.get(str(row.message_id), [])
+        tool_call_messages: list[RawMessageResponse] = row.tool_call_messages or []
+        tool_tasks_by_id: dict[str, RawMessageResponse] = {}
+
+        tool_tasks:list[PendingToolTaskModel] = tasks_by_parent.get(str(row.message_id), [])
+        for task in tool_tasks:
+            tool_tasks_by_id[task.tool_id] = RawMessageResponse(
+                id=0,
+                tenant_id=0,
+                user_id=0,
+                session_id=task.session_id,
+                message_id=uuid_str(),
+                parent_message_id=task.parent_message_id,
+                created=to_millis(task.created_at),
+                role=GlobalMessageRole.TOOL,
+                status=GlobalMessageStatus.TOOL_CALLED,
+                content=task.result_content or "",
+                tool_call_id=task.tool_id,
+                approval_status=task.approval_status,
+                run_status=task.run_status,
+                created_at=task.created_at
+            )
+
+        # 以 tool_call_messages 为主：已存在覆盖，不存在新增
+        merged_by_id: dict[str, RawMessageResponse] = dict(tool_tasks_by_id)
+        order: list[str] = list(tool_tasks_by_id.keys())
+        unnamed_messages: list[RawMessageResponse] = []
+
+        for msg in tool_call_messages:
+            tool_id = getattr(msg, "tool_call_id", None)
+            if not tool_id:
+                unnamed_messages.append(msg)
+                continue
+            if tool_id not in merged_by_id:
+                order.append(tool_id)
+            merged_by_id[tool_id] = msg
+
+        merged_tool_messages: list[RawMessageResponse] = [
+            *[merged_by_id[tid] for tid in order],
+            *unnamed_messages,
+        ]
+
+        row.tool_call_messages = merged_tool_messages
+
     return result
 
