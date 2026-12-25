@@ -10,6 +10,7 @@ from contextlib import suppress
 from typing import Iterable
 
 import httpx
+from httpx import Headers
 from loguru import logger
 
 from loong_contracts.agent.models import LoopEvent, Message
@@ -99,7 +100,7 @@ class CloudSSEBridge:
     def publish_tool_msg(self, loopEvent:LoopEvent, sub_id:str):
         self._broadcast(loopEvent,[sub_id])
 
-    async def start(self) -> None:
+    async def start(self, headers: Headers) -> None:
         """启动后台桥接任务；重复调用不会创建第二条连接。"""
         if self.running:
             if not self._cloud_closed:
@@ -112,11 +113,11 @@ class CloudSSEBridge:
         self._connected_event.clear()
         self._running = True
         self._task = asyncio.create_task(
-            self._run(),
+            self._run(headers),
             name=f"cloud-sse-bridge:{self.client_id}",
         )
 
-    async def ensure_connected(self,sub_id:str, timeout: float = 5.0) -> None:
+    async def ensure_connected(self,sub_id:str, headers: Headers, timeout: float = 5.0) -> None:
         """确保 Cloud SSE 已订阅；连接失败或超时抛出 CloudSSEConnectionError。"""
 
         if self._subscriptions.get(sub_id,None) is None:
@@ -127,7 +128,7 @@ class CloudSSEBridge:
         if self.running and self._cloud_closed:
             await self.stop(close_subscriptions=False)
         if not self.running:
-            await self.start()
+            await self.start(headers)
 
         try:
             await asyncio.wait_for(self._connected_event.wait(), timeout=timeout)
@@ -170,7 +171,7 @@ class CloudSSEBridge:
             if key in targets:
                 sub.enqueue(event)
 
-    async def _run(self) -> None:
+    async def _run(self, headers: Headers) -> None:
         delay = self.reconnect_delay
         attempts = 0
 
@@ -182,7 +183,6 @@ class CloudSSEBridge:
                 self._connected_event.clear()
 
                 try:
-                    headers = {"X-Client-ID": self.client_id}
                     response = await self.cloud_client.events.subscribe(headers=headers)
                     self._response = response
                     response.raise_for_status()

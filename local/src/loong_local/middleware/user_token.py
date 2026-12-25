@@ -13,6 +13,18 @@ class UserTokenMiddleware:
     def __init__(self, app: ASGIApp):
         self.app = app
 
+    @staticmethod
+    def _reject(request: Request, msg: str) -> JSONResponse:
+        body = Response.fail(
+            request,
+            code=status.HTTP_401_UNAUTHORIZED,
+            msg=msg,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            content=body.model_dump(mode="json"),
+        )
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
@@ -20,24 +32,33 @@ class UserTokenMiddleware:
 
         request = Request(scope)
 
-        matcher: CompiledUrlMatcher = request.app.state.white_url_matcher
-        if matcher.match(scope["path"]):
+        matcher: CompiledUrlMatcher | None = getattr(request.app.state, "white_url_matcher", None)
+        if matcher is not None and matcher.match(scope["path"]):
             await self.app(scope, receive, send)
             return
 
         user_token = request.headers.get("x-user-token", "").strip()
         if not user_token:
-            body = Response.fail(
-                request,
-                code=status.HTTP_401_UNAUTHORIZED,
-                msg="用户身份错误",
-            )
-            response = JSONResponse(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                content=body.model_dump(mode="json"),
-            )
-            await response(scope, receive, send)
+            await self._reject(request, "用户身份错误")(scope, receive, send)
+            return
+
+        token = request.headers.get("authorization", "").strip()
+        if not token:
+            await self._reject(request, "缺少请求头 authorization")(scope, receive, send)
+            return
+
+        tenant_id = request.headers.get("x-tenant-id", "").strip()
+        if not tenant_id:
+            await self._reject(request, "缺少请求头 x-tenant-id")(scope, receive, send)
             return
 
         request.state.user_token = user_token
+        request.state.tenant_id = tenant_id
+        user_id = request.headers.get("x-user-id", "").strip()
+        platform = request.headers.get("x-platform", "").strip()
+        if user_id:
+            request.state.user_id = user_id
+        if platform:
+            request.state.platform = platform
+
         await self.app(scope, receive, send)

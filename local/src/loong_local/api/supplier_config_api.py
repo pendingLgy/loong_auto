@@ -8,7 +8,7 @@ from loong_contracts.response.supplier import SupplierProviderResponse
 from loong_contracts.utils import Response
 
 from loong_local.commons.rebuild_header import rebuild_cloud_request_header
-from loong_local.core.context import SSEContext
+from loong_local.core.context import SessionContext
 from loong_local.core.exceptions import CloudHttpError
 from loong_local.schema.model import (
     SupplierConfigModel,
@@ -29,72 +29,6 @@ from loong_local.schema.request import (
 from loong_local.service.supplier_config_service import SupplierConfigService
 
 router = APIRouter(prefix="/supplier-configs", tags=["供应商配置"])
-
-
-def _to_config_response(provider: str, popular: bool, description: str, cloud_base_url: str,
-                        config: SupplierConfigModel | None) -> SupplierConfigResponse:
-    return SupplierConfigResponse(
-        id=config.id if config is not None and config.id is not None else 0,
-        provider=provider,
-        alias=config.alias if config is not None else None,
-        base_url=config.base_url if config is not None and config.base_url else cloud_base_url,
-        popular=popular,
-        description=description,
-        config_flag=config is not None,
-        created_at=config.created_at if config is not None else None,
-        updated_at=config.updated_at if config is not None else None,
-    )
-
-
-def _to_option_response(option: SupplierModelOptionModel) -> SupplierModelOptionResponse:
-    return SupplierModelOptionResponse(
-        id=option.id or 0,
-        provider=option.provider,
-        model=option.model,
-        enabled=option.enabled,
-        created_at=option.created_at,
-        updated_at=option.updated_at,
-    )
-
-
-async def _supplier_config_items(
-        request: Request,
-        store: SupplierConfigService,
-) -> tuple[list[SupplierConfigResponse] | None, str | None]:
-    context: SSEContext = request.state.sse_context
-    cloud_client = context.cloud_client
-
-    headers = httpx.Headers(request.headers)
-    rebuild_cloud_request_header(headers, context.headers())
-
-    try:
-        cloud_client.http.headers = headers
-        result: BaseResponse = await cloud_client.supplier.get()
-        logger.info("path={} status={}", request.url.path, result.code,
-                    request_id=result.request_id,
-                    request_date=result.request_date)
-        if result.code != 200:
-            return None, "获取供应商失败"
-        if result.data is None or result.data.providers is None:
-            return None, "暂无供应商提供"
-    except httpx.HTTPStatusError as e:
-        raise CloudHttpError(status=e.response.status_code, message=e.response.text,
-                             headers=e.response.headers)
-
-    cloud_supplier_dict: dict[str, SupplierProviderResponse] = result.data.providers
-    configs = await store.list_configs(user_token=request.state.user_token)
-    config_by_provider = {item.provider: item for item in configs}
-
-    return [
-        _to_config_response(
-            provider,
-            info.popular,
-            info.description,
-            info.base_url,
-            config_by_provider.get(provider),
-        )
-        for provider, info in cloud_supplier_dict.items()
-    ], None
 
 
 @router.get("", response_model=BaseResponse[list[SupplierConfigResponse]])
@@ -184,15 +118,10 @@ async def list_configured_supplier_models(
         store: SupplierConfigService = Depends(Provide["SupplierConfigService"]),
 ):
     """已配置供应商及其模型列表。"""
-    context: SSEContext = request.state.sse_context
-    cloud_client = context.cloud_client
-
-    headers = httpx.Headers(request.headers)
-    rebuild_cloud_request_header(headers, context.headers())
-
+    session_context: SessionContext = request.state.session_context
+    cloud_client = session_context.cloud_client
     try:
-        cloud_client.http.headers = headers
-        result: BaseResponse = await cloud_client.supplier.get()
+        result: BaseResponse = await cloud_client.supplier.get(headers=session_context.build_headers())
         logger.info("path={} status={}", request.url.path, result.code,
                     request_id=result.request_id,
                     request_date=result.request_date)
@@ -269,3 +198,69 @@ async def delete_model_option(
     if not deleted:
         return Response.fail(request, code=404, msg=f"模型配置不存在：{body.provider}/{body.model}")
     return Response.ok(request, True)
+
+
+def _to_config_response(provider: str, popular: bool, description: str, cloud_base_url: str,
+                        config: SupplierConfigModel | None) -> SupplierConfigResponse:
+    return SupplierConfigResponse(
+        id=config.id if config is not None and config.id is not None else 0,
+        provider=provider,
+        alias=config.alias if config is not None else None,
+        base_url=config.base_url if config is not None and config.base_url else cloud_base_url,
+        popular=popular,
+        description=description,
+        config_flag=config is not None,
+        created_at=config.created_at if config is not None else None,
+        updated_at=config.updated_at if config is not None else None,
+    )
+
+
+def _to_option_response(option: SupplierModelOptionModel) -> SupplierModelOptionResponse:
+    return SupplierModelOptionResponse(
+        id=option.id or 0,
+        provider=option.provider,
+        model=option.model,
+        enabled=option.enabled,
+        created_at=option.created_at,
+        updated_at=option.updated_at,
+    )
+
+
+async def _supplier_config_items(
+        request: Request,
+        store: SupplierConfigService,
+) -> tuple[list[SupplierConfigResponse] | None, str | None]:
+    context: SessionContext = request.state.sse_context
+    cloud_client = context.cloud_client
+
+    headers = httpx.Headers(request.headers)
+    rebuild_cloud_request_header(headers, context.headers())
+
+    try:
+        cloud_client.http.headers = headers
+        result: BaseResponse = await cloud_client.supplier.get()
+        logger.info("path={} status={}", request.url.path, result.code,
+                    request_id=result.request_id,
+                    request_date=result.request_date)
+        if result.code != 200:
+            return None, "获取供应商失败"
+        if result.data is None or result.data.providers is None:
+            return None, "暂无供应商提供"
+    except httpx.HTTPStatusError as e:
+        raise CloudHttpError(status=e.response.status_code, message=e.response.text,
+                             headers=e.response.headers)
+
+    cloud_supplier_dict: dict[str, SupplierProviderResponse] = result.data.providers
+    configs = await store.list_configs(user_token=request.state.user_token)
+    config_by_provider = {item.provider: item for item in configs}
+
+    return [
+        _to_config_response(
+            provider,
+            info.popular,
+            info.description,
+            info.base_url,
+            config_by_provider.get(provider),
+        )
+        for provider, info in cloud_supplier_dict.items()
+    ], None

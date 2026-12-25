@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import time
 
-import httpx
 from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
@@ -17,8 +16,7 @@ from loong_contracts.common.tool_constant import ToolApprovalStatus, ToolRunStat
 from loong_contracts.utils.datetime_util import utcnow
 from loong_local.brige import CloudSSEBridge
 from loong_local.brige.sse_bridge import SSE_HEARTBEAT_INTERVAL_SECONDS
-from loong_local.commons.rebuild_header import rebuild_cloud_request_header
-from loong_local.core.context import SSEContext
+from loong_local.core.context import SessionContext
 from loong_local.core.logging import log_exception
 from loong_local.executor import ToolExecutionScheduler
 from loong_local.service.pending_tool_task_service import PendingToolTaskService
@@ -35,7 +33,7 @@ async def subscribe(
     pending_tool_task_service: PendingToolTaskService = Depends(Provide["PendingToolTaskService"]),
     session_config_service: SessionConfigService = Depends(Provide["SessionConfigService"]),
 ):
-    context: SSEContext = request.state.sse_context
+    session_context: SessionContext = request.state.session_context
     user_token = request.state.user_token
     if not user_token:
         raise HTTPException(
@@ -43,15 +41,11 @@ async def subscribe(
             detail="Missing required header: x-user-token",
         )
 
-    bridge: CloudSSEBridge = request.app.state.cloud_sse_bridge
+    bridge: CloudSSEBridge = session_context.cloud_sse_bridge
     subscription = bridge.subscribe(user_token)
 
-    # 仅构造本次请求头，避免修改共享 http client 全局状态造成并发串扰
-    headers = httpx.Headers(request.headers)
-    rebuild_cloud_request_header(headers, context.headers())
-
-    executor: ToolExecutor = context.tool_executor or request.app.state.tool_executor
-    scheduler: ToolExecutionScheduler = request.app.state.tool_execution_scheduler
+    executor: ToolExecutor = session_context.tool_executor
+    scheduler: ToolExecutionScheduler = session_context.tool_execution_scheduler
 
     async def persist_tool_call(
         session_id: str,
@@ -146,7 +140,14 @@ async def subscribe(
 
     async def generate_proxy_stream():
         try:
+            connected = LoopEvent(
+                client_id=session_context.client_id,
+                time=utcnow().isoformat(),
+                last_message_event=GlobalMessageStatus.CONNECTED,
+            )
+            yield connected.to_sse()
             last_sent_at = time.monotonic()
+
             while True:
                 if await request.is_disconnected():
                     break
@@ -155,7 +156,7 @@ async def subscribe(
                 except asyncio.TimeoutError:
                     if time.monotonic() - last_sent_at >= SSE_HEARTBEAT_INTERVAL_SECONDS:
                         heartbeat = LoopEvent(
-                            client_id=context.client_id,
+                            client_id=session_context.client_id,
                             time=utcnow().isoformat(),
                             last_message_event=GlobalMessageStatus.HEARTBEAT,
                         )
@@ -174,7 +175,7 @@ async def subscribe(
                 last_sent_at = time.monotonic()
         finally:
             await subscription.close()
-            logger.info("{} close sse", context.client_id)
+            logger.info("{} close sse", session_context.client_id)
 
     resp_headers = bridge.response_headers_for()
     return StreamingResponse(
@@ -183,7 +184,7 @@ async def subscribe(
         headers={
             "Cache-Control": "no-cache",
             "X-Accel-Buffering": "no",
-            "X-Local-Request-ID": context.local_request_id,
+            "X-Local-Request-ID": session_context.local_request_id,
             "X-Request-ID": resp_headers.get("x-request-id", "-"),
             "X-Request-Date": resp_headers.get("x-request-date", "-"),
         },

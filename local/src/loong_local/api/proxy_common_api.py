@@ -9,28 +9,21 @@ from loguru import logger
 from starlette import status
 from starlette.responses import Response
 
-from loong_local.commons.rebuild_header import rebuild_cloud_request_header
-from loong_local.core.context import SSEContext
+from loong_local.core.context import SessionContext
 from loong_local.core.exceptions import CloudHttpError
 
 router = APIRouter(prefix="/common", tags=["公共接口转发"])
 
 
-
-
 @router.api_route("/{target:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
 async def proxy_common(request: Request, target: str):
 
-    context: SSEContext = request.state.sse_context
-
-    cloud_client = context.cloud_client
-
-    headers = httpx.Headers(request.headers)
-    rebuild_cloud_request_header(headers, context.headers())
+    session_context: SessionContext = request.state.session_context
+    cloud_client = session_context.cloud_client
 
     query = list(request.query_params.multi_items())
     outgoing = cloud_client.build_request(request.method, quote(target),
-                                          headers=headers,
+                                          headers=session_context.build_headers(),
                                           params=query or None,
                                           content=request.stream())
 
@@ -54,7 +47,7 @@ async def proxy_common(request: Request, target: str):
             headers=dict(response_headers)
         )
 
-        response.headers["X-Local-Request-ID"] = context.local_request_id
+        response.headers["X-Local-Request-ID"] = session_context.local_request_id
 
         return response
     except httpx.HTTPStatusError as e:

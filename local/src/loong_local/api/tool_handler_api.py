@@ -10,7 +10,7 @@ from loong_contracts.common.tool_constant import ToolApprovalStatus, ToolRunStat
 from loong_contracts.response import BaseResponse
 from loong_contracts.utils import Response
 from loong_contracts.utils.uuid_util import uuid_str
-from loong_local.core.context import SSEContext
+from loong_local.core.context import SessionContext
 from loong_local.core.logging import log_exception
 from loong_local.schema.model import PendingToolTaskModel, ToolCalledResponse
 from loong_local.schema.request import ApprovalDecisionRequest
@@ -29,7 +29,7 @@ async def resume_tool_endpoint(
     pending_tool_task_service: PendingToolTaskService = Depends(Provide["PendingToolTaskService"]),
     session_config_service: SessionConfigService = Depends(Provide["SessionConfigService"])
 ):
-    context: SSEContext = request.state.sse_context
+    session_context: SessionContext = request.state.session_context
     scheduler = request.app.state.tool_execution_scheduler
 
     session_config = await session_config_service.get(session_id,
@@ -72,7 +72,7 @@ async def resume_tool_endpoint(
                         user_token=request.state.user_token,
                         result=None,
                     )
-                executor = context.tool_executor or request.app.state.tool_executor
+                executor = session_context.tool_executor
                 scheduler.start(
                     pending_tool_task_service=pending_tool_task_service,
                     executor=executor,
@@ -104,7 +104,7 @@ async def resume_tool_endpoint(
         ))
 
     # 用户同意：先标记审核通过和任务运行中，再在后台执行工具。
-    executor = context.tool_executor or request.app.state.tool_executor
+    executor = session_context.tool_executor
     try:
         await pending_tool_task_service.update_status(
             session_id,

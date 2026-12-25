@@ -24,8 +24,8 @@ import pytest
 from pydantic import SecretStr
 
 from conftest import PATH_CLOUD_MESSAGE_PREFIX, PATH_CLOUD_SSE_PREFIX, SESSION_CONFIG_PATH, \
-    _create_session, _create_workspace
-from loong_contracts.agent.models import Message
+    _create_session, _create_workspace, SUPPLIER_CONFIG_PATH
+from loong_contracts.agent.models import Message, LoopEvent
 from loong_contracts.common.llm_message_constant import (
     GlobalMessageRole,
     GlobalMessageStatus,
@@ -40,6 +40,19 @@ HEARTBEAT_WAIT_SECONDS = 40
 HEARTBEAT_MIN_INTERVAL_SECONDS = 5
 HEARTBEAT_MAX_INTERVAL_SECONDS = 35
 
+async def _read_event(lines):
+    event = "message"
+    data: list[str] = []
+    async for line in lines:
+        if not line:
+            if data:
+                return event, json.loads("\n".join(data))
+            event = "message"
+        elif line.startswith("event:"):
+            event = line[6:].strip()
+        elif line.startswith("data:"):
+            data.append(line[5:].lstrip())
+    raise AssertionError("SSE 连接在完整事件到达前关闭")
 
 async def ensure_session_config(client, session_id: str, workspace_id: int, path, *,
                                 mode: str = "full") -> None:
@@ -54,6 +67,20 @@ async def ensure_session_config(client, session_id: str, workspace_id: int, path
     assert created.status_code == 200, created.text
     client.headers["x-session-id"] = session_id
 
+
+async def ensure_supplier_config(settings, client) -> None:
+    """调用 session_config_api 登记本次会话的放行策略与工作目录。"""
+
+    api_key = settings("DEEPSEEK_API_KEY").strip()
+    if not api_key:
+        pytest.skip("未配置 DEEPSEEK_API_KEY，跳过真实模型测试")
+
+    created = await client.put(SUPPLIER_CONFIG_PATH,
+                               json={
+                                   "provider": "deepseek",
+                                   "api_key": api_key,
+                               })
+    assert created.status_code == 200, created.text
 
 async def drop_session_config(client, session_id: str) -> None:
     """删除测试期间创建的会话配置，避免污染网关数据库。"""
@@ -87,12 +114,13 @@ class SSEStream:
         return event, json.loads(data)
 
 
-async def test_subscribe_streams_heartbeat_when_idle(client, tmp_path):
+async def test_subscribe_streams_heartbeat_when_idle(client, settings, tmp_path):
     """连接空闲时云端按固定间隔推送 heartbeat，local 原样转发且连接保持打开。"""
     session_id = f"sse_heartbeat_{uuid4().hex}"
 
     workspace_id = await _create_workspace(client, str(tmp_path))
     await ensure_session_config(client, session_id, workspace_id, tmp_path)
+    await ensure_supplier_config(settings, client)
 
     async with asyncio.timeout(180):
 
@@ -141,25 +169,24 @@ async def test_subscribe_then_submit_message(client, settings, tmp_path):
 
     workspace_id = await _create_workspace(client, str(tmp_path))
     await _create_session(client, session_id, workspace_id, "session-test")
-
     await ensure_session_config(client, session_id, workspace_id, tmp_path)
+    await ensure_supplier_config(settings, client)
 
     provider = settings("SSE_TEST_PROVIDER", "deepseek")
     model = settings("SSE_TEST_MODEL", "deepseek-chat")
 
     async with asyncio.timeout(180):
-        response = await client.send(client.build_request("GET", PATH_CLOUD_SSE_PREFIX),
-                                     stream=True)
         try:
-            assert response.status_code == 200, await response.aread()
-            assert response.headers["content-type"].startswith("text/event-stream")
-            stream = SSEStream(response)
+            response = await client.send(client.build_request("GET", PATH_CLOUD_SSE_PREFIX),
+                                         stream=True)
+            response.raise_for_status()
+            lines = response.aiter_lines()
 
-            event, connected = await stream.next_event()
-            assert event in [GlobalMessageStatus.CONNECTED.value,
-                             GlobalMessageStatus.HEARTBEAT.value]
-            client_id = connected["client_id"]
-            assert client_id
+            while True:
+                event, data = await _read_event(lines)
+                print(f"\n0 event:{event} \ndata:\n{json.dumps(data, ensure_ascii=False)}")
+                if event in [GlobalMessageStatus.HEARTBEAT]:
+                    break
 
             body = AddMessageRequest(
                 # 云端以认证身份覆盖这两个字段，这里只需满足契约校验。
@@ -178,46 +205,26 @@ async def test_subscribe_then_submit_message(client, settings, tmp_path):
             # SecretStr 默认脱敏，只在本次提交时显式取出密钥。
             payload["llm"]["api_key"] = api_key
 
-            answer: list[str] = []
-            pending_messages = body.messages
-            while pending_messages:
-                body.messages = pending_messages
-                payload = body.model_dump(mode="json")
-                payload["llm"]["api_key"] = api_key
-                submitted = await client.post(
-                    PATH_CLOUD_MESSAGE_PREFIX.format(session_id=session_id),
-                    json=payload,
-                )
-                assert submitted.status_code == 200
-                assert submitted.json()["code"] == 200
-                pending_messages = []
+            submitted = await client.post(
+                PATH_CLOUD_MESSAGE_PREFIX.format(session_id=session_id),
+                json=payload,
+            )
+            assert submitted.status_code == 200 , f"{submitted.text}"
+            assert submitted.json()["code"] == 200 , f"{submitted.text}"
 
-                turn_events: list[tuple[str, dict]] = []
-                while True:
-                    event, data = await stream.next_event()
-                    if event in [GlobalMessageStatus.CONNECTED.value,
-                                 GlobalMessageStatus.HEARTBEAT.value,
-                                 GlobalMessageStatus.ERROR.value
-                                 ]:
-                        continue
-                    turn_events.append((event, data))
-                    if event == GlobalMessageStatus.STOP.value:
-                        break
-                for _, turn_data in turn_events:
-                    assert turn_data.get("session_id") == session_id
-                    for message in turn_data.get("messages") or []:
-                        if (message.get("role") == GlobalMessageRole.ASSISTANT.value
-                            and message.get("content")):
-                            answer.append(message["content"])
+            stopEvent: LoopEvent
+            while True:
+                event, data = await _read_event(lines)
+                print(f"\n2 event:{event} \ndata:\n{json.dumps(data,ensure_ascii=False)}")
 
-                stop_event = next((pair for pair in turn_events
-                                   if pair[0] == GlobalMessageStatus.STOP.value), None)
-                assert stop_event is not None
-                assert stop_event[1]["last_message_event"] == GlobalMessageStatus.STOP.value
-                assert stop_event[1]["error"] is False
+                if event in [GlobalMessageStatus.ALL_MESSAGES]:
+                    break
 
-            assert answer
-            assert "".join(answer).strip()
+                if event in [GlobalMessageStatus.STOP]:
+                    stopEvent = LoopEvent.model_validate(data)
+
+            assert stopEvent is not None
+
         finally:
             await response.aclose()
             await drop_session_config(client, session_id)

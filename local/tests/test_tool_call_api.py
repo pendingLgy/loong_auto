@@ -21,7 +21,8 @@ import httpx
 import pytest
 from httpx import Response
 
-from conftest import PATH_CLOUD_MESSAGE_PREFIX, PATH_CLOUD_SSE_PREFIX, SESSION_CONFIG_PATH, _create_session, _create_workspace
+from conftest import PATH_CLOUD_MESSAGE_PREFIX, PATH_CLOUD_SSE_PREFIX, SESSION_CONFIG_PATH, \
+    _create_session, _create_workspace, SUPPLIER_CONFIG_PATH
 from loong_contracts.agent.models import LoopEvent, Message, ToolCall
 from loong_contracts.common.llm_message_constant import (
     GlobalMessageRole,
@@ -74,6 +75,21 @@ async def ensure_session_config(client, session_id: str, workspace_id:int, path,
     assert created.status_code == 200, created.text
 
 
+async def ensure_supplier_config(settings, client) -> None:
+    """调用 session_config_api 登记本次会话的放行策略与工作目录。"""
+
+    api_key = settings("DEEPSEEK_API_KEY").strip()
+    if not api_key:
+        pytest.skip("未配置 DEEPSEEK_API_KEY，跳过真实模型测试")
+
+    created = await client.put(SUPPLIER_CONFIG_PATH,
+                               json={
+                                   "provider": "deepseek",
+                                   "api_key": api_key,
+                               })
+    assert created.status_code == 200, created.text
+
+
 async def test_subscribe_execute_tool(client, settings, tmp_path):
     """订阅 SSE 后用 while 循环处理推送：触发工具调用、本地执行、再次提交并读到最终回答。"""
     api_key = settings("DEEPSEEK_API_KEY").strip()
@@ -90,6 +106,7 @@ async def test_subscribe_execute_tool(client, settings, tmp_path):
     workspace_id = await _create_workspace(client, str(tmp_path))
     await _create_session(client, session_id, workspace_id, "session-test")
     await ensure_session_config(client, session_id, workspace_id, tmp_path)
+    await ensure_supplier_config(settings, client)
 
     provider = settings("SSE_TEST_PROVIDER", "deepseek")
     model = settings("SSE_TEST_MODEL", "deepseek-chat")
@@ -213,6 +230,7 @@ async def test_dangerous_tool_call_requires_manual_approval(client, settings, tm
     workspace_id = await _create_workspace(client, str(tmp_path))
     await _create_session(client, session_id, workspace_id, "session-test")
     await ensure_session_config(client, session_id, workspace_id, tmp_path, mode="workspace_write")
+    await ensure_supplier_config(settings, client)
 
     # 1. 本地直接创建文件，不使用 LLM
     marker = tmp_path / "approval_marker.txt"
@@ -372,6 +390,7 @@ async def test_mixed_tool_calls_execute_in_tool_call_order(client, settings, tmp
     workspace_id = await _create_workspace(client, str(tmp_path))
     await _create_session(client, session_id, workspace_id, "session-test")
     await ensure_session_config(client, session_id, workspace_id, tmp_path, mode="workspace_write")
+    await ensure_supplier_config(settings, client)
 
     sample = tmp_path / "sample.txt"
     sample.write_text("mixed tool sample", encoding="utf-8")

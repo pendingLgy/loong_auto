@@ -2,6 +2,8 @@
 
 from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, Query, Request
+from fastapi.params import Path
+
 from loong_contracts.response.base import BasePageResponse
 from loong_contracts.response.message import RawMessageResponse
 from loong_contracts.utils.response import PageResponse
@@ -11,11 +13,11 @@ from loong_cloud.storage.message_store import MessageStore
 router = APIRouter(prefix="/messages", tags=["消息与聊天"])
 
 
-@router.get("", response_model=BasePageResponse[list[RawMessageResponse]])
+@router.get("{session_id}", response_model=BasePageResponse[list[RawMessageResponse]])
 @inject
 async def list_messages(
     request: Request,
-    session_id: str = Query(min_length=1),
+    session_id: str,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     message_store: MessageStore = Depends(Provide["MessageStore"]),
@@ -31,11 +33,11 @@ async def list_messages(
     return PageResponse.ok(request, page=result, msg=result.msg)
 
 
-@router.get("/tree", response_model=BasePageResponse[list[RawMessageResponse]])
+@router.get("/{session_id}/tree", response_model=BasePageResponse[list[RawMessageResponse]])
 @inject
 async def list_tree_messages(
     request: Request,
-    session_id: str = Query(min_length=1),
+    session_id: str,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     message_store: MessageStore = Depends(Provide["MessageStore"]),

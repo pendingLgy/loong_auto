@@ -59,6 +59,7 @@ async def http_client(settings):
         yield client
 
 SESSION_CONFIG_PATH = "/api/session-configs/{session_id}"
+SUPPLIER_CONFIG_PATH = "/api/supplier-configs"
 
 PATH_CLOUD_PREFIX = "api/cloud"
 PATH_CLOUD_COMMON_PREFIX = f"{PATH_CLOUD_PREFIX}/common"
@@ -71,10 +72,15 @@ async def client(http_client, settings):
     auth = CloudClient(http_client,prefix=f"{PATH_CLOUD_COMMON_PREFIX}").auth
     token = settings("LOCAL_API_ACCESS_TOKEN").strip()
     user_token = settings("LOCAL_API_USER_TOKEN").strip()
+    tenant_id = settings("LOCAL_API_TENANT_ID").strip()
+    user_id = settings("LOCAL_API_USER_ID").strip()
 
     if token and user_token:
         http_client.headers["Authorization"] = f"Bearer {token}"
         http_client.headers["X-User-Token"] = user_token
+        http_client.headers["x-tenant-id"] = f"{tenant_id}"
+        http_client.headers["x-user-id"] = f"{user_id}"
+
         try:
             await auth.me()
             yield http_client
@@ -85,6 +91,8 @@ async def client(http_client, settings):
                 raise
         http_client.headers.pop("Authorization", None)
         http_client.headers.pop("X-User-Token", None)
+        http_client.headers.pop("x-tenant-id", None)
+        http_client.headers.pop("x-user-id", None)
 
     username = settings("LOCAL_API_USERNAME")
     password = settings("LOCAL_API_PASSWORD")
@@ -97,11 +105,20 @@ async def client(http_client, settings):
     token = result.data.access_token
     _write_setting("LOCAL_API_ACCESS_TOKEN", token)
 
+    tenant_id = result.data.user_info.get("tenant_id")
+    _write_setting("LOCAL_API_TENANT_ID", tenant_id)
+
+    user_id = result.data.user_info.get("id")
+    _write_setting("LOCAL_API_USER_ID", user_id)
+
     user_token = _user_token_from_login(result.data)
     _write_setting("LOCAL_API_USER_TOKEN", user_token)
 
     http_client.headers["Authorization"] = f"Bearer {token}"
     http_client.headers["X-User-Token"] = user_token
+    http_client.headers["x-tenant-id"] = f"{tenant_id}"
+    http_client.headers["x-user-id"] = f"{user_id}"
+
     yield http_client
 
 
