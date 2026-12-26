@@ -18,9 +18,13 @@
        ToolRunner 后台任务完成后触发 on_completed -> _route_tool_completed()，
        按 session_id 反查 sub_id，交由 worker.on_execution_result() 清理
        pending_tool_ids、恢复 phase 并推送 TOOL_WAITING_APPROVED / TOOL_CALLED。
-5. 停止与回收：
+5. 连接关闭判定与停止回收：
+       CloudSSEBridge 仅暴露 all_subscriptions_terminated；由 AgentLoop 在
+       worker 退出或后台检查循环中判断（无活跃 worker、无未完成工具且
+       bridge.all_subscriptions_terminated 为 True）后，显式调用
+       bridge.close_connection() 关闭底层 SSE 连接。
        stop_sub() 停止单个 worker 并清理映射；stop_all() 先调用
-       runner.cancel_all() 取消运行中工具任务，再并发停止所有 worker。
+       runner.cancel_all() 取消运行中工具任务，再并发停止所有 worker 并关闭连接。
 """
 
 from __future__ import annotations
@@ -47,6 +51,8 @@ from loong_local.service.session_config_service import SessionConfigService
 from loong_local.tools.tool_executor import ToolExecutor
 
 WORKER_HEARTBEAT_INTERVAL_SECONDS = 5.0
+BRIDGE_CLOSE_CHECK_INTERVAL_SECONDS = 3.0
+BRIDGE_CLOSE_GRACE_SECONDS = 10.0
 
 
 class LoopPhase(str, Enum):
@@ -130,10 +136,12 @@ class _SubLoopWorker:
         bridge: CloudSSEBridge,
         runner: ToolRunner,
         config: SubLoopConfig,
+        on_session_bound: callable | None = None,
     ) -> None:
         self.bridge = bridge
         self.runner = runner
         self.config = config
+        self._on_session_bound = on_session_bound
 
         self.state = SubLoopState(client_id=bridge.client_id, sub_id=config.sub_id)
         self._upstream: SSESubscription | None = None
@@ -178,7 +186,6 @@ class _SubLoopWorker:
         await self.bridge.close_sub_all(self.config.sub_id)
         self._upstream = None
         self.state.phase = LoopPhase.DONE
-
         logger.info("stop loop {}", self.config.sub_id)
 
     async def on_execution_result(self, result: ToolExecutionResult | None) -> None:
@@ -301,7 +308,6 @@ class _SubLoopWorker:
                     if event is None:
                         continue
                     await self._handle_event(event)
-                    # 让出一次事件循环，给下游消费者/回调优先拉取最后一条消息的机会
                     if self.state.phase in (LoopPhase.DONE, LoopPhase.ERROR):
                         await asyncio.sleep(0)
                         break
@@ -319,11 +325,13 @@ class _SubLoopWorker:
             await self.bridge.unsubscribe(self.config.sub_id)
 
     async def _handle_event(self, event: LoopEvent) -> None:
-        """单条事件分流：记录会话/事件状态、派发工具调用、处理终止状态。"""
+        """单条事件分流：记录会话/事件状态、派发工具调用、处理终止状态并透传终态。"""
         event_type = event.last_message_event
         self.state.last_event = str(event_type) if event_type is not None else None
-        if event.session_id:
+        if event.session_id and self.state.session_id != event.session_id:
             self.state.session_id = event.session_id
+            if self._on_session_bound is not None:
+                self._on_session_bound(event.session_id, self.config.sub_id)
 
         if event_type == GlobalMessageStatus.TOOL_CALLING:
             self._spawn_tool_dispatch(event)
@@ -349,8 +357,12 @@ class AgentLoop:
         session_config_service: SessionConfigService,
         runner: ToolRunner | None = None,
         max_concurrent_subs: int | None = None,
+        close_grace_seconds: float = BRIDGE_CLOSE_GRACE_SECONDS,
+        close_check_interval: float = BRIDGE_CLOSE_CHECK_INTERVAL_SECONDS,
     ) -> None:
         self.bridge = bridge
+        self.close_grace_seconds = close_grace_seconds
+        self.close_check_interval = close_check_interval
         self._semaphore = (
             asyncio.Semaphore(max_concurrent_subs)
             if max_concurrent_subs is not None
@@ -359,6 +371,8 @@ class AgentLoop:
         self._workers: dict[str, _SubLoopWorker] = {}
         self._session_to_sub: dict[str, str] = {}
         self._lock = asyncio.Lock()
+        self._terminated_since: float | None = None
+        self._close_monitor_task: asyncio.Task | None = None
 
         self.runner = runner or ToolRunner(
             client_id=bridge.client_id,
@@ -367,6 +381,55 @@ class AgentLoop:
             session_config_service=session_config_service,
             on_completed=self._route_tool_completed,
         )
+
+    def _bind_session(self, session_id: str, sub_id: str) -> None:
+        self._session_to_sub[session_id] = sub_id
+
+    def _ensure_close_monitor(self) -> None:
+        if self._close_monitor_task is None or self._close_monitor_task.done():
+            self._close_monitor_task = asyncio.create_task(
+                self._monitor_bridge_close(),
+                name=f"agent-loop-close-monitor:{self.bridge.client_id}",
+            )
+
+    def _can_close_bridge_connection(self) -> bool:
+        """由 Loop 判断是否满足关闭底层 Cloud SSE 连接的条件。"""
+        if not self.bridge.all_subscriptions_terminated:
+            return False
+        has_active_worker = any(w.is_running for w in self._workers.values())
+        if has_active_worker:
+            return False
+        has_pending_tools = any(w.state.pending_tool_ids for w in self._workers.values())
+        if has_pending_tools:
+            return False
+        return True
+
+    async def _monitor_bridge_close(self) -> None:
+        """轮询检查 bridge.all_subscriptions_terminated，满足条件且过宽限期后关闭连接。"""
+        loop = asyncio.get_running_loop()
+        try:
+            while True:
+                await asyncio.sleep(self.close_check_interval)
+                if not self.bridge.running or not self.bridge.connected:
+                    self._terminated_since = None
+                    continue
+
+                if self._can_close_bridge_connection():
+                    now = loop.time()
+                    if self._terminated_since is None:
+                        self._terminated_since = now
+                    elif (now - self._terminated_since) >= self.close_grace_seconds:
+                        logger.info(
+                            "agent loop close bridge connection client_id={} terminated_subs={}",
+                            self.bridge.client_id,
+                            sorted(self.bridge.terminated_sub_ids),
+                        )
+                        await self.bridge.close_connection()
+                        self._terminated_since = None
+                else:
+                    self._terminated_since = None
+        except asyncio.CancelledError:
+            raise
 
     async def _route_tool_completed(self, result: ToolExecutionResult) -> None:
         """接收 ToolRunner 后台任务完成回调，按 session_id 反查 sub_id 并推下游 SSE。"""
@@ -394,6 +457,9 @@ class AgentLoop:
     async def start_sub(self, config: SubLoopConfig) -> SubLoopState:
         """启动指定 sub_id 的 worker（已运行则幂等返回当前状态），并登记会话映射。"""
         logger.info("start sub:{}", config.sub_id)
+        self._terminated_since = None
+        self._ensure_close_monitor()
+
         async with self._lock:
             existing = self._workers.get(config.sub_id)
             if existing is not None and existing.is_running:
@@ -402,6 +468,7 @@ class AgentLoop:
                 bridge=self.bridge,
                 runner=self.runner,
                 config=config,
+                on_session_bound=self._bind_session,
             )
             self._workers[config.sub_id] = worker
 
@@ -437,13 +504,23 @@ class AgentLoop:
             await worker.stop()
 
     async def stop_all(self) -> None:
-        """先取消所有运行中的工具任务，再并发停止全部 sub_id worker。"""
+        """先取消关连监控与运行中工具任务，再并发停止全部 worker 并关闭连接。"""
+        monitor = self._close_monitor_task
+        self._close_monitor_task = None
+        if monitor is not None and not monitor.done():
+            monitor.cancel()
+            with suppress(asyncio.CancelledError):
+                await monitor
+
         async with self._lock:
             workers = list(self._workers.values())
             self._workers.clear()
             self._session_to_sub.clear()
+        self._terminated_since = None
+
         await self.runner.cancel_all()
         await asyncio.gather(*(w.stop() for w in workers), return_exceptions=True)
+        await self.bridge.close_connection()
 
     def get_state(self, sub_id: str) -> SubLoopState | None:
         """查询指定 sub_id 当前的运行时状态快照。"""
