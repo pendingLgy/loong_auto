@@ -172,6 +172,8 @@ class AgentLoop:
                         ],
                     )
 
+                    return
+
                 if not self.enable_summary:
                     yield LoopEvent(client_id=self.client_id,
                                     sub_id=self.sub_id,
