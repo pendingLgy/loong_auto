@@ -1,0 +1,398 @@
+"""单 client_id 下多 sub_id 的 Agent Loop 管理器。
+
+整体执行流程：
+    1. 启动与连接：
+       AgentLoop.start_sub() 为每个 sub_id 创建独立的 _SubLoopWorker，订阅上游 SSE
+       队列并确保 CloudSSEBridge 已建立连接，同时记录 session_id -> sub_id 映射。
+    2. 上游消费与状态机推进：
+       _SubLoopWorker._run() 循环拉取上游 LoopEvent，更新 SubLoopState
+       (session_id / last_event / phase)，并在遇到 STOP / ERROR 时终止循环。
+    3. 工具调用派发（TOOL_CALLING）：
+       收到 TOOL_CALLING 事件后，通过 _spawn_tool_dispatch() 在后台调用
+       ToolRunner.execute_by_id() 处理准入、审核分流与异步执行触发，并同步
+       处理返回的快照（PENDING 审核 / RUNNING）。
+    4. 后台执行完成回调：
+       ToolRunner 后台任务完成后触发 on_completed -> _route_tool_completed()，
+       按 session_id 反查 sub_id，交由 worker.on_execution_result() 清理
+       pending_tool_ids、恢复 phase 并推送 TOOL_WAITING_APPROVED / TOOL_CALLED。
+    5. 停止与回收：
+       stop_sub() 停止单个 worker 并清理映射；stop_all() 先调用
+       runner.cancel_all() 取消运行中工具任务，再并发停止所有 worker。
+"""
+
+from __future__ import annotations
+
+import asyncio
+from contextlib import suppress
+from dataclasses import dataclass, field
+from enum import Enum
+
+from httpx import Headers
+
+from loong_contracts.agent.models import LoopEvent, Message, ToolCall
+from loong_contracts.common.llm_message_constant import GlobalMessageRole, GlobalMessageStatus
+from loong_contracts.common.tool_constant import ToolApprovalStatus, ToolRunStatus
+from loong_contracts.utils.uuid_util import uuid_str
+from loong_local.core.logging import log_exception
+from loong_local.loop.brige.cloud_sse_bridge import CloudSSEBridge
+from loong_local.loop.brige.sse_event import SSESubscription
+from loong_local.loop.tool.tool_runner import ToolExecutionResult, ToolRunner
+from loong_local.service.pending_tool_task_service import PendingToolTaskService
+from loong_local.service.session_config_service import SessionConfigService
+from loong_local.tools.tool_executor import ToolExecutor
+
+
+class LoopPhase(str, Enum):
+    IDLE = "idle"
+    RUNNING = "running"
+    WAITING_APPROVAL = "waiting_approval"
+    STOPPED = "stopped"
+    ERROR = "error"
+
+
+@dataclass
+class SubLoopConfig:
+    sub_id: str
+    user_token: str
+    headers: Headers
+    connect_timeout: float = 5.0
+    poll_timeout: float = 1.0
+    pause_on_approval: bool = False
+
+
+@dataclass
+class SubLoopState:
+    client_id: str
+    sub_id: str
+    session_id: str | None = None
+    phase: LoopPhase = LoopPhase.IDLE
+    pending_tool_ids: list[str] = field(default_factory=list)
+    last_event: str | None = None
+    error: str | None = None
+
+
+def build_tool_result_event(
+    *,
+    client_id: str,
+    sub_id: str,
+    result: ToolExecutionResult,
+) -> LoopEvent:
+    """根据 ToolApprovalStatus / ToolRunStatus 将 ToolRunner 结果转换为 LoopEvent。"""
+    is_waiting_approval = (
+        result.approval_status == ToolApprovalStatus.PENDING
+        and result.run_status == ToolRunStatus.PENDING
+    )
+    if is_waiting_approval:
+        event_status = GlobalMessageStatus.TOOL_WAITING_APPROVED
+        is_error = False
+    elif result.approval_status == ToolApprovalStatus.REJECTED:
+        event_status = GlobalMessageStatus.TOOL_CALLED
+        is_error = True
+    else:
+        event_status = GlobalMessageStatus.TOOL_CALLED
+        is_error = result.run_status == ToolRunStatus.FAILED
+
+    return LoopEvent(
+        client_id=client_id,
+        sub_id=sub_id,
+        session_id=result.session_id,
+        error=is_error,
+        messages=[
+            Message(
+                id=uuid_str(),
+                parent_message_id=result.parent_message_id,
+                role=GlobalMessageRole.TOOL,
+                status=event_status,
+                tool_call_id=result.tool_id,
+                content=result.content,
+                approval_status=result.approval_status,
+                run_status=result.run_status,
+            )
+        ],
+        last_message_event=event_status,
+    )
+
+
+class _SubLoopWorker:
+    """单个 sub_id 的独立消费、工具执行与结果回传任务。"""
+
+    def __init__(
+        self,
+        *,
+        bridge: CloudSSEBridge,
+        runner: ToolRunner,
+        config: SubLoopConfig,
+    ) -> None:
+        self.bridge = bridge
+        self.runner = runner
+        self.config = config
+
+        self.state = SubLoopState(client_id=bridge.client_id, sub_id=config.sub_id)
+        self._upstream: SSESubscription | None = None
+        self._task: asyncio.Task | None = None
+        self._bg_tasks: set[asyncio.Task] = set()
+        self._stop_event = asyncio.Event()
+
+    @property
+    def is_running(self) -> bool:
+        return self._task is not None and not self._task.done()
+
+    async def start(self) -> None:
+        """订阅上游队列、确保桥接连接就绪并启动消费协程。"""
+        if self.is_running:
+            return
+        self._stop_event.clear()
+        self._upstream = self.bridge.subscribe(self.config.sub_id)
+        await self.bridge.ensure_connected(
+            sub_id=self.config.sub_id,
+            headers=self.config.headers,
+            timeout=self.config.connect_timeout,
+        )
+        self.state.phase = LoopPhase.RUNNING
+        self.state.error = None
+        self._task = asyncio.create_task(
+            self._run(),
+            name=f"agent-loop:{self.bridge.client_id}:{self.config.sub_id}",
+        )
+
+    async def stop(self) -> None:
+        """取消后台派发与主循环，并关闭该 sub_id 的上下游订阅。"""
+        self._stop_event.set()
+        for t in list(self._bg_tasks):
+            t.cancel()
+        if self._bg_tasks:
+            await asyncio.gather(*self._bg_tasks, return_exceptions=True)
+            self._bg_tasks.clear()
+
+        task = self._task
+        self._task = None
+        if task is not None and not task.done():
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+        await self.bridge.close_sub_all(self.config.sub_id)
+        self._upstream = None
+        if self.state.phase == LoopPhase.RUNNING:
+            self.state.phase = LoopPhase.STOPPED
+
+    async def on_execution_result(self, result: ToolExecutionResult | None) -> None:
+        """处理 ToolRunner 返回的准入快照、RUNNING 状态或后台完成回调结果。"""
+        if result is None:
+            return
+
+        if result.approval_status == ToolApprovalStatus.REJECTED:
+            if result.tool_id in self.state.pending_tool_ids:
+                self.state.pending_tool_ids.remove(result.tool_id)
+
+        elif (
+            result.approval_status == ToolApprovalStatus.PENDING
+            and result.run_status == ToolRunStatus.PENDING
+        ):
+            if result.tool_id not in self.state.pending_tool_ids:
+                self.state.pending_tool_ids.append(result.tool_id)
+            if self.config.pause_on_approval:
+                self.state.phase = LoopPhase.WAITING_APPROVAL
+
+        elif result.run_status == ToolRunStatus.RUNNING:
+            if self.state.phase == LoopPhase.WAITING_APPROVAL:
+                self.state.phase = LoopPhase.RUNNING
+        elif result.run_status in (ToolRunStatus.SUCCESS, ToolRunStatus.FAILED):
+            if result.tool_id in self.state.pending_tool_ids:
+                self.state.pending_tool_ids.remove(result.tool_id)
+            if self.state.phase == LoopPhase.WAITING_APPROVAL and not self.state.pending_tool_ids:
+                self.state.phase = LoopPhase.RUNNING
+
+        event = build_tool_result_event(
+            client_id=self.bridge.client_id,
+            sub_id=self.config.sub_id,
+            result=result,
+        )
+        self.bridge.publish_downstream(self.config.sub_id, event)
+
+    def _spawn_tool_dispatch(self, event: LoopEvent) -> None:
+        """在后台任务中派发 TOOL_CALLING，避免阻塞上游 SSE 主循环。"""
+        task = asyncio.create_task(
+            self._dispatch_tool_calls(event),
+            name=f"tool-runner:{self.bridge.client_id}:{self.config.sub_id}",
+        )
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
+
+    async def _dispatch_tool_calls(self, event: LoopEvent) -> None:
+        """直接通过 ToolRunner 逐个推进工具调用（审核分流 / 异步执行触发）。"""
+        session_id = event.session_id or self.state.session_id
+        tool_calls: list[ToolCall] = list(event.remote_tool_calls or ())
+        if not session_id or not tool_calls:
+            return
+
+        try:
+            for tool_call in tool_calls:
+                result = await self.runner.execute_by_id(
+                    session_id,
+                    tool_call.id,
+                    user_token=self.config.user_token,
+                )
+                if result is not None:
+                    await self.on_execution_result(result)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log_exception(
+                exc,
+                f"工具执行失败 client_id={self.bridge.client_id} sub_id={self.config.sub_id}",
+            )
+
+    async def _run(self) -> None:
+        """上游事件消费主循环：拉取 -> 处理 -> task_done，退出时退订上游。"""
+        upstream = self._upstream
+        if upstream is None:
+            self.state.phase = LoopPhase.ERROR
+            self.state.error = "Upstream SSESubscription is not initialized"
+            return
+
+        try:
+            while not self._stop_event.is_set():
+                try:
+                    raw = await asyncio.wait_for(upstream.get(), timeout=self.config.poll_timeout)
+                except asyncio.TimeoutError:
+                    continue
+
+                if raw is None:
+                    break
+
+                event = getattr(raw, "loop_event", raw)
+                try:
+                    if event is None:
+                        continue
+                    await self._handle_event(event)
+                    if self.state.phase in (LoopPhase.STOPPED, LoopPhase.ERROR):
+                        break
+                finally:
+                    upstream.task_done()
+        except asyncio.CancelledError:
+            self.state.phase = LoopPhase.STOPPED
+            raise
+        except Exception as exc:
+            self.state.phase = LoopPhase.ERROR
+            self.state.error = str(exc)
+            log_exception(exc, f"_SubLoopWorker 异常 sub_id={self.config.sub_id}")
+        finally:
+            await self.bridge.unsubscribe(self.config.sub_id)
+
+    async def _handle_event(self, event: LoopEvent) -> None:
+        """单条事件分流：记录会话/事件状态、派发工具调用、处理终止状态。"""
+        event_type = event.last_message_event
+        self.state.last_event = str(event_type) if event_type is not None else None
+        if event.session_id:
+            self.state.session_id = event.session_id
+
+        if event_type == GlobalMessageStatus.TOOL_CALLING:
+            self._spawn_tool_dispatch(event)
+
+        if event_type == GlobalMessageStatus.STOP:
+            self.state.phase = LoopPhase.STOPPED
+        elif event_type == GlobalMessageStatus.ERROR:
+            self.state.phase = LoopPhase.ERROR
+            self.state.error = event.messages[-1].content if event.messages else "SSE ERROR"
+
+
+class AgentLoop:
+    """单 client_id 下的多 sub_id Agent Loop 管理器。"""
+
+    def __init__(
+        self,
+        *,
+        bridge: CloudSSEBridge,
+        executor: ToolExecutor,
+        pending_tool_task_service: PendingToolTaskService,
+        session_config_service: SessionConfigService,
+        runner: ToolRunner | None = None,
+        max_concurrent_subs: int | None = None,
+    ) -> None:
+        self.bridge = bridge
+        self._semaphore = (
+            asyncio.Semaphore(max_concurrent_subs)
+            if max_concurrent_subs is not None
+            else None
+        )
+        self._workers: dict[str, _SubLoopWorker] = {}
+        self._session_to_sub: dict[str, str] = {}
+        self._lock = asyncio.Lock()
+
+        self.runner = runner or ToolRunner(
+            client_id=bridge.client_id,
+            executor=executor,
+            pending_tool_task_service=pending_tool_task_service,
+            session_config_service=session_config_service,
+            on_completed=self._route_tool_completed,
+        )
+
+    async def _route_tool_completed(self, result: ToolExecutionResult) -> None:
+        """接收 ToolRunner 后台任务完成回调，按 session_id 反查 sub_id 并推下游 SSE。"""
+        sub_id = self._session_to_sub.get(result.session_id)
+        if sub_id is None:
+            for key, worker in self._workers.items():
+                if worker.state.session_id == result.session_id:
+                    sub_id = key
+                    break
+        if sub_id is None:
+            return
+
+        worker = self._workers.get(sub_id)
+        if worker is not None:
+            await worker.on_execution_result(result)
+            return
+
+        event = build_tool_result_event(
+            client_id=self.bridge.client_id,
+            sub_id=sub_id,
+            result=result,
+        )
+        self.bridge.publish_downstream(sub_id, event)
+
+    async def start_sub(self, config: SubLoopConfig) -> SubLoopState:
+        """启动指定 sub_id 的 worker（已运行则幂等返回当前状态），并登记会话映射。"""
+        async with self._lock:
+            existing = self._workers.get(config.sub_id)
+            if existing is not None and existing.is_running:
+                return existing.state
+            worker = _SubLoopWorker(
+                bridge=self.bridge,
+                runner=self.runner,
+                config=config,
+            )
+            self._workers[config.sub_id] = worker
+
+        if self._semaphore is not None:
+            async with self._semaphore:
+                await worker.start()
+        else:
+            await worker.start()
+
+        if worker.state.session_id:
+            self._session_to_sub[worker.state.session_id] = config.sub_id
+        return worker.state
+
+    async def stop_sub(self, sub_id: str) -> None:
+        """停止并移除指定 sub_id 的 worker 及关联的 session 映射。"""
+        async with self._lock:
+            worker = self._workers.pop(sub_id, None)
+        if worker is not None:
+            if worker.state.session_id and self._session_to_sub.get(worker.state.session_id) == sub_id:
+                self._session_to_sub.pop(worker.state.session_id, None)
+            await worker.stop()
+
+    async def stop_all(self) -> None:
+        """先取消所有运行中的工具任务，再并发停止全部 sub_id worker。"""
+        async with self._lock:
+            workers = list(self._workers.values())
+            self._workers.clear()
+            self._session_to_sub.clear()
+        await self.runner.cancel_all()
+        await asyncio.gather(*(w.stop() for w in workers), return_exceptions=True)
+
+    def get_state(self, sub_id: str) -> SubLoopState | None:
+        """查询指定 sub_id 当前的运行时状态快照。"""
+        worker = self._workers.get(sub_id)
+        return worker.state if worker is not None else None

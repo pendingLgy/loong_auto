@@ -1,4 +1,4 @@
-"""SSE 事件的内存存储。"""
+"""SSE 事件的内存存储与订阅器。"""
 
 from __future__ import annotations
 
@@ -28,7 +28,6 @@ class SSESubscription:
         try:
             self._queue.put_nowait(message)
         except asyncio.QueueFull:
-            # 队列满时丢弃最旧事件，防止慢消费者拖垮桥接器
             try:
                 self._queue.get_nowait()
                 self._queue.put_nowait(message)
@@ -61,7 +60,6 @@ class SSESubscription:
                         break
                 self._drained.set()
 
-        # 哨兵值唤醒可能阻塞在 get() 上的消费者
         try:
             self._queue.put_nowait(None)
         except asyncio.QueueFull:
