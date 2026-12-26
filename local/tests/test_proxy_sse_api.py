@@ -166,7 +166,7 @@ async def test_subscribe_then_submit_message(client, settings, tmp_path):
                 event, data = await _read_event(lines)
                 print(f"\n2 event:{event} \ndata:\n{json.dumps(data,ensure_ascii=False)}")
 
-                if event in [GlobalMessageStatus.ALL_MESSAGES]:
+                if event in [GlobalMessageStatus.DONE]:
                     break
 
                 if event in [GlobalMessageStatus.STOP]:

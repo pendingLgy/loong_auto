@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import time
 
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
@@ -14,7 +13,6 @@ from loong_contracts.common.llm_message_constant import GlobalMessageStatus
 from loong_contracts.utils.datetime_util import utcnow
 from loong_local.core.context import SessionContext
 from loong_local.loop.agent_loop import AgentLoop, SubLoopConfig
-from loong_local.loop.brige.cloud_sse_bridge import SSE_HEARTBEAT_INTERVAL_SECONDS
 
 router = APIRouter(prefix="/sse", tags=["sse订阅转发"])
 
@@ -51,7 +49,6 @@ async def subscribe(
                 time=utcnow().isoformat(),
                 last_message_event=GlobalMessageStatus.CONNECTED,
             ).to_sse()
-            last_sent_at = time.monotonic()
 
             while True:
                 if await request.is_disconnected():
@@ -59,20 +56,12 @@ async def subscribe(
                 try:
                     event = await asyncio.wait_for(downstream.get(), timeout=1.0)
                 except asyncio.TimeoutError:
-                    if time.monotonic() - last_sent_at >= SSE_HEARTBEAT_INTERVAL_SECONDS:
-                        yield LoopEvent(
-                            client_id=client_id,
-                            time=utcnow().isoformat(),
-                            last_message_event=GlobalMessageStatus.HEARTBEAT,
-                        ).to_sse()
-                        last_sent_at = time.monotonic()
                     continue
 
                 if event is None:
-                    break
+                    continue
 
                 yield event.to_sse()
-                last_sent_at = time.monotonic()
         finally:
             await agent_loop.stop_sub(user_token)
             logger.info("{} close sse sub_id={}", client_id, user_token)

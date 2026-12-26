@@ -20,7 +20,7 @@ SSE_HEARTBEAT_INTERVAL_SECONDS = 5.0
 SSE_RECONNECT_MAX_ATTEMPTS = 3
 
 _TERMINAL_EVENTS = frozenset({
-    GlobalMessageStatus.STOP,
+    GlobalMessageStatus.DONE,
     GlobalMessageStatus.ERROR,
 })
 

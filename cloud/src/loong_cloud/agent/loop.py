@@ -173,6 +173,13 @@ class AgentLoop:
                     )
 
                 if not self.enable_summary:
+                    yield LoopEvent(client_id=self.client_id,
+                                    sub_id=self.sub_id,
+                                    session_id=self.session_id,
+                                    summary=False,
+                                    tool_calls=None,
+                                    last_message_event=GlobalMessageStatus.DONE)
+
                     return
 
                 summary_messages = [msg for msg in all_messages if
@@ -187,6 +194,14 @@ class AgentLoop:
                                 messages=summary_messages,
                                 tool_calls=None,
                                 last_message_event=GlobalMessageStatus.ALL_MESSAGES)
+
+                yield LoopEvent(client_id=self.client_id,
+                                sub_id=self.sub_id,
+                                session_id=self.session_id,
+                                summary=False,
+                                tool_calls=None,
+                                last_message_event=GlobalMessageStatus.DONE)
+
                 return
         except Exception as e:
             error_content = str(e) if isinstance(e, ModelError) else "system error"

@@ -32,4 +32,7 @@ class GlobalMessageStatus(str, Enum):
 
     STOP = "stop"  # return usage data
     ALL_MESSAGES = "all_messages"  # return all message, not include usage data
+
+    # end status
     ERROR = "error"
+    DONE = "done"

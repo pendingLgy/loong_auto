@@ -6,9 +6,10 @@
        队列并启动消费协程（不主动调用 ensure_connected）；
        AgentLoop.submit() 负责调用 bridge.ensure_connected() 建立与服务端的 SSE 连接
        （并在必要时自动拉起 sub_id 对应的 worker）。
-2. 上游消费与状态机推进：
-       _SubLoopWorker._run() 循环拉取上游 LoopEvent，更新 SubLoopState
-       (session_id / last_event / phase)，并在遇到 STOP / ERROR 时终止循环。
+2. 上游消费、心跳保活与状态机推进：
+       _SubLoopWorker._run() 循环拉取上游 LoopEvent（超时则按需发送下游 HEARTBEAT
+       保活），更新 SubLoopState (session_id / last_event / phase)，并在遇到 DONE /
+       ERROR 时终止循环。
 3. 工具调用派发（TOOL_CALLING）：
        收到 TOOL_CALLING 事件后，通过 _spawn_tool_dispatch() 在后台调用
        ToolRunner.execute_by_id() 处理准入、审核分流与异步执行触发，并同步
@@ -35,6 +36,7 @@ from loguru import logger
 from loong_contracts.agent.models import LoopEvent, Message, ToolCall
 from loong_contracts.common.llm_message_constant import GlobalMessageRole, GlobalMessageStatus
 from loong_contracts.common.tool_constant import ToolApprovalStatus, ToolRunStatus
+from loong_contracts.utils.datetime_util import utcnow
 from loong_contracts.utils.uuid_util import uuid_str
 from loong_local.core.logging import log_exception
 from loong_local.loop.brige.cloud_sse_bridge import CloudSSEBridge
@@ -44,12 +46,14 @@ from loong_local.service.pending_tool_task_service import PendingToolTaskService
 from loong_local.service.session_config_service import SessionConfigService
 from loong_local.tools.tool_executor import ToolExecutor
 
+WORKER_HEARTBEAT_INTERVAL_SECONDS = 5.0
+
 
 class LoopPhase(str, Enum):
     IDLE = "idle"
     RUNNING = "running"
     WAITING_APPROVAL = "waiting_approval"
-    STOPPED = "stopped"
+    DONE = "done"
     ERROR = "error"
 
 
@@ -60,6 +64,7 @@ class SubLoopConfig:
     headers: Headers
     connect_timeout: float = 5.0
     poll_timeout: float = 1.0
+    heartbeat_interval: float = WORKER_HEARTBEAT_INTERVAL_SECONDS
     pause_on_approval: bool = False
 
 
@@ -155,7 +160,7 @@ class _SubLoopWorker:
 
     async def stop(self) -> None:
         """取消后台派发与主循环，并关闭该 sub_id 的上下游订阅。"""
-        logger.info("start stop loop {}",self.config.sub_id)
+        logger.info("start stop loop {}", self.config.sub_id)
         self._stop_event.set()
         for t in list(self._bg_tasks):
             t.cancel()
@@ -172,9 +177,9 @@ class _SubLoopWorker:
 
         await self.bridge.close_sub_all(self.config.sub_id)
         self._upstream = None
-        self.state.phase = LoopPhase.STOPPED
+        self.state.phase = LoopPhase.DONE
 
-        logger.info("stoped loop {}", self.config.sub_id)
+        logger.info("stop loop {}", self.config.sub_id)
 
     async def on_execution_result(self, result: ToolExecutionResult | None) -> None:
         """处理 ToolRunner 返回的准入快照、RUNNING 状态或后台完成回调结果。"""
@@ -243,19 +248,49 @@ class _SubLoopWorker:
                 f"工具执行失败 client_id={self.bridge.client_id} sub_id={self.config.sub_id}",
             )
 
+    def _publish_heartbeat(self) -> None:
+        """向当前 sub_id 的下游订阅推送心跳包。"""
+        hb = LoopEvent(
+            client_id=self.bridge.client_id,
+            sub_id=self.config.sub_id,
+            session_id=self.state.session_id,
+            time=utcnow().isoformat(),
+            last_message_event=GlobalMessageStatus.HEARTBEAT,
+        )
+        self.bridge.publish_downstream(self.config.sub_id, hb)
+
     async def _run(self) -> None:
-        """上游事件消费主循环：拉取 -> 处理 -> task_done，退出时退订上游。"""
+        """上游事件消费主循环：拉取 -> 超时补发心跳 -> 处理 -> task_done，退出时退订上游。"""
         upstream = self._upstream
         if upstream is None:
             self.state.phase = LoopPhase.ERROR
             self.state.error = "Upstream SSESubscription is not initialized"
             return
 
+        loop = asyncio.get_running_loop()
+        heartbeat_interval = self.config.heartbeat_interval
+        last_heartbeat = loop.time()
+
         try:
             while not self._stop_event.is_set():
+                now = loop.time()
+                remaining = (
+                    heartbeat_interval - (now - last_heartbeat)
+                    if heartbeat_interval > 0
+                    else self.config.poll_timeout
+                )
+                wait_timeout = (
+                    min(self.config.poll_timeout, max(remaining, 0.05))
+                    if heartbeat_interval > 0
+                    else self.config.poll_timeout
+                )
+
                 try:
-                    raw = await asyncio.wait_for(upstream.get(), timeout=self.config.poll_timeout)
+                    raw = await asyncio.wait_for(upstream.get(), timeout=wait_timeout)
                 except asyncio.TimeoutError:
+                    if heartbeat_interval > 0 and (loop.time() - last_heartbeat) >= heartbeat_interval:
+                        self._publish_heartbeat()
+                        last_heartbeat = loop.time()
                     continue
 
                 if raw is None:
@@ -266,12 +301,15 @@ class _SubLoopWorker:
                     if event is None:
                         continue
                     await self._handle_event(event)
-                    if self.state.phase in (LoopPhase.STOPPED, LoopPhase.ERROR):
+                    # 让出一次事件循环，给下游消费者/回调优先拉取最后一条消息的机会
+                    if self.state.phase in (LoopPhase.DONE, LoopPhase.ERROR):
+                        await asyncio.sleep(0)
                         break
                 finally:
                     upstream.task_done()
+
         except asyncio.CancelledError:
-            self.state.phase = LoopPhase.STOPPED
+            self.state.phase = LoopPhase.DONE
             raise
         except Exception as exc:
             self.state.phase = LoopPhase.ERROR
@@ -290,11 +328,13 @@ class _SubLoopWorker:
         if event_type == GlobalMessageStatus.TOOL_CALLING:
             self._spawn_tool_dispatch(event)
 
-        if event_type == GlobalMessageStatus.STOP:
-            self.state.phase = LoopPhase.STOPPED
+        if event_type == GlobalMessageStatus.DONE:
+            self.state.phase = LoopPhase.DONE
+            self.bridge.publish_downstream(self.config.sub_id, event)
         elif event_type == GlobalMessageStatus.ERROR:
             self.state.phase = LoopPhase.ERROR
             self.state.error = event.messages[-1].content if event.messages else "SSE ERROR"
+            self.bridge.publish_downstream(self.config.sub_id, event)
 
 
 class AgentLoop:
@@ -353,7 +393,7 @@ class AgentLoop:
 
     async def start_sub(self, config: SubLoopConfig) -> SubLoopState:
         """启动指定 sub_id 的 worker（已运行则幂等返回当前状态），并登记会话映射。"""
-        logger.info("start sub:{}",config.sub_id)
+        logger.info("start sub:{}", config.sub_id)
         async with self._lock:
             existing = self._workers.get(config.sub_id)
             if existing is not None and existing.is_running:
