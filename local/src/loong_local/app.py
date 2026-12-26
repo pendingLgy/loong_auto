@@ -10,21 +10,20 @@ from time import monotonic
 import httpx
 from fastapi import FastAPI
 from loguru import logger
-from loong_cloud_client import CloudClient
-from loong_contracts.agent.models import LoopEvent
+
+from loong_cloud_client.client import CloudClient
 from loong_contracts.utils.ant_url import CompiledUrlMatcher
 from loong_contracts.utils.ip_matcher import IpMatcher
 from loong_contracts.utils.uuid_util import identifier
-
 from loong_local.api import router
-from loong_local.brige import CloudSSEBridge
 from loong_local.config.config_global import GlobalConfig
 from loong_local.core.container import ApplicationContainer
 from loong_local.core.logging import configure_logging, log_exception
 from loong_local.db.sqlite_db import AsyncSqliteDB
-from loong_local.executor import ToolExecutionScheduler
 from loong_local.exception_handlers import register_exception_handlers
 from loong_local.install_setting import SERVICE_TARGETS, WIRE_TARGETS, init_tools
+from loong_local.loop.agent_loop import AgentLoop
+from loong_local.loop.brige.cloud_sse_bridge import CloudSSEBridge
 from loong_local.middleware.loading_middleware import loading_middleware
 from loong_local.schema import load_tables
 from loong_local.tools.registry import GLOBAL_TOOL_REGISTRY
@@ -116,7 +115,6 @@ def create_app() -> FastAPI:
         try:
             mark_started(app)
             await sqlite_db.start()
-
             logger.info(
                 f"本地网关已启动 | security_token={security_token} | source={server_token_source}")
 
@@ -137,6 +135,11 @@ def create_app() -> FastAPI:
             except Exception as exc:
                 log_exception(exc, "关闭数据库失败")
 
+            try:
+                await agent_loop.stop_all()
+            except Exception as exc:
+                log_exception(exc, "关闭loop失败")
+
     app = FastAPI(title="Loong Local Gateway", version="0.1.0", lifespan=lifespan,
                   docs_url="/api/docs", redoc_url="/api/redoc", openapi_url="/api/openapi.json",
                   swagger_ui_oauth2_redirect_url="/api/docs/oauth2-redirect")
@@ -144,7 +147,9 @@ def create_app() -> FastAPI:
     app.state.white_url_matcher = CompiledUrlMatcher(global_config.white_list_urls)
     app.state.ip_matcher = IpMatcher(global_config.allowed_hosts)
 
-    app.state.client_id = identifier()  # init client_id for start
+    client_id: str = identifier()  # init client_id for start
+
+    app.state.client_id = client_id
     app.state.global_config = global_config
     app.state.security_token = security_token
     app.state.enable_security_token = global_config.enable_security_token
@@ -159,36 +164,29 @@ def create_app() -> FastAPI:
     # 白名单直接取注册表里的工具名，保证"注册了什么就只允许什么"。
     init_tools()
 
-    app.state.tool_executor = ToolExecutor(
-        registry=GLOBAL_TOOL_REGISTRY,
-        tool_guard=ToolGuard(allowed_tools=GLOBAL_TOOL_REGISTRY.list_tool_names()),
-        permission_guard=ToolPermissionGuard(),
-        path_guard=PathGuard(),
-        sandbox_config=SandboxConfig(),
-    )
-
-    app.state.cloud_client = CloudClient(httpx.AsyncClient(
+    cloud_client = CloudClient(httpx.AsyncClient(
         base_url=global_config.cloud_url,
         timeout=global_config.timeout,
         follow_redirects=False, trust_env=False,
     ))
 
-    app.state.cloud_sse_bridge = CloudSSEBridge(
-        app.state.cloud_client,
-        app.state.client_id,
-    )
+    app.state.cloud_client = cloud_client
 
-    def publish_tool_called(loop_event: LoopEvent) -> None:
-        if loop_event.sub_id:
-            app.state.cloud_sse_bridge.publish_tool_msg(loop_event,loop_event.sub_id)
+    agent_loop = AgentLoop(bridge=CloudSSEBridge(cloud_client, client_id),
+                           executor=ToolExecutor(
+                               registry=GLOBAL_TOOL_REGISTRY,
+                               tool_guard=ToolGuard(
+                                   allowed_tools=GLOBAL_TOOL_REGISTRY.list_tool_names()),
+                               permission_guard=ToolPermissionGuard(),
+                               path_guard=PathGuard(),
+                               sandbox_config=SandboxConfig(),
+                           ),
+                           pending_tool_task_service=app.state.container.PendingToolTaskService(),
+                           session_config_service=app.state.container.SessionConfigService(),
+                           max_concurrent_subs=32,
+                           )
 
-    app.state.tool_execution_scheduler = ToolExecutionScheduler(
-        client_id=app.state.client_id,
-        pending_tool_task_service=app.state.container.PendingToolTaskService(),
-        session_config_service=app.state.container.SessionConfigService(),
-        executor=app.state.tool_executor,
-        completion_hooks=[publish_tool_called]
-    )
+    app.state.agent_loop = agent_loop
 
     loading_middleware(app)
 

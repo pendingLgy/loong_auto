@@ -2,11 +2,9 @@
 from dataclasses import dataclass, field
 
 from httpx import Headers
-from loong_cloud_client import CloudClient
-from loong_local.brige import CloudSSEBridge
-from loong_local.executor import ToolExecutionScheduler
 
-from loong_local.tools.tool_executor import ToolExecutor
+from loong_cloud_client import CloudClient
+from loong_local.loop.agent_loop import AgentLoop
 
 
 @dataclass(frozen=True)
@@ -15,11 +13,8 @@ class SessionContext:
     local_request_id: str
     authorization: str = field(repr=False)
 
-    # 按本次连接策略派生的工具执行器；由 SessionMiddleware 从 app.state 注入。
-    tool_executor: ToolExecutor
     cloud_client: CloudClient
-    cloud_sse_bridge: CloudSSEBridge
-    tool_execution_scheduler: ToolExecutionScheduler
+    agent_loop: AgentLoop
 
     tenant_id: str | None = None
     user_id: str | None = None

@@ -18,8 +18,8 @@ from loong_contracts.response.message import RawMessageResponse
 from loong_contracts.utils import Response
 from loong_contracts.utils.datetime_util import to_millis
 from loong_contracts.utils.uuid_util import uuid_str
-from loong_local.brige import CloudSSEConnectionError
-from loong_local.commons.rebuild_header import rebuild_cloud_request_header
+from loong_local.loop.agent_loop import SubLoopConfig, SubLoopState
+from loong_local.loop.brige import CloudSSEConnectionError
 from loong_local.core.context import SessionContext
 from loong_local.core.exceptions import CloudHttpError
 from loong_local import schema
@@ -37,6 +37,7 @@ async def submit_message(request: Request, session_id: str, body: AddMessageRequ
                              Provide["SupplierConfigService"])):
     session_context: SessionContext = request.state.session_context
     cloud_client = session_context.cloud_client
+    agent_loop = session_context.agent_loop
 
     user_token = request.state.user_token
     if not user_token:
@@ -45,7 +46,17 @@ async def submit_message(request: Request, session_id: str, body: AddMessageRequ
             detail="Missing required header: x-user-token")
 
     try:
-        await request.app.state.cloud_sse_bridge.ensure_connected(sub_id=user_token,headers=session_context.build_headers())
+
+        sub_loop_status:SubLoopState = await agent_loop.submit(SubLoopConfig(
+            sub_id=user_token,
+            user_token=user_token,
+            headers=session_context.build_headers(),
+            pause_on_approval=True
+        ))
+
+        if sub_loop_status.error:
+            raise CloudSSEConnectionError(sub_loop_status.error)
+
     except CloudSSEConnectionError as exc:
         logger.warning("SSE 订阅失败 session_id={} error={}", session_id, exc)
         return Response.fail(request, msg="SSE连接失败")
@@ -53,8 +64,6 @@ async def submit_message(request: Request, session_id: str, body: AddMessageRequ
     if not body.llm:
         return Response.fail(request, msg="请求选择模型")
 
-    # 请求体会被重新序列化（SecretStr 脱敏字段还原、字段补全），长度与原请求不同，
-    # 不能透传 content-length，否则云端按旧长度截断请求体，报 "There was an error parsing the body"。
     llm: LLMParamRequest = body.llm
 
     provider_config = await supplier_config_service.get_config(llm.provider,

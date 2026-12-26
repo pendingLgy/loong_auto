@@ -36,10 +36,8 @@ class SessionMiddleware:
             tenant_id=tenant_id,
             user_id=user_id,
             platform=platform,
-            tool_executor=request.app.state.tool_executor,
             cloud_client=request.app.state.cloud_client,
-            cloud_sse_bridge=request.app.state.cloud_sse_bridge,
-            tool_execution_scheduler=request.app.state.tool_execution_scheduler,
+            agent_loop=request.app.state.agent_loop
         )
 
         await self.app(scope, receive, send)

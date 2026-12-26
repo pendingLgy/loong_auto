@@ -1,21 +1,23 @@
 """单 client_id 下多 sub_id 的 Agent Loop 管理器。
 
 整体执行流程：
-    1. 启动与连接：
+1. 启动与连接：
        AgentLoop.start_sub() 为每个 sub_id 创建独立的 _SubLoopWorker，订阅上游 SSE
-       队列并确保 CloudSSEBridge 已建立连接，同时记录 session_id -> sub_id 映射。
-    2. 上游消费与状态机推进：
+       队列并启动消费协程（不主动调用 ensure_connected）；
+       AgentLoop.submit() 负责调用 bridge.ensure_connected() 建立与服务端的 SSE 连接
+       （并在必要时自动拉起 sub_id 对应的 worker）。
+2. 上游消费与状态机推进：
        _SubLoopWorker._run() 循环拉取上游 LoopEvent，更新 SubLoopState
        (session_id / last_event / phase)，并在遇到 STOP / ERROR 时终止循环。
-    3. 工具调用派发（TOOL_CALLING）：
+3. 工具调用派发（TOOL_CALLING）：
        收到 TOOL_CALLING 事件后，通过 _spawn_tool_dispatch() 在后台调用
        ToolRunner.execute_by_id() 处理准入、审核分流与异步执行触发，并同步
        处理返回的快照（PENDING 审核 / RUNNING）。
-    4. 后台执行完成回调：
+4. 后台执行完成回调：
        ToolRunner 后台任务完成后触发 on_completed -> _route_tool_completed()，
        按 session_id 反查 sub_id，交由 worker.on_execution_result() 清理
        pending_tool_ids、恢复 phase 并推送 TOOL_WAITING_APPROVED / TOOL_CALLED。
-    5. 停止与回收：
+5. 停止与回收：
        stop_sub() 停止单个 worker 并清理映射；stop_all() 先调用
        runner.cancel_all() 取消运行中工具任务，再并发停止所有 worker。
 """
@@ -28,6 +30,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 from httpx import Headers
+from loguru import logger
 
 from loong_contracts.agent.models import LoopEvent, Message, ToolCall
 from loong_contracts.common.llm_message_constant import GlobalMessageRole, GlobalMessageStatus
@@ -138,16 +141,11 @@ class _SubLoopWorker:
         return self._task is not None and not self._task.done()
 
     async def start(self) -> None:
-        """订阅上游队列、确保桥接连接就绪并启动消费协程。"""
+        """订阅上游队列并启动消费协程（不主动建立 SSE 连接）。"""
         if self.is_running:
             return
         self._stop_event.clear()
         self._upstream = self.bridge.subscribe(self.config.sub_id)
-        await self.bridge.ensure_connected(
-            sub_id=self.config.sub_id,
-            headers=self.config.headers,
-            timeout=self.config.connect_timeout,
-        )
         self.state.phase = LoopPhase.RUNNING
         self.state.error = None
         self._task = asyncio.create_task(
@@ -157,6 +155,7 @@ class _SubLoopWorker:
 
     async def stop(self) -> None:
         """取消后台派发与主循环，并关闭该 sub_id 的上下游订阅。"""
+        logger.info("start stop loop {}",self.config.sub_id)
         self._stop_event.set()
         for t in list(self._bg_tasks):
             t.cancel()
@@ -173,8 +172,9 @@ class _SubLoopWorker:
 
         await self.bridge.close_sub_all(self.config.sub_id)
         self._upstream = None
-        if self.state.phase == LoopPhase.RUNNING:
-            self.state.phase = LoopPhase.STOPPED
+        self.state.phase = LoopPhase.STOPPED
+
+        logger.info("stoped loop {}", self.config.sub_id)
 
     async def on_execution_result(self, result: ToolExecutionResult | None) -> None:
         """处理 ToolRunner 返回的准入快照、RUNNING 状态或后台完成回调结果。"""
@@ -353,6 +353,7 @@ class AgentLoop:
 
     async def start_sub(self, config: SubLoopConfig) -> SubLoopState:
         """启动指定 sub_id 的 worker（已运行则幂等返回当前状态），并登记会话映射。"""
+        logger.info("start sub:{}",config.sub_id)
         async with self._lock:
             existing = self._workers.get(config.sub_id)
             if existing is not None and existing.is_running:
@@ -372,7 +373,19 @@ class AgentLoop:
 
         if worker.state.session_id:
             self._session_to_sub[worker.state.session_id] = config.sub_id
+
+        logger.info("started sub:{}", config.sub_id)
         return worker.state
+
+    async def submit(self, config: SubLoopConfig) -> SubLoopState:
+        """建立与服务端的 SSE 连接并确保对应 sub_id worker 已启动。"""
+        state = await self.start_sub(config)
+        await self.bridge.ensure_connected(
+            sub_id=config.sub_id,
+            headers=config.headers,
+            timeout=config.connect_timeout,
+        )
+        return state
 
     async def stop_sub(self, sub_id: str) -> None:
         """停止并移除指定 sub_id 的 worker 及关联的 session 映射。"""
