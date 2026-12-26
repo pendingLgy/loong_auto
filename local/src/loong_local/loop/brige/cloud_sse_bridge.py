@@ -106,6 +106,7 @@ class CloudSSEBridge:
 
     async def unsubscribe(self, sub_id: str) -> None:
         # 保留 _terminated_subs，避免最后一个订阅被移除后丢失终态事实
+        logger.info("start close sub:{}", sub_id)
         sub = self._subscriptions.pop(sub_id, None)
         if sub is not None:
             await sub.close()
@@ -113,6 +114,7 @@ class CloudSSEBridge:
         down_subs = list(self._downstream_subs.pop(sub_id, ()))
         for down in down_subs:
             await down.close()
+        logger.info("closed sub:{}", sub_id)
 
     # --- 下游订阅（客户端 SSE 侧） ---
 
@@ -123,25 +125,11 @@ class CloudSSEBridge:
         self._downstream_subs.setdefault(sub_id, set()).add(downstream)
         return downstream
 
-    async def unsubscribe_downstream(self, sub_id: str, sub: SSESubscription) -> None:
-        subs = self._downstream_subs.get(sub_id)
-        if subs is not None:
-            subs.discard(sub)
-            if not subs:
-                self._downstream_subs.pop(sub_id, None)
-        with suppress(Exception):
-            await sub.close()
-
     def publish_downstream(self, sub_id: str, event: LoopEvent) -> None:
         targets = list(self._downstream_subs.get(sub_id, ()))
         for sub in targets:
             if not sub.closed:
                 sub.enqueue(event)
-
-    async def close_sub_all(self, sub_id: str) -> None:
-        logger.info("start close sub:{}", sub_id)
-        await self.unsubscribe(sub_id)
-        logger.info("closed sub:{}", sub_id)
 
     # --- 连接生命周期 ---
 

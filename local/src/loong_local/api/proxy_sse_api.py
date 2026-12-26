@@ -64,7 +64,6 @@ async def subscribe(
                 yield event.to_sse()
         finally:
             await agent_loop.stop_sub(user_token)
-            logger.info("{} close sse sub_id={}", client_id, user_token)
 
     return StreamingResponse(
         generate_proxy_stream(),

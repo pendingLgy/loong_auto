@@ -183,7 +183,7 @@ class _SubLoopWorker:
             with suppress(asyncio.CancelledError):
                 await task
 
-        await self.bridge.close_sub_all(self.config.sub_id)
+        await self.bridge.unsubscribe(self.config.sub_id)
         self._upstream = None
         self.state.phase = LoopPhase.DONE
         logger.info("stop loop {}", self.config.sub_id)
@@ -328,8 +328,6 @@ class _SubLoopWorker:
             self.state.phase = LoopPhase.ERROR
             self.state.error = str(exc)
             log_exception(exc, f"_SubLoopWorker 异常 sub_id={self.config.sub_id}")
-        finally:
-            await self.bridge.unsubscribe(self.config.sub_id)
 
     async def _handle_event(self, event: LoopEvent) -> None:
         """单条事件分流：记录会话/事件状态、派发工具调用、处理终止状态并透传终态。"""
@@ -522,6 +520,8 @@ class AgentLoop:
 
     async def stop_sub(self, sub_id: str) -> None:
         """停止并移除指定 sub_id 的 worker 及关联的 session 映射。"""
+        logger.info("stop sub:{}", sub_id)
+
         async with self._lock:
             worker = self._workers.pop(sub_id, None)
         if worker is not None:
