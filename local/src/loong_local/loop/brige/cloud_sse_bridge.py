@@ -220,16 +220,10 @@ class CloudSSEBridge:
         with suppress(asyncio.CancelledError):
             await task
 
-    def _broadcast_upstream(self, event: LoopEvent, target_sub_ids: Iterable[str] | None = None) -> None:
+    def _broadcast_upstream(self, event: LoopEvent) -> None:
         items = list(self._subscriptions.items())
-        if target_sub_ids is None:
-            for _, sub in items:
-                sub.enqueue(event)
-            return
-        targets = set(target_sub_ids)
-        for key, sub in items:
-            if key in targets:
-                sub.enqueue(event)
+        for _, sub in items:
+            sub.enqueue(event)
 
     def _broadcast_downstream(self, event: LoopEvent) -> None:
         for subs in list(self._downstream_subs.values()):
@@ -342,7 +336,6 @@ class CloudSSEBridge:
 
         target_ids: set[str] = set()
         if loop_event.sub_id:
-            self._broadcast_upstream(loop_event, target_sub_ids=(loop_event.sub_id,))
             self.publish_downstream(loop_event.sub_id, loop_event)
             target_ids = {loop_event.sub_id}
 

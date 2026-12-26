@@ -222,6 +222,13 @@ class _SubLoopWorker:
         )
         self.bridge.publish_downstream(self.config.sub_id, event)
 
+    async def resume_running(self) -> None:
+        """重新提交或恢复连接时，将 worker 切回运行态并确保消费循环在跑。"""
+        self.state.error = None
+        self.state.phase = LoopPhase.RUNNING
+        if not self.is_running:
+            await self.start()
+
     def _spawn_tool_dispatch(self, event: LoopEvent) -> None:
         """在后台任务中派发 TOOL_CALLING，避免阻塞上游 SSE 主循环。"""
         task = asyncio.create_task(
@@ -454,6 +461,16 @@ class AgentLoop:
         )
         self.bridge.publish_downstream(sub_id, event)
 
+    async def _stop_close_monitor(self) -> None:
+        """停止后台关连监控任务，防止新提交或停止过程中误关连接。"""
+        logger.info("cancel stop close task")
+        monitor = self._close_monitor_task
+        self._close_monitor_task = None
+        if monitor is not None and not monitor.done():
+            monitor.cancel()
+            with suppress(asyncio.CancelledError):
+                await monitor
+
     async def start_sub(self, config: SubLoopConfig) -> SubLoopState:
         """启动指定 sub_id 的 worker（已运行则幂等返回当前状态），并登记会话映射。"""
         logger.info("start sub:{}", config.sub_id)
@@ -485,8 +502,17 @@ class AgentLoop:
         return worker.state
 
     async def submit(self, config: SubLoopConfig) -> SubLoopState:
-        """建立与服务端的 SSE 连接并确保对应 sub_id worker 已启动。"""
+        """建立与服务端的 SSE 连接，停止待触发的关连监控，并确保 worker 处于运行中。"""
+        await self._stop_close_monitor()
+        self._terminated_since = None
+
         state = await self.start_sub(config)
+        worker = self._workers.get(config.sub_id)
+        if worker is not None:
+            await worker.resume_running()
+            if worker.state.session_id:
+                self._session_to_sub[worker.state.session_id] = config.sub_id
+
         await self.bridge.ensure_connected(
             sub_id=config.sub_id,
             headers=config.headers,
