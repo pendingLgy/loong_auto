@@ -34,8 +34,8 @@ router = APIRouter(prefix="/session", tags=["消息提交接口转发"])
 @router.post("/{session_id}/message")
 @inject
 async def submit_message(request: Request, session_id: str, body: AddMessageRequest,
-                         supplier_config_service: SupplierConfigService = Depends(
-                             Provide["SupplierConfigService"])):
+                         supplier_config_service: SupplierConfigService = Depends(Provide["SupplierConfigService"])
+                         ):
     session_context: SessionContext = request.state.session_context
     cloud_client = session_context.cloud_client
     agent_loop = session_context.agent_loop

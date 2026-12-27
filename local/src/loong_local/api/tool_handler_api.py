@@ -1,22 +1,27 @@
 """工具审批恢复接口：确认后异步执行工具，并保存执行结果供轮询。"""
+from copy import copy
+
 from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, Query, Request
+from pydantic import SecretStr
 
 from loong_contracts.common.llm_message_constant import (
     GlobalMessageRole,
     GlobalMessageStatus,
 )
 from loong_contracts.common.tool_constant import ToolApprovalStatus, ToolRunStatus
+from loong_contracts.request.message import LLMParamRequest
 from loong_contracts.response import BaseResponse
 from loong_contracts.utils import Response
 from loong_contracts.utils.uuid_util import uuid_str
 from loong_local.core.context import SessionContext
 from loong_local.core.logging import log_exception
-from loong_local.loop.agent_loop import AgentLoop
-from loong_local.schema.model import PendingToolTaskModel, ToolCalledResponse
+from loong_local.loop.agent_loop import AgentLoop, SubLoopModelConfig
+from loong_local.schema.model import PendingToolTaskModel, ToolCalledResponse, SessionConfigModel
 from loong_local.schema.request import ApprovalDecisionRequest
 from loong_local.service.pending_tool_task_service import PendingToolTaskService
 from loong_local.service.session_config_service import SessionConfigService
+from loong_local.service.supplier_config_service import SupplierConfigService
 
 router = APIRouter(prefix="/tools", tags=["工具审批"])
 
@@ -29,13 +34,14 @@ async def resume_tool_endpoint(
     tool_id: str,
     decision: ApprovalDecisionRequest,
     pending_tool_task_service: PendingToolTaskService = Depends(Provide["PendingToolTaskService"]),
-    session_config_service: SessionConfigService = Depends(Provide["SessionConfigService"])
+    session_config_service: SessionConfigService = Depends(Provide["SessionConfigService"]),
+    supplier_config_service: SupplierConfigService = Depends(Provide["SupplierConfigService"])
 ):
     session_context: SessionContext = request.state.session_context
     agent_loop: AgentLoop = session_context.agent_loop
     user_token = request.state.user_token
 
-    session_config = await session_config_service.get(session_id,
+    session_config:SessionConfigModel | None = await session_config_service.get(session_id,
                                                       user_token=request.state.user_token)
     if session_config is None:
         return Response.fail(request, msg="Workspace not exist")
@@ -68,6 +74,20 @@ async def resume_tool_endpoint(
         ))
 
     try:
+
+        llm: LLMParamRequest = copy(decision.llm)
+        provider_config = await supplier_config_service.get_config(llm.provider,
+                                                                   user_token=user_token)
+        if provider_config is None:
+            return Response.fail(request, msg="未配置供应商")
+        if not provider_config.api_key:
+            return Response.fail(request, msg="未配置api_key")
+
+        if provider_config.base_url:
+            llm.url = provider_config.base_url.strip()
+
+        llm.api_key = SecretStr(provider_config.api_key)
+
         await pending_tool_task_service.update_status(
             session_id,
             tool_id,
@@ -77,8 +97,23 @@ async def resume_tool_endpoint(
             result=None,
         )
 
+        tenant_id = int(session_context.tenant_id) if session_context.tenant_id else 0
+        user_id = int(session_context.user_id) if session_context.user_id else 0
+
+        model_config = SubLoopModelConfig(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            workspace_id=session_config.workspace_id,
+            provider=llm.provider,
+            model=llm.model,
+            temperature=llm.temperature,
+            url=llm.url,
+            api_key=SecretStr(provider_config.api_key),
+            thinking_level=llm.thinking_level,
+        )
+
         agent_loop.on_tool_approval_completed(session_id=session_id, tool_id=tool_id,
-                                        user_token=user_token)
+                                              user_token=user_token, model_config=model_config)
 
     except Exception as exc:
         log_exception(exc, "启动工具执行失败")

@@ -2,6 +2,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, BeforeValidator, Field, PlainSerializer
 
+from loong_contracts.request.message import LLMParamRequest
 from loong_local.commons.constant import WorkspaceModelType
 
 
@@ -73,4 +74,5 @@ class SupplierModelOptionDeleteRequest(BaseModel):
 class ApprovalDecisionRequest(BaseModel):
     """前端提交审批决定的请求体"""
 
+    llm: LLMParamRequest
     approved: bool = Field(description="true 表示同意执行，false 表示拒绝执行")

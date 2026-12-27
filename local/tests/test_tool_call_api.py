@@ -254,73 +254,26 @@ async def test_dangerous_tool_call_requires_manual_approval(client, settings, tm
             assert marker.exists(), "删除命令在人工审批前被执行了"
 
             message: Message = tool_waiting_approved_event.messages[-1]
+
+            approval_request = ApprovalDecisionRequest(approved=True,llm=common_body.llm)
+            approval_payload = approval_request.model_dump(mode="json")
+
             # 3. 审批通过并拉取工具执行结果
             tool_response: Response = await client.post(
                 f"/api/tools/{session_id}/approved/{message.tool_call_id}",
-                json={"approved": True},
+                json=approval_payload,
             )
             tool_response.raise_for_status()
-            tool_called_data = ToolCalledResponse.model_validate(tool_response.json()["data"])
-
-            tool_called_event: LoopEvent
-            while True:
-                event, data = await _read_event(lines)
-                print(f"\n2 event:{event} \ndata:\n{json.dumps(data, ensure_ascii=False)}")
-
-                if event == GlobalMessageStatus.TOOL_CALLED.value:
-                    tool_called_event = LoopEvent.model_validate(data)
-                    break
-
-            parent_message_id = (
-                tool_called_data.parent_message_id
-                or (tool_called_event.messages[-1].id if tool_called_event.messages else "")
-            )
-
-            tool_execute_response: Response = await client.get(
-                f"/api/tools/{session_id}/results",
-                params={"parent_message_id": parent_message_id},
-            )
-            tool_execute_response.raise_for_status()
-
-            assert tool_execute_response.json()["code"] == 200
-            raw = tool_execute_response.json()["data"]
-            tool_called_responses: list[ToolCalledResponse] = TypeAdapter(
-                list[ToolCalledResponse]
-            ).validate_python(raw)
-
-            delete_tool_messages = [
-                Message(
-                    id=uuid4().hex,
-                    parent_message_id=result.parent_message_id,
-                    role=GlobalMessageRole.TOOL,
-                    status=GlobalMessageStatus.TOOL_CALLED,
-                    tool_call_id=result.tool_call_id,
-                    approval_status=result.approval_status,
-                    run_status=result.run_status,
-                    content=result.content,
-                )
-                for result in tool_called_responses
-            ]
-
-            # 4. 回传工具执行结果，等待最终 STOP
-            common_body.messages = delete_tool_messages
-            payload = common_body.model_dump(mode="json")
-            submitted_final = await client.post(
-                PATH_CLOUD_MESSAGE_PREFIX.format(session_id=session_id),
-                json=payload,
-            )
-            assert submitted_final.status_code == 200
-            assert submitted_final.json()["code"] == 200
 
             stop_event: LoopEvent | None = None
             while True:
                 event, data = await _read_event(lines)
-                print(f"\n3 event:{event} \ndata:\n{json.dumps(data, ensure_ascii=False)}")
+                print(f"\n2 event:{event} \ndata:\n{json.dumps(data, ensure_ascii=False)}")
 
-                if event == GlobalMessageStatus.DONE.value:
+                if stop_event and event in [GlobalMessageStatus.DONE]:
                     break
 
-                if event == GlobalMessageStatus.STOP.value:
+                if event in [GlobalMessageStatus.STOP]:
                     stop_event = LoopEvent.model_validate(data)
 
             assert stop_event is not None
@@ -401,65 +354,20 @@ async def test_mixed_tool_calls_execute_in_tool_call_order(client, settings, tmp
             assert tool_call_message, "not tool approved message"
 
             # 3. 审批通过并拉取工具执行结果
+            approval_request = ApprovalDecisionRequest(approved=True, llm=common_body.llm)
+            approval_payload = approval_request.model_dump(mode="json")
             tool_response: Response = await client.post(
                 f"/api/tools/{session_id}/approved/{tool_call_message.tool_call_id}",
-                json={"approved": True},
+                json=approval_payload,
             )
             tool_response.raise_for_status()
-            tool_called_data = ToolCalledResponse.model_validate(tool_response.json()["data"])
-
-            tool_called_event: LoopEvent
-            while True:
-                event, data = await _read_event(lines)
-                print(f"\n2 event:{event} \ndata:\n{json.dumps(data, ensure_ascii=False)}")
-
-                if event == GlobalMessageStatus.TOOL_CALLED.value:
-                    tool_called_event = LoopEvent.model_validate(data)
-                    break
-
-            parent_message_id = tool_called_data.parent_message_id
-
-            tool_execute_response: Response = await client.get(
-                f"/api/tools/{session_id}/results",
-                params={"parent_message_id": parent_message_id},
-            )
-            tool_execute_response.raise_for_status()
-
-            assert tool_execute_response.json()["code"] == 200
-            raw = tool_execute_response.json()["data"]
-            tool_called_responses: list[ToolCalledResponse] = TypeAdapter(
-                list[ToolCalledResponse]
-            ).validate_python(raw)
-
-            tool_messages = [
-                Message(
-                    id=uuid4().hex,
-                    parent_message_id=result.parent_message_id,
-                    role=GlobalMessageRole.TOOL,
-                    status=GlobalMessageStatus.TOOL_CALLED,
-                    tool_call_id=result.tool_call_id,
-                    approval_status=result.approval_status,
-                    run_status=result.run_status,
-                    content=result.content,
-                )
-                for result in tool_called_responses
-            ]
-
-            common_body.messages = tool_messages
-            payload = common_body.model_dump(mode="json")
-            submitted_final = await client.post(
-                PATH_CLOUD_MESSAGE_PREFIX.format(session_id=session_id),
-                json=payload,
-            )
-            assert submitted_final.status_code == 200
-            assert submitted_final.json()["code"] == 200
 
             stop_event: LoopEvent | None = None
             while True:
                 event, data = await _read_event(lines)
-                print(f"\n3 event:{event} \ndata:\n{json.dumps(data, ensure_ascii=False)}")
+                print(f"\n2 event:{event} \ndata:\n{json.dumps(data, ensure_ascii=False)}")
 
-                if event == GlobalMessageStatus.ALL_MESSAGES.value:
+                if stop_event and event in [GlobalMessageStatus.DONE]:
                     break
 
                 if event == GlobalMessageStatus.STOP.value:

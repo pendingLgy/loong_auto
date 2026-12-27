@@ -735,6 +735,7 @@ class AgentLoop:
         session_id: str,
         tool_id: str,
         user_token: str,
+        model_config: SubLoopModelConfig,
     ) -> None:
         """工具审批完成后异步触发执行，后续状态更新与事件推送交由 Loop / 回调统一处理。"""
         resolved_sub_id = user_token
@@ -746,9 +747,11 @@ class AgentLoop:
                 tool_id=tool_id,
                 user_token=user_token,
                 worker=worker,
+                model_config=model_config,
             ),
             name=f"tool-approval:{self.bridge.client_id}:{tool_id}",
         )
+
         if worker is not None:
             worker._bg_tasks.add(task)
             task.add_done_callback(worker._bg_tasks.discard)
@@ -759,6 +762,7 @@ class AgentLoop:
         session_id: str,
         tool_id: str,
         user_token: str,
+        model_config: SubLoopModelConfig,
         worker: _SubLoopWorker | None,
     ) -> None:
         try:
@@ -767,6 +771,8 @@ class AgentLoop:
             self._ensure_close_monitor()
 
             if worker is not None:
+                worker.set_model_config(model_config)
+
                 if session_id and self._session_to_sub.get(session_id) != worker.config.sub_id:
                     self._session_to_sub[session_id] = worker.config.sub_id
                 if worker.state.session_id is None and session_id:
