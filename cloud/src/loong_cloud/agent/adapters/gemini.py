@@ -433,6 +433,21 @@ class GeminiAdapter(ModelAdapter):
                 )
             ]
 
+        else:
+            logger.warning("Unknown event:{}, data:{}", event_type, json.dumps(data,ensure_ascii=False))
+            return [Message(
+                id=response_id,
+                parent_message_id=parent_message_id,
+                created=created,
+                provider=provider,
+                model=model,
+                role=GlobalMessageRole.ASSISTANT,
+                status=GlobalMessageStatus.STOP,
+                finish_reason=event_type,
+                content="",
+                raw=data,
+            )]
+
     async def stream(self, request: ModelRequest, config: ModelConfig | None = None):
         config = config or self.config
         body, headers = self._prepare(request, config)

@@ -4,13 +4,13 @@ import time
 from dataclasses import asdict
 from typing import Any, List
 
+from agent.message_handler import complete_tool_messages
 from loong_contracts.agent.models import Message, ToolDetail
 from loong_contracts.common.llm_message_constant import GlobalMessageRole, GlobalMessageStatus
 from loong_contracts.common.tool_constant import ToolApprovalStatus, ToolRunStatus
 from loong_contracts.request.message import AddMessageRequest
 from loong_contracts.response.base import BasePageResponse
 from loong_contracts.response.message import RawMessageResponse
-from loong_contracts.response.session import SessionSimpleResponse
 from loong_contracts.utils.datetime_util import utcnow
 from sqlalchemy import and_, func, insert, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -104,8 +104,9 @@ class MessageStore:
         session_id: str,
         tenant_id: int,
         user_id: int,
-        messages: list[Message],
         workspace_id: int,
+        messages: list[Message],
+        provider:str
     ) -> list[Message]:
         """追加会话消息并返回按历史顺序合并后的完整消息数组。"""
 
@@ -266,7 +267,13 @@ class MessageStore:
             )
             await self._save_tool_execution_records(session, tool_execution_values)
             await self._update_tool_execution_statuses(session, tool_status_updates)
-            return await self._upsert_session_message(session, session_id, tenant_id, user_id, add_session_message, workspace_id)
+            return await self._upsert_session_message(db_session=session,
+                                                      session_id=session_id,
+                                                      tenant_id=tenant_id,
+                                                      user_id=user_id,
+                                                      workspace_id=workspace_id,
+                                                      messages=add_session_message,
+                                                      provider=llm.provider)
 
     def _find_tool_calling(self,
                            message: Message,
@@ -342,8 +349,7 @@ class MessageStore:
             ),
         )
 
-    async def load_history_message(self,session_id:str, tenant_id:int, user_id:int, workspace_id:int) -> list[Message] | None:
-
+    async def load_history_message(self,session_id:str, tenant_id:int, user_id:int, workspace_id:int, provider:str ) -> list[Message] | None:
         async with self.db.session() as db_session:
             history = (
                 (
@@ -364,7 +370,20 @@ class MessageStore:
             history_messages = [Message.model_validate(item) for item in
                                 (history["messages"] or [])] if history else []
 
-            return history_messages
+            new_messages, supplemented = complete_tool_messages(history_messages,provider)
+
+            if supplemented:
+                serialized = [message.model_dump(mode="json") for message in new_messages]
+                values = {
+                    "messages": serialized,
+                    "message_count": len(new_messages),
+                    "message_size_kb": max(1, len(str(serialized).encode("utf-8")) // 1024),
+                    "version": (history["version"] or 0) + 1,
+                }
+
+                await db_session.execute(update(self.session_message_table).where(self.session_message_table.c.id == history["id"]).values(**values))
+
+            return new_messages
 
     async def list_messages(self, tenant_id: int, user_id: int, session_id: str, page: int = 1, page_size: int = 20) -> BasePageResponse[RawMessageResponse]:
         page = max(page, 1)

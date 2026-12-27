@@ -607,6 +607,7 @@ class AgentLoop:
             body = AddMessageRequest(
                 tenant_id=model_config.tenant_id,
                 user_id=model_config.user_id,
+                parent_message_id=result.parent_message_id,
                 session_id=session_id,
                 workspace_id=model_config.workspace_id,
                 llm=LLMParamRequest(

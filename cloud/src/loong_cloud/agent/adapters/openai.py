@@ -18,6 +18,8 @@ from loong_cloud.config.config_model import ModelConfig
 class OpenAIResponseEvent(str, Enum):
     """OpenAI Responses SSE event"""
 
+    RESPONSE_FAILED = "response.failed"
+
     RESPONSE_CREATED = "response.created"
     RESPONSE_IN_PROGRESS = "response.in_progress"
     RESPONSE_OUTPUT_ITEM_ADDED = "response.output_item.added"
@@ -491,6 +493,33 @@ class OpenAIAdapter(ModelAdapter):
                     raw=data,
                     **token_usage,
                 )
+
+        elif event in [OpenAIResponseEvent.RESPONSE_IN_PROGRESS,
+                       OpenAIResponseEvent.RESPONSE_CONTENT_PART_ADDED,
+                       OpenAIResponseEvent.RESPONSE_METADATA,
+                       OpenAIResponseEvent.RESPONSE_OUTPUT_TEXT_DONE,
+                       OpenAIResponseEvent.RESPONSE_CONTENT_PART_DONE,
+                       OpenAIResponseEvent.RESPONSE_FUNCTION_CALL_ARGUMENTS_DONE
+                       ]:
+
+            logger.warning("UnHandle event:{}, data:{}", event, json.dumps(data, ensure_ascii=False))
+
+
+        elif event == OpenAIResponseEvent.RESPONSE_FAILED.value:
+            return Message(
+                id=response_id,
+                parent_message_id=parent_message_id,
+                created=created,
+                provider=provider,
+                model=model,
+                role=GlobalMessageRole.ASSISTANT,
+                status=GlobalMessageStatus.STOP,
+                finish_reason=event,
+                content="",
+                raw=data,
+            )
+        else:
+            logger.warning("Unknown event:{}, data:{}", event, json.dumps(data, ensure_ascii=False))
 
     async def stream(self, request: ModelRequest, config: ModelConfig | None = None):
         config = config or self.config

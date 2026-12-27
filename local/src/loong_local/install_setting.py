@@ -41,8 +41,6 @@ TOOL_CLASSES = (
     MoveFileTool,
     CopyFileTool,
     PlaywrightTool,
-    ApiCrawlerTool,
-    WebAutoFlowTool,
 )
 
 

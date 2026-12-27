@@ -443,6 +443,21 @@ class ClaudeCodeAdapter(ModelAdapter):
                     )
                 ]
 
+        else:
+            logger.warning("Unknown event:{}, data:{}", event, json.dumps(data,ensure_ascii=False))
+            return [Message(
+                id=response_id,
+                parent_message_id=parent_message_id,
+                created=created,
+                provider=provider,
+                model=model,
+                role=GlobalMessageRole.ASSISTANT,
+                status=GlobalMessageStatus.STOP,
+                finish_reason=event,
+                content="",
+                raw=data,
+            )]
+
         return None
 
     async def stream(self, request: ModelRequest, config: ModelConfig | None = None):

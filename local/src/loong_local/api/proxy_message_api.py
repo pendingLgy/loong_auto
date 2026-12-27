@@ -57,6 +57,7 @@ async def submit_message(request: Request, session_id: str, body: AddMessageRequ
         llm.url = provider_config.base_url.strip()
 
     llm.api_key = SecretStr(provider_config.api_key)
+    llm.temperature = 1
 
     body.tools = GLOBAL_TOOL_REGISTRY.get_all_definitions()
     body.enable_summary = request.app.state.global_config.enable_summary
@@ -114,47 +115,63 @@ async def submit_message(request: Request, session_id: str, body: AddMessageRequ
 @router.post("/{session_id}/message/retry")
 @inject
 async def retry_message(request: Request, session_id: str, body: AddMessageRequest,
-                        supplier_config_service: SupplierConfigService = Depends(
-                            Provide["SupplierConfigService"])):
+                        supplier_config_service: SupplierConfigService = Depends(Provide["SupplierConfigService"]),
+                        ):
     session_context: SessionContext = request.state.session_context
     cloud_client = session_context.cloud_client
+    agent_loop = session_context.agent_loop
 
     user_token = request.state.user_token
-    if not user_token:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Missing required header: x-user-token")
-
-    try:
-        await request.app.state.cloud_sse_bridge.ensure_connected(sub_id=user_token,headers=session_context.build_headers())
-    except CloudSSEConnectionError as exc:
-        logger.warning("SSE 订阅失败 session_id={} error={}", session_id, exc)
-        return Response.fail(request, msg="SSE连接失败")
 
     if not body.llm:
         return Response.fail(request, msg="请求选择模型")
 
-    # 请求体会被重新序列化（SecretStr 脱敏字段还原、字段补全），长度与原请求不同，
-    # 不能透传 content-length，否则云端按旧长度截断请求体，报 "There was an error parsing the body"。
     llm: LLMParamRequest = body.llm
 
     provider_config = await supplier_config_service.get_config(llm.provider,
                                                                user_token=request.state.user_token)
-    if provider_config is None or not provider_config.api_key:
+    if provider_config is None:
         return Response.fail(request, msg="未配置供应商")
-
     if not provider_config.api_key:
         return Response.fail(request, msg="未配置api_key")
 
     llm.api_key = SecretStr(provider_config.api_key)
-
     if provider_config.base_url and len(provider_config.base_url.strip()):
         llm.url = provider_config.base_url.strip()
 
-    all_tools: list[ToolDefinition] = GLOBAL_TOOL_REGISTRY.get_all_definitions()
-
-    body.tools = all_tools
+    body.tools = GLOBAL_TOOL_REGISTRY.get_all_definitions()
     body.enable_summary = request.app.state.global_config.enable_summary
+
+    try:
+        tenant_id = int(session_context.tenant_id) if session_context.tenant_id else 0
+        user_id = int(session_context.user_id) if session_context.user_id else 0
+
+        loop_config = SubLoopConfig(
+            sub_id=user_token,
+            user_token=user_token,
+            headers=session_context.build_headers(),
+            pause_on_approval=True,
+        )
+
+        model_config = SubLoopModelConfig(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            workspace_id=body.workspace_id,
+            provider=llm.provider,
+            model=llm.model,
+            temperature=llm.temperature,
+            url=llm.url,
+            api_key=SecretStr(provider_config.api_key),
+            thinking_level=llm.thinking_level,
+        )
+
+        sub_loop_status: SubLoopState = await agent_loop.submit(config=loop_config,model_config=model_config)
+        if sub_loop_status.error:
+            raise CloudSSEConnectionError(sub_loop_status.error)
+    except CloudSSEConnectionError as exc:
+        logger.warning("SSE 订阅失败 session_id={} error={}", session_id, exc)
+        return Response.fail(request, msg="SSE连接失败")
+
     try:
         result: BaseResponse = await cloud_client.events.retry(
             request.state.user_token, session_id, body=body, headers=session_context.build_headers()
