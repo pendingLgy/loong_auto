@@ -1,66 +1,147 @@
 # LLM SSE 事件状态流转
 
-本文描述云端对话 SSE 中 `LoopEvent.last_message_event` 的状态流转，基于当前 `events_api.py`、`agent/loop.py` 和模型适配器实现。
+本文描述 Cloud 对话 SSE 的事件协议、状态流转，以及 Local 网关桥接和工具执行的当前实现。
 
 涉及文件：
 
-- `src/loong_cloud/api/events_api.py`
-- `src/loong_cloud/agent/loop.py`
-- `src/loong_cloud/agent/adapters/openai.py`
-- `src/loong_cloud/agent/adapters/deepseek.py`
-- `src/loong_cloud/agent/adapters/claude.py`
+- `cloud/src/loong_cloud/api/events_api.py`
+- `cloud/src/loong_cloud/agent/loop.py`
+- `cloud/src/loong_cloud/agent/adapters/openai.py`
+- `cloud/src/loong_cloud/agent/adapters/deepseek.py`
+- `cloud/src/loong_cloud/agent/adapters/claude.py`
+- `cloud/src/loong_cloud/core/sse_connection_manager.py`
+- `shared/contracts/src/loong_contracts/agent/models.py`
 - `shared/contracts/src/loong_contracts/common/llm_message_constant.py`
+- `local/src/loong_local/loop/agent_loop.py`
+- `local/src/loong_local/loop/brige/cloud_sse_bridge.py`
+- `local/src/loong_local/loop/tool/tool_runner.py`
+- `local/src/loong_local/api/proxy_sse_api.py`
+- `local/src/loong_local/api/proxy_message_api.py`
 
-## 1. 连接与提交
+## 1. 标识与隔离
 
-```text
-Client
-  │
-  ├─ GET /api/events/chat/{client_id}/sse
-  │    ├─ 创建 EventSession(queue, task, busy)
-  │    ├─ 首帧发送 LoopEvent(connected)
-  │    └─ 空闲每 15s 发送 heartbeat
-  │
-  └─ POST /api/events/chat/{client_id}/messages/{session_id}
-       ├─ 检查 SSE 连接
-       ├─ 检查 session 忙碌状态
-       ├─ 保存用户消息
-       ├─ 记录 save_contexts
-       └─ 创建 _run_dialogue 任务
-```
-
-提交请求体包含：
+一次 SSE 通信涉及三个 ID：
 
 ```text
-enable_summary: bool | None = True
-parent_message_id: str | None
-thinking_level: str | None
+client_id
+  Local 网关实例标识，通过 X-Client-ID 请求头传给 Cloud；
+  一个 client_id 对应一条 Cloud SSE 长连接。
+
+sub_id
+  浏览器/用户连接标识，当前通常使用 x-user-token；
+  出现在 Cloud 提交路径、ModelRequest.sub_id 和 LoopEvent.sub_id 中。
+
+session_id
+  聊天会话 ID，用于定位消息历史与工具任务。
 ```
 
-`enable_summary` 决定 AgentLoop 是否追加最终 `all_messages` 汇总事件。
+隔离规则：
 
-## 2. GlobalMessageStatus
+- Cloud `EventSession` 按 `tenant_id + user_id + client_id` 存储；
+- 同一个 Cloud SSE 连接可以复用多个 `session_id` 和多个 `sub_id`；
+- 对话事件携带 `LoopEvent.sub_id`，Local Bridge 按 `sub_id` 路由到对应下游订阅；
+- `connected`、`heartbeat` 是连接级事件，通常不带 `sub_id`，会广播给该 `client_id` 下的所有订阅；
+- `LoopEvent.client_id` 表示 Cloud 连接对应的 `client_id`，不再作为订阅隔离键。
 
-| 状态 | 值 | 说明 |
-|---|---|---|
-| `CONNECTED` | `connected` | SSE 建连成功 |
-| `HEARTBEAT` | `heartbeat` | 空闲心跳 |
-| `START` | `start` | 模型流开始，内容为空 |
-| `MESSAGE_START` | `message.start` | 文本消息块开始，内容为空 |
-| `MESSAGE_DELTA` | `message.delta` | 文本消息增量 |
-| `MESSAGE_END` | `message.end` | 文本消息块结束，可携带完整文本 |
-| `THINKING_START` | `thinking.start` | thinking 整体开始，内容为空 |
-| `THINKING_ITEM_START` | `thinking.item.start` | thinking 子项开始 |
-| `THINKING_ITEM_DELTA` | `thinking.item.delta` | thinking 子项增量 |
-| `THINKING_ITEM_END` | `thinking.item.end` | thinking 子项结束，content 为换行符 `\n` |
-| `THINKING_END` | `thinking.end` | thinking 整体结束，返回完整 thinking 内容 |
-| `TOOL_CALLING` | `tool_calling` | 返回完整工具调用数据 |
-| `TOOL_CALLED` | `tool_called` | 工具结果消息状态，不作为顶层 LoopEvent 发送 |
-| `STOP` | `stop` | 模型流结束，返回 usage |
-| `ALL_MESSAGES` | `all_messages` | 完整消息汇总，不包含 usage |
-| `ERROR` | `error` | 错误事件或错误消息状态 |
+## 2. 连接与提交
 
-## 3. 普通文本回复
+### 2.1 建立 SSE 连接
+
+```text
+Local Gateway
+  │
+  └─ GET /api/events/chat/sse_sub
+       Header: X-Client-ID: <client_id>
+       ├─ 创建 EventSession(queue, task, busy)
+       ├─ 首帧发送 LoopEvent(last_message_event=connected, client_id=client_id)
+       └─ 空闲时每 5 秒发送 LoopEvent(last_message_event=heartbeat, client_id=client_id)
+```
+
+Local 侧对应请求：
+
+```text
+GET /api/cloud/sse/subscribe
+  └─ Local /sse/subscribe
+       ├─ 启动 sub_id 对应的 AgentLoop worker（不主动建立 Cloud 连接）
+       ├─ 订阅 Bridge 的 downstream 队列
+       └─ 向浏览器发送 connected，随后转发 downstream 事件
+```
+
+### 2.2 提交消息
+
+```text
+POST /api/events/chat/{sub_id}/messages/{session_id}
+  Header: X-Client-ID: <client_id>
+  Body: AddMessageRequest
+```
+
+处理步骤：
+
+```text
+1. 从 X-Client-ID 读取 client_id
+2. 按 tenant_id + user_id + client_id 查找 EventSession
+3. 检查 SSE 连接存在且当前 session 不忙碌
+4. 保存用户消息
+5. 创建 ModelRequest(
+       client_id=client_id,
+       sub_id=sub_id,
+       session_id=session_id,
+       parent_message_id=...,
+       messages=...,
+       tools=...,
+       enable_summary=...,
+       thinking_level=...
+   )
+6. 创建 _run_dialogue 后台任务
+7. 将 AgentLoop 事件按 session_id 写入 EventSession 队列
+```
+
+重试接口：
+
+```text
+POST /api/events/chat/{sub_id}/messages/{session_id}/retry
+```
+
+重试会重新加载会话历史，并使用同一套 SSE 事件输出。
+
+Local 侧提交入口：
+
+```text
+POST /api/cloud/session/{session_id}/message
+  -> AgentLoop.submit(...)
+       -> 确保 worker 运行
+       -> CloudSSEBridge.ensure_connected(sub_id, headers)
+       -> POST /api/events/chat/{sub_id}/messages/{session_id}
+```
+
+Cloud SSE 连接由 Local 首次提交消息时按需建立，而不是由浏览器订阅动作直接建立。
+
+## 3. GlobalMessageStatus
+
+| 状态 | 值 | 产生方 | 说明 |
+|---|---|---|---|
+| `CONNECTED` | `connected` | Cloud / Local | SSE 建连成功 |
+| `HEARTBEAT` | `heartbeat` | Cloud / Local | 空闲保活心跳 |
+| `USER` | `user` | 消息模型 | 用户消息状态 |
+| `START` | `start` | 模型适配器 | 模型流开始，内容为空 |
+| `MESSAGE_START` | `message.start` | 模型适配器 | 文本块开始 |
+| `MESSAGE_DELTA` | `message.delta` | 模型适配器 | 文本增量 |
+| `MESSAGE_END` | `message.end` | 模型适配器 | 文本块结束 |
+| `THINKING_START` | `thinking.start` | 模型适配器 | thinking 整体开始 |
+| `THINKING_ITEM_START` | `thinking.item.start` | 模型适配器 | thinking 子项开始 |
+| `THINKING_ITEM_DELTA` | `thinking.item.delta` | 模型适配器 | thinking 子项增量 |
+| `THINKING_ITEM_END` | `thinking.item.end` | 模型适配器 | thinking 子项结束，content 通常为 `\n` |
+| `THINKING_END` | `thinking.end` | 模型适配器 | thinking 整体结束，返回完整内容 |
+| `TOOL_CALLING` | `tool_calling` | Cloud AgentLoop | 返回工具调用消息与工具定义 |
+| `TOOL_WAITING_APPROVED` | `tool_waiting_approved` | Local Loop | 工具需要人工审批 |
+| `TOOL_RUNNING` | `tool_running` | Local Loop | 工具已获准并开始执行 |
+| `TOOL_CALLED` | `tool_called` | Cloud 本地工具 / Local Loop | 工具执行结果消息状态 |
+| `STOP` | `stop` | 模型适配器 | 本轮模型回复结束，可携带 usage |
+| `ALL_MESSAGES` | `all_messages` | Cloud AgentLoop | 完整消息汇总，`summary=true` |
+| `DONE` | `done` | Cloud AgentLoop | 本轮 AgentLoop 结束 |
+| `ERROR` | `error` | Cloud / Local | 错误事件或错误消息状态 |
+
+## 4. 普通文本回复
 
 ```text
 connected
@@ -78,24 +159,25 @@ message.delta ──▶ message.delta ──▶ ...
 message.end
    │
    ▼
-stop (usage)
+stop (完整文本、usage)
    │
    ▼
 all_messages (summary=true)     (仅 enable_summary=true)
+   │
+   ▼
+done
 ```
 
 说明：
 
-- `start` 由适配器在模型流开始时发送，内容为空；
-- `message.start` 表示文本块开始；
-- `message.delta` 携带文本增量；
-- `message.end` 表示文本块结束；
-- `stop` 携带完整文本和 token usage，AgentLoop 将其作为 response；
-- `all_messages` 由 AgentLoop 在 `enable_summary=true` 时追加。
+- `start` 由适配器在模型流开始时发送；
+- `message.delta` 携带增量文本，客户端按消息 ID 累积；
+- `message.end` 结束当前文本块；
+- `stop` 表示本轮模型回复结束；
+- `done` 表示 AgentLoop 本轮完整结束，Local Bridge 将其记录为该 `sub_id` 的终止状态，Loop 据此判断是否关闭 Cloud 连接；
+- `enable_summary=false` 时跳过 `all_messages`，直接 `stop -> done`。
 
-不同适配器可能省略部分内容为空的边界事件，但 `message.delta` / `stop` 是客户端更新文本的关键事件。
-
-## 4. thinking 回复
+## 5. Thinking 回复
 
 ```text
 connected
@@ -110,133 +192,216 @@ thinking.start
 thinking.item.start
    │
    ▼
-thinking.item.delta ──▶ thinking.item.delta ──▶ ...
-   │
-   ▼
-thinking.item.end
+thinking.item.delta ──▶ ... ──▶ thinking.item.end
    │
    ▼
 thinking.end
    │
    ▼
-message.start
-   │
-   ▼
-message.delta ──▶ message.delta ──▶ ...
-   │
-   ▼
-message.end
+message.start ──▶ message.delta ──▶ message.end
    │
    ▼
 stop / tool_calling
    │
    ▼
 all_messages (summary=true)
+   │
+   ▼
+done
 ```
 
-说明：
+- `thinking.item.end` 的 content 为换行符，用于分隔 thinking 子项；
+- `thinking.end` 返回完整 thinking 内容；
+- thinking 事件与最终文本事件通过消息 ID 和 `parent_message_id` 关联；
+- 不同适配器可能省略部分空内容的边界事件。
 
-- `thinking.item.delta` 与 `thinking.item.end` 用于多段 thinking；
-- `THINKING_ITEM_END` 的 content 为换行符 `\n`，用于分隔 thinking 子项；
-- `THINKING_END` 表示 thinking 整体结束，返回完整 thinking 内容；
-- thinking 事件和最终文本事件通过 `id` / `parent_message_id` 关联；
-- `TOOL_CALLING` 也可能出现在 thinking 之后。
+## 6. 工具调用
 
-## 5. 工具调用
+### 6.1 Cloud 发起工具调用
 
 ```text
-connected
-   │
-   ▼
-start
-   │
-   ▼
-message.start
-   │
-   ▼
-message.delta ──▶ ...
-   │
-   ▼
-message.end
+connected -> start -> thinking/message ...
    │
    ▼
 tool_calling
    │
-   ├─ 本地工具：立即执行并附带 tool_call_messages
-   └─ 远程工具：remote_tool_calls 返回客户端
+   ├─ location=local
+   │    └─ Cloud 在本轮立即执行，结果放入 tool_call_messages（status=tool_called）
+   │
+   └─ location=remote
+        └─ 工具定义放入 remote_tool_calls，返回 Local 执行
    │
    ▼
-all_messages (summary=true)     (仅 enable_summary=true)
+all_messages (summary=true)
+   │
+   ▼
+done
 ```
 
-`tool_calling` 帧：
+`tool_calling` 事件字段：
 
 ```text
 messages             = assistant 工具调用消息
-tool_call_messages   = 本地工具结果（TOOL_CALLED）
 tool_calls           = 全部工具调用
-remote_tool_calls    = 客户端待执行工具
+tool_call_messages   = Cloud 本地工具结果（可能为空）
+remote_tool_calls    = 需要 Local 执行的工具调用
 last_message_event   = "tool_calling"
+sub_id               = 发起本次对话的 sub_id
+session_id           = 当前会话 ID
 ```
 
-- 本地工具在当前轮执行，结果通过 `tool_call_messages` 返回；
-- 远程工具在 `remote_tool_calls` 中返回，由客户端执行后再次提交；
-- 工具结果消息的 `status` 使用 `tool_called`，但不会作为顶层 LoopEvent 发送。
-
-## 6. enable_summary 行为
+### 6.2 Local Loop 处理 remote_tool_calls
 
 ```text
-enable_summary = true   (默认)
-  -> 模型流事件
-  -> AgentLoop 追加 summary=true 的 all_messages
-  -> all_messages 包含完整 messages
-
-enable_summary = false
-  -> 模型流事件
-  -> 直接结束
-  -> 不追加 all_messages 汇总
+Cloud tool_calling(sub_id, session_id, remote_tool_calls)
+   │
+   ▼
+Local AgentLoop worker
+   ├─ 同步持久化 pending_tool_tasks
+   │    (session_id, tool_id, tool_name, parent_message_id, user_token)
+   └─ 调度 ToolRunner.execute_by_id()
+          │
+          ├─ 危险操作且非全托管且未审批
+          │    -> 任务保持 pending/pending
+          │    -> 下游发送 TOOL_WAITING_APPROVED
+          │
+          └─ 非危险或已批准
+               -> 任务更新 approved/running
+               -> 下游发送 TOOL_RUNNING
+               -> 后台执行工具
+                    ├─ 成功：run_status=success -> TOOL_CALLED
+                    └─ 失败：run_status=failed -> TOOL_CALLED
 ```
 
-注意：
-
-- `all_messages` 由 AgentLoop 生成，不是适配器事件；
-- 客户端不应把 `all_messages` 当作必达事件；
-- `all_messages` 不包含 usage 数据。
-
-## 7. 异常流程
+工具状态事件由 Local Loop 生成并推送到对应 `sub_id` 的下游 SSE：
 
 ```text
-running / thinking / tool_calling 过程中异常
-   │
-   ├─ event: error
-   │    data: {error:false, messages:[错误 assistant 消息]}
-   │
-   ├─ event: stop
-   │    data: {error:true, messages:[错误 assistant 消息]}
-   │
-   └─ 关闭本轮加载状态
+tool_waiting_approved
+  messages[0] = {
+    role=tool,
+    status=tool_waiting_approved,
+    tool_call_id=...,
+    approval_status=pending,
+    run_status=pending
+  }
+
+tool_running
+  approval_status=approved, run_status=running
+
+tool_called
+  approval_status=approved/rejected, run_status=success/failed
 ```
 
-异常路径会先发送 `error`，再发送 `error=true` 的 `stop`。
-
-## 8. 心跳与断开
+### 6.3 人工审批
 
 ```text
-GET /api/events/chat/{client_id}/sse
+TOOL_WAITING_APPROVED
    │
-   ├─ event: connected
+   ▼
+POST /api/tools/{session_id}/approved/{tool_id}
+   ├─ approved=false
+   │    -> 更新为 rejected/success
+   │    -> HTTP 返回工具拒绝结果
    │
-   ├─ 15 秒无消息
-   │    └─ event: heartbeat
-   │
-   └─ 客户端断开
-        ├─ 取消 stream task
-        ├─ 取消对话任务
-        ├─ 清空队列
-        └─ 移除 EventSession
+   └─ approved=true
+        -> 更新为 approved/running
+        -> AgentLoop.on_tool_approval_completed()
+        -> ToolRunner.execute_by_id()
+        -> 下游接收 TOOL_RUNNING / TOOL_CALLED
 ```
 
-## 9. 状态机总图
+### 6.4 工具结果回传与下一轮
+
+Remote 工具结果由客户端/前端工具 Loop 重新提交给 Cloud：
+
+```text
+工具结果消息
+  role=tool
+  status=tool_called
+  tool_call_id=...
+  parent_message_id=...
+  content=...
+   │
+   ▼
+Cloud 再次调用模型
+   │
+   ▼
+新的 start/message/thinking/stop 事件
+   │
+   ▼
+all_messages -> done
+```
+
+同一轮存在多个工具时，必须等待本轮所有工具完成/拒绝后再续跑 Cloud，不能按单个工具提前提交。
+
+## 7. enable_summary 与 DONE
+
+```text
+enable_summary=true (默认)
+  模型流事件
+    -> all_messages (summary=true)
+    -> done
+
+enable_summary=false
+  模型流事件
+    -> done
+```
+
+- `all_messages` 是完整消息汇总，不是单独的消息增量；
+- `done` 是本轮 AgentLoop 的结束标志；
+- Local Bridge 收到 `done`/`error` 后记录该 `sub_id` 的终止状态，Loop 在没有活跃 worker 和待处理工具后执行连接关闭流程；
+- Local Bridge 在所有活跃订阅终止、无运行中 worker、无待处理工具后，经过关闭宽限期才会关闭底层 Cloud SSE 连接。
+
+## 8. 异常流程
+
+### 8.1 Cloud AgentLoop 内部异常
+
+```text
+ERROR
+  error=true
+  sub_id=...
+  session_id=...
+  messages=[错误 assistant 消息]
+```
+
+### 8.2 _run_dialogue 捕获异常
+
+```text
+1. 发送 ERROR 事件（error=false，messages 带错误文本）
+2. 发送 STOP 事件（error=true，messages 带错误文本）
+3. 清理本轮任务
+```
+
+### 8.3 Local Bridge 连接异常
+
+```text
+Cloud 订阅/读取异常
+  -> 按重连策略重试（默认最多 3 次重连）
+  -> 重连期间保持本地 downstream 可用
+  -> 超过重试次数：停止重连并记录错误
+  -> submit 前的 ensure_connected 抛出 CloudSSEConnectionError
+  -> Local 提交接口返回“SSE连接失败”
+```
+
+当 Cloud 连接关闭后，Local Bridge 会进入本地心跳阶段，按 `heartbeat_interval` 向对应下游发送心跳事件，避免浏览器 SSE 被误判为失效。
+
+## 9. 心跳与连接关闭
+
+```text
+Cloud SSE
+  ├─ 每 5 秒无业务消息：heartbeat
+  ├─ client_id 断开：取消 stream task / 清理 EventSession
+  └─ 同一 tenant + user + client_id 重复建连：409
+
+Local Bridge
+  ├─ connected / heartbeat：向上游 Loop 和所有下游订阅广播
+  ├─ 带 sub_id 的业务事件：只发给对应 sub_id 的下游订阅
+  ├─ TOOL_CALLING：广播给对应 sub_id 的 Loop worker 处理
+  ├─ DONE / ERROR：标记 sub_id 已终止
+  └─ 连接关闭由 AgentLoop 在满足条件并经过宽限期后调用
+```
+
+## 10. 状态机总图
 
 ```text
                     ┌──────────────┐
@@ -276,7 +441,19 @@ GET /api/events/chat/{client_id}/sse
                  ┌──────────────────┐
                  │  all_messages    │
                  │  summary=true    │
-                 └──────────────────┘
+                 └────────┬─────────┘
+                          │
+                          ▼
+                     ┌──────────┐
+                     │   done   │
+                     └──────────┘
+
+本地工具状态（Local Loop 额外产出）：
+
+tool_calling
+  ├─ pending 审核 -> tool_waiting_approved
+  ├─ approved/running -> tool_running
+  └─ success/failed -> tool_called
 ```
 
 空闲时：
@@ -288,27 +465,39 @@ GET /api/events/chat/{client_id}/sse
 异常时：
 
 ```text
-任意处理状态 -> error -> stop(error=true)
+任意处理状态 -> error
+                -> 内部异常可直接 error(error=true)
+                -> _run_dialogue 捕获异常时 error -> stop(error=true)
 ```
 
-## 10. 事件字段
+## 11. 事件字段
 
 ```text
 LoopEvent
   ├─ client_id
+  ├─ sub_id
   ├─ session_id
   ├─ error
   ├─ summary
   ├─ last_message_event
+  ├─ time
   ├─ messages
   ├─ tool_call_messages
   ├─ tool_calls
   └─ remote_tool_calls
 ```
 
-## 11. 最终消息保存
+`SSE 帧格式`：
 
-`HeartbeatStreamingResponse` 在发送以下事件时触发保存：
+```text
+event: <last_message_event>
+data: <LoopEvent JSON>
+
+```
+
+## 12. 最终消息保存
+
+Cloud `HeartbeatStreamingResponse` 在发送以下事件时触发消息保存：
 
 ```text
 stop
@@ -316,7 +505,7 @@ tool_calling
 thinking.end
 ```
 
-随后通过后台队列执行：
+处理流程：
 
 ```text
 save_stop_message(event)
@@ -324,15 +513,16 @@ save_stop_message(event)
   -> message_store.add_message(...)
 ```
 
-- 保存任务不随 SSE 断连取消；
-- 连接关闭前等待已提交保存任务完成；
-- `save_contexts` 使用后移除，重复事件不会重复保存。
+- 保存任务由后台队列按顺序执行；
+- SSE 连接关闭前会等待已提交的保存任务完成；
+- `save_contexts` 使用后移除，重复事件不会重复保存；
+- Local 侧在收到 `tool_calling` 时同步持久化 `pending_tool_tasks`，再派发工具执行。
 
-## 12. 前端处理建议
+## 13. 前端处理建议
 
 ```text
 connected                -> 保持连接
-heartbeat                -> 忽略
+heartbeat                -> 忽略/更新活跃时间
 start                    -> 初始化助手消息
 message.start            -> 开始文本块
 message.delta            -> 追加助手文本
@@ -343,16 +533,20 @@ thinking.item.delta      -> 追加 thinking 内容
 thinking.item.end        -> 结束 thinking 子项
 thinking.end             -> 结束 thinking 整体
 tool_calling             -> 展示工具调用；处理 remote_tool_calls
+tool_waiting_approved    -> 展示待审批工具并启用审批按钮
+tool_running             -> 展示工具执行中
+tool_called              -> 展示工具结果，执行工具 Loop 回传
 stop                     -> 当前模型回复结束
-all_messages             -> 完整汇总；客户端不应假设必达
+all_messages             -> 完整汇总
+done                     -> 本轮 Loop 结束
 error=true               -> 显示错误并停止加载
 ```
 
-## 13. 当前限制
+## 14. 当前限制
 
-- `all_messages` 不是稳定必达事件；
-- `enable_summary=false` 时不会产生 `all_messages` 汇总；
+- `all_messages` 仅在 `enable_summary=true` 时产生，客户端不应假设其必达；
 - thinking 的边界事件可能因适配器不同而缺失；
 - `THINKING_ITEM_END` 只返回换行符，客户端应保留已累积的 thinking 内容；
-- 当前工具调用不会在同一轮自动继续调用模型；
-- 仅支持单 worker，不支持跨进程 SSE 分发。
+- 一次 Cloud SSE 连接可以复用多个 `sub_id`/`session_id`，但只能单 worker 进程内分发，不支持跨进程共享；
+- 工具状态事件（`tool_waiting_approved`、`tool_running`、`tool_called`）由 Local Loop 产生并推送下游，不等同于 Cloud 模型适配器的原始事件；
+- 多个工具调用必须全部完成/拒绝后再提交下一轮 Cloud 请求。
