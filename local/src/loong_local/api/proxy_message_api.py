@@ -1,4 +1,5 @@
 """消息提交入口；认证、自动拒绝及上下文补齐交由应用服务。"""
+from copy import copy
 
 import httpx
 from dependency_injector.wiring import Provide, inject
@@ -18,11 +19,11 @@ from loong_contracts.response.message import RawMessageResponse
 from loong_contracts.utils import Response
 from loong_contracts.utils.datetime_util import to_millis
 from loong_contracts.utils.uuid_util import uuid_str
-from loong_local.loop.agent_loop import SubLoopConfig, SubLoopState
-from loong_local.loop.brige import CloudSSEConnectionError
+from loong_local import schema
 from loong_local.core.context import SessionContext
 from loong_local.core.exceptions import CloudHttpError
-from loong_local import schema
+from loong_local.loop.agent_loop import SubLoopConfig, SubLoopState, SubLoopModelConfig
+from loong_local.loop.brige import CloudSSEConnectionError
 from loong_local.schema.model import PendingToolTaskModel
 from loong_local.service.supplier_config_service import SupplierConfigService
 from loong_local.tools import GLOBAL_TOOL_REGISTRY
@@ -40,51 +41,62 @@ async def submit_message(request: Request, session_id: str, body: AddMessageRequ
     agent_loop = session_context.agent_loop
 
     user_token = request.state.user_token
-    if not user_token:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Missing required header: x-user-token")
-
-    try:
-
-        sub_loop_status:SubLoopState = await agent_loop.submit(SubLoopConfig(
-            sub_id=user_token,
-            user_token=user_token,
-            headers=session_context.build_headers(),
-            pause_on_approval=True
-        ))
-
-        if sub_loop_status.error:
-            raise CloudSSEConnectionError(sub_loop_status.error)
-
-    except CloudSSEConnectionError as exc:
-        logger.warning("SSE 订阅失败 session_id={} error={}", session_id, exc)
-        return Response.fail(request, msg="SSE连接失败")
 
     if not body.llm:
         return Response.fail(request, msg="请求选择模型")
 
-    llm: LLMParamRequest = body.llm
+    llm: LLMParamRequest = copy(body.llm)
 
-    provider_config = await supplier_config_service.get_config(llm.provider,
-                                                               user_token=request.state.user_token)
-    if provider_config is None or not provider_config.api_key:
+    provider_config = await supplier_config_service.get_config(llm.provider,user_token=user_token)
+    if provider_config is None:
         return Response.fail(request, msg="未配置供应商")
-
     if not provider_config.api_key:
         return Response.fail(request, msg="未配置api_key")
 
-    llm.api_key = SecretStr(provider_config.api_key)
-
-    if provider_config.base_url and len(provider_config.base_url.strip()):
+    if provider_config.base_url:
         llm.url = provider_config.base_url.strip()
 
-    all_tools: list[ToolDefinition] = GLOBAL_TOOL_REGISTRY.get_all_definitions()
-    # print(json.dumps([tool.model_dump() for tool in all_tools],ensure_ascii=False,))
+    llm.api_key = SecretStr(provider_config.api_key)
 
-    body.tools = all_tools
+    body.tools = GLOBAL_TOOL_REGISTRY.get_all_definitions()
     body.enable_summary = request.app.state.global_config.enable_summary
+    body.llm = llm
+
     try:
+        tenant_id = int(session_context.tenant_id) if session_context.tenant_id else 0
+        user_id = int(session_context.user_id) if session_context.user_id else 0
+
+        loop_config = SubLoopConfig(
+            sub_id=user_token,
+            user_token=user_token,
+            headers=session_context.build_headers(),
+            pause_on_approval=True,
+        )
+
+        model_config = SubLoopModelConfig(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            workspace_id=body.workspace_id,
+            provider=llm.provider,
+            model=llm.model,
+            temperature=llm.temperature,
+            url=llm.url,
+            api_key=SecretStr(provider_config.api_key),
+            thinking_level=llm.thinking_level,
+        )
+
+        sub_loop_status: SubLoopState = await agent_loop.submit(config=loop_config,
+                                                                model_config=model_config)
+
+        if sub_loop_status.error:
+            raise CloudSSEConnectionError(sub_loop_status.error)
+
+    except Exception as exc:
+        logger.warning("SSE 订阅失败 session_id={} error={}", session_id, exc)
+        return Response.fail(request, msg="SSE连接失败")
+
+    try:
+
         result: BaseResponse = await cloud_client.events.submit(
             request.state.user_token, session_id, body=body, headers=session_context.build_headers()
         )

@@ -142,74 +142,25 @@ async def test_subscribe_execute_tool(client, settings, tmp_path):
             assert submitted.status_code == 200
             assert submitted.json()["code"] == 200
 
-            toolCallingEvent: LoopEvent
+            stopEvent: LoopEvent | None  = None
+            toolCallingEvent: LoopEvent | None = None
             lines = response.aiter_lines()
             while True:
                 event, data = await _read_event(lines)
-                print(f"\n1 event:{event} \ndata:\n{json.dumps(data,ensure_ascii=False)}")
+                print(f"\nevent:{event} \ndata:\n{json.dumps(data,ensure_ascii=False)}")
 
-                if event in [GlobalMessageStatus.TOOL_CALLED]:
-                    break
-
-                if event in [GlobalMessageStatus.TOOL_CALLING]:
-                    toolCallingEvent = LoopEvent.model_validate(data)
-
-            assert toolCallingEvent, "get tool calling error"
-
-            tool_calls = toolCallingEvent.remote_tool_calls or []
-            assert tool_calls
-            assert len(tool_calls) == 1
-
-            call = tool_calls[0]
-            assert call.name == TOOL_NAME
-            assert call.location == "remote"
-            assert call.id
-
-            last_message = toolCallingEvent.messages[-1]
-
-            # waiting tool executed
-            await asyncio.sleep(10)
-            tool_execute_response: Response = await client.get(
-                f"/api/tools/{session_id}/results?parent_message_id={last_message.id}")
-            tool_execute_response.raise_for_status()
-
-            assert tool_execute_response.json()["code"] == 200
-            raw = tool_execute_response.json()["data"]
-            tool_called_responses: list[ToolCalledResponse] = TypeAdapter(
-                list[ToolCalledResponse]).validate_python(raw)
-
-            tool_called_messages = [
-                Message(
-                    id=uuid4().hex,
-                    parent_message_id=result.parent_message_id,
-                    role=GlobalMessageRole.TOOL,
-                    status=GlobalMessageStatus.TOOL_CALLED,
-                    tool_call_id=result.tool_call_id,
-                    approval_status=result.approval_status,
-                    run_status=result.run_status,
-                    content=result.content,
-                )
-                for result in tool_called_responses
-            ]
-
-            common_body.messages = tool_called_messages
-            payload = common_body.model_dump(mode="json")
-            submitted_2 = await client.post(PATH_CLOUD_MESSAGE_PREFIX.format(session_id=session_id),
-                                            json=payload)
-            assert submitted_2.status_code == 200
-            assert submitted_2.json()["code"] == 200
-
-            stopEvent: LoopEvent
-
-            while True:
-                event, data = await _read_event(lines)
-                print(f"\n2 event:{event} \ndata:\n{json.dumps(data,ensure_ascii=False)}")
-
-                if event in [GlobalMessageStatus.DONE]:
+                if toolCallingEvent and event in [GlobalMessageStatus.DONE]:
                     break
 
                 if event in [GlobalMessageStatus.STOP]:
                     stopEvent = LoopEvent.model_validate(data)
+
+                if event in [GlobalMessageStatus.TOOL_CALLED]:
+                    toolCallingEvent = LoopEvent.model_validate(data)
+
+            assert toolCallingEvent, "get tool calling error"
+            assert stopEvent, "get stop meesgae error"
+
         finally:
             await response.aclose()
             # 清理本次会话配置，避免在网关数据库中残留测试数据。

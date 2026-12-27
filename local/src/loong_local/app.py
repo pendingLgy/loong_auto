@@ -183,6 +183,7 @@ def create_app() -> FastAPI:
                            ),
                            pending_tool_task_service=app.state.container.PendingToolTaskService(),
                            session_config_service=app.state.container.SessionConfigService(),
+                           cloud_client=cloud_client,
                            max_concurrent_subs=32,
                            )
 
