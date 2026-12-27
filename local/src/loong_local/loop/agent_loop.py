@@ -99,12 +99,24 @@ def build_tool_result_event(
     if is_waiting_approval:
         event_status = GlobalMessageStatus.TOOL_WAITING_APPROVED
         is_error = False
-    elif result.approval_status == ToolApprovalStatus.REJECTED:
-        event_status = GlobalMessageStatus.TOOL_CALLED
-        is_error = True
     else:
-        event_status = GlobalMessageStatus.TOOL_CALLED
-        is_error = result.run_status == ToolRunStatus.FAILED
+
+        if result.approval_status == ToolApprovalStatus.REJECTED:
+            event_status = GlobalMessageStatus.TOOL_CALLED
+            is_error = result.run_status == ToolRunStatus.FAILED
+        else:
+
+            if result.run_status == ToolRunStatus.RUNNING:
+                event_status = GlobalMessageStatus.TOOL_RUNNING
+                is_error = False
+
+            elif result.run_status == ToolRunStatus.SUCCESS:
+                event_status = GlobalMessageStatus.TOOL_CALLED
+                is_error = False
+
+            else:
+                event_status = GlobalMessageStatus.TOOL_CALLED
+                is_error = False
 
     return LoopEvent(
         client_id=client_id,
@@ -136,11 +148,13 @@ class _SubLoopWorker:
         bridge: CloudSSEBridge,
         runner: ToolRunner,
         config: SubLoopConfig,
+        pending_tool_task_service: PendingToolTaskService,
         on_session_bound: callable | None = None,
     ) -> None:
         self.bridge = bridge
         self.runner = runner
         self.config = config
+        self.pending_tool_task_service:PendingToolTaskService = pending_tool_task_service
         self._on_session_bound = on_session_bound
 
         self.state = SubLoopState(client_id=bridge.client_id, sub_id=config.sub_id)
@@ -329,6 +343,46 @@ class _SubLoopWorker:
             self.state.error = str(exc)
             log_exception(exc, f"_SubLoopWorker 异常 sub_id={self.config.sub_id}")
 
+    async def _persist_tool_calls(self, event: LoopEvent) -> bool:
+        """在派发工具执行前，将 TOOL_CALLING 中的工具任务持久化到数据库。"""
+        session_id = event.session_id or self.state.session_id
+        tool_calls: list[ToolCall] = list(event.remote_tool_calls or ())
+        if not session_id or not tool_calls:
+            return True
+
+        service:PendingToolTaskService = self.pending_tool_task_service
+        pending:Message = event.messages[-1]
+        try:
+
+            for tool_call in tool_calls:
+                arguments = tool_call.arguments or {}
+                if not isinstance(arguments, dict):
+                    arguments = {}
+                description = str(arguments.get("description") or "")
+
+                await service.save_pending_task(
+                    tool_id=tool_call.id,
+                    session_id=session_id,
+                    tool_name=tool_call.name,
+                    description=description,
+                    request_data=arguments,
+                    summary="",
+                    dangerous=True,
+                    risk_reason="",
+                    parent_message_id=pending.parent_message_id or pending.id,
+                    user_token=event.sub_id or self.config.sub_id,
+                    approval_status=ToolApprovalStatus.PENDING,
+                    run_status=ToolRunStatus.PENDING,
+                    result_content=None,
+                )
+            return True
+        except Exception as exc:
+            log_exception(
+                exc,
+                f"持久化工具调用失败 client_id={self.bridge.client_id} sub_id={self.config.sub_id} session_id={session_id}",
+            )
+            return False
+
     async def _handle_event(self, event: LoopEvent) -> None:
         """单条事件分流：记录会话/事件状态、派发工具调用、处理终止状态并透传终态。"""
         event_type = event.last_message_event
@@ -339,7 +393,9 @@ class _SubLoopWorker:
                 self._on_session_bound(event.session_id, self.config.sub_id)
 
         if event_type == GlobalMessageStatus.TOOL_CALLING:
-            self._spawn_tool_dispatch(event)
+            persisted = await self._persist_tool_calls(event)
+            if persisted:
+                self._spawn_tool_dispatch(event)
 
         if event_type == GlobalMessageStatus.DONE:
             self.state.phase = LoopPhase.DONE
@@ -366,6 +422,18 @@ class AgentLoop:
         close_check_interval: float = BRIDGE_CLOSE_CHECK_INTERVAL_SECONDS,
     ) -> None:
         self.bridge = bridge
+        self.executor = ToolExecutor
+        self.pending_tool_task_service = pending_tool_task_service
+        self.session_config_service = session_config_service
+
+        self.runner = runner or ToolRunner(
+            client_id=bridge.client_id,
+            executor=executor,
+            pending_tool_task_service=pending_tool_task_service,
+            session_config_service=session_config_service,
+            on_completed=self._route_tool_completed,
+        )
+
         self.close_grace_seconds = close_grace_seconds
         self.close_check_interval = close_check_interval
         self._semaphore = (
@@ -379,13 +447,7 @@ class AgentLoop:
         self._terminated_since: float | None = None
         self._close_monitor_task: asyncio.Task | None = None
 
-        self.runner = runner or ToolRunner(
-            client_id=bridge.client_id,
-            executor=executor,
-            pending_tool_task_service=pending_tool_task_service,
-            session_config_service=session_config_service,
-            on_completed=self._route_tool_completed,
-        )
+
 
     def _bind_session(self, session_id: str, sub_id: str) -> None:
         self._session_to_sub[session_id] = sub_id
@@ -483,6 +545,7 @@ class AgentLoop:
                 bridge=self.bridge,
                 runner=self.runner,
                 config=config,
+                pending_tool_task_service=self.pending_tool_task_service,
                 on_session_bound=self._bind_session,
             )
             self._workers[config.sub_id] = worker
@@ -552,3 +615,65 @@ class AgentLoop:
         """查询指定 sub_id 当前的运行时状态快照。"""
         worker = self._workers.get(sub_id)
         return worker.state if worker is not None else None
+
+    def on_tool_approval_completed(
+        self,
+        *,
+        session_id: str,
+        tool_id: str,
+        user_token: str,
+    ) -> None:
+        """工具审批完成后异步触发执行，后续状态更新与事件推送交由 Loop / 回调统一处理。"""
+        resolved_sub_id = user_token
+        worker = self._workers.get(resolved_sub_id)
+
+        task = asyncio.create_task(
+            self._run_approval_completed(
+                session_id=session_id,
+                tool_id=tool_id,
+                user_token=user_token,
+                worker=worker,
+            ),
+            name=f"tool-approval:{self.bridge.client_id}:{tool_id}",
+        )
+        if worker is not None:
+            worker._bg_tasks.add(task)
+            task.add_done_callback(worker._bg_tasks.discard)
+
+    async def _run_approval_completed(
+        self,
+        *,
+        session_id: str,
+        tool_id: str,
+        user_token: str,
+        worker: _SubLoopWorker | None,
+    ) -> None:
+        try:
+            await self._stop_close_monitor()
+            self._terminated_since = None
+            self._ensure_close_monitor()
+
+            if worker is not None:
+                if session_id and self._session_to_sub.get(session_id) != worker.config.sub_id:
+                    self._session_to_sub[session_id] = worker.config.sub_id
+                if worker.state.session_id is None and session_id:
+                    worker.state.session_id = session_id
+                await worker.resume_running()
+
+            result = await self.runner.execute_by_id(
+                session_id,
+                tool_id,
+                user_token=user_token,
+            )
+            if result is not None:
+                if worker is not None:
+                    await worker.on_execution_result(result)
+                else:
+                    await self._route_tool_completed(result)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log_exception(
+                exc,
+                f"审批后工具执行失败 client_id={self.bridge.client_id} session_id={session_id} tool_id={tool_id}",
+            )

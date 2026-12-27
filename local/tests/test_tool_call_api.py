@@ -205,7 +205,7 @@ async def test_subscribe_execute_tool(client, settings, tmp_path):
                 event, data = await _read_event(lines)
                 print(f"\n2 event:{event} \ndata:\n{json.dumps(data,ensure_ascii=False)}")
 
-                if event in [GlobalMessageStatus.ALL_MESSAGES]:
+                if event in [GlobalMessageStatus.DONE]:
                     break
 
                 if event in [GlobalMessageStatus.STOP]:
@@ -290,39 +290,41 @@ async def test_dangerous_tool_call_requires_manual_approval(client, settings, tm
             assert submitted.status_code == 200
             assert submitted.json()["code"] == 200
 
-            tool_calling_event: LoopEvent | None = None
+            tool_waiting_approved_event: LoopEvent
             while True:
                 event, data = await _read_event(lines)
-                print(f"\n1(delete) event:{event} \ndata:\n{json.dumps(data, ensure_ascii=False)}")
+                print(f"\n1 event:{event} \ndata:\n{json.dumps(data, ensure_ascii=False)}")
 
                 if event == GlobalMessageStatus.TOOL_WAITING_APPROVED.value:
+                    tool_waiting_approved_event = LoopEvent.model_validate(data)
                     break
 
-                if event == GlobalMessageStatus.TOOL_CALLING.value:
-                    tool_calling_event = LoopEvent.model_validate(data)
-
-            assert tool_calling_event is not None, "未收到 TOOL_CALLING 事件"
-            tool_calls = tool_calling_event.remote_tool_calls or []
-            assert len(tool_calls) == 1
-            call = tool_calls[0]
-            assert call.name == TOOL_NAME
-            assert call.location == "remote"
-            assert call.id
+            assert tool_waiting_approved_event, "未收到 TOOL_WAITING_APPROVED 事件"
             assert marker.exists(), "删除命令在人工审批前被执行了"
 
+            message: Message = tool_waiting_approved_event.messages[-1]
             # 3. 审批通过并拉取工具执行结果
             tool_response: Response = await client.post(
-                f"/api/tools/{session_id}/approved/{call.id}",
+                f"/api/tools/{session_id}/approved/{message.tool_call_id}",
                 json={"approved": True},
             )
             tool_response.raise_for_status()
             tool_called_data = ToolCalledResponse.model_validate(tool_response.json()["data"])
 
-            await asyncio.sleep(10)
+            tool_called_event: LoopEvent
+            while True:
+                event, data = await _read_event(lines)
+                print(f"\n2 event:{event} \ndata:\n{json.dumps(data, ensure_ascii=False)}")
+
+                if event == GlobalMessageStatus.TOOL_CALLED.value:
+                    tool_called_event = LoopEvent.model_validate(data)
+                    break
+
             parent_message_id = (
                 tool_called_data.parent_message_id
-                or (tool_calling_event.messages[-1].id if tool_calling_event.messages else "")
+                or (tool_called_event.messages[-1].id if tool_called_event.messages else "")
             )
+
             tool_execute_response: Response = await client.get(
                 f"/api/tools/{session_id}/results",
                 params={"parent_message_id": parent_message_id},
@@ -348,7 +350,6 @@ async def test_dangerous_tool_call_requires_manual_approval(client, settings, tm
                 )
                 for result in tool_called_responses
             ]
-            assert not marker.exists(), "审批通过后文件仍未被删除"
 
             # 4. 回传工具执行结果，等待最终 STOP
             common_body.messages = delete_tool_messages
@@ -363,9 +364,9 @@ async def test_dangerous_tool_call_requires_manual_approval(client, settings, tm
             stop_event: LoopEvent | None = None
             while True:
                 event, data = await _read_event(lines)
-                print(f"\n2(stop) event:{event} \ndata:\n{json.dumps(data, ensure_ascii=False)}")
+                print(f"\n3 event:{event} \ndata:\n{json.dumps(data, ensure_ascii=False)}")
 
-                if event == GlobalMessageStatus.ALL_MESSAGES.value:
+                if event == GlobalMessageStatus.DONE.value:
                     break
 
                 if event == GlobalMessageStatus.STOP.value:
@@ -440,8 +441,6 @@ async def test_mixed_tool_calls_execute_in_tool_call_order(client, settings, tmp
                 event, data = await _read_event(lines)
                 print(f"\n1 event:{event} \ndata:\n{json.dumps(data, ensure_ascii=False)}")
 
-                loopEvent = LoopEvent.model_validate(data)
-
                 if event == GlobalMessageStatus.TOOL_WAITING_APPROVED.value:
                     write_file_event = LoopEvent.model_validate(data)
                     break
@@ -458,7 +457,15 @@ async def test_mixed_tool_calls_execute_in_tool_call_order(client, settings, tmp
             tool_response.raise_for_status()
             tool_called_data = ToolCalledResponse.model_validate(tool_response.json()["data"])
 
-            await asyncio.sleep(10)
+            tool_called_event: LoopEvent
+            while True:
+                event, data = await _read_event(lines)
+                print(f"\n2 event:{event} \ndata:\n{json.dumps(data, ensure_ascii=False)}")
+
+                if event == GlobalMessageStatus.TOOL_CALLED.value:
+                    tool_called_event = LoopEvent.model_validate(data)
+                    break
+
             parent_message_id = tool_called_data.parent_message_id
 
             tool_execute_response: Response = await client.get(

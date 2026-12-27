@@ -28,6 +28,7 @@ class GlobalMessageStatus(str, Enum):
 
     TOOL_CALLING = "tool_calling"  # return completed tool data
     TOOL_WAITING_APPROVED = "tool_waiting_approved"
+    TOOL_RUNNING = "tool_running"
     TOOL_CALLED = "tool_called"
 
     STOP = "stop"  # return usage data

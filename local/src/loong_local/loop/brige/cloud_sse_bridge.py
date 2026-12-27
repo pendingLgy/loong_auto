@@ -324,6 +324,9 @@ class CloudSSEBridge:
 
         target_ids: set[str] = set()
         if loop_event.sub_id:
+            if event_type in (GlobalMessageStatus.TOOL_CALLING):
+                self._broadcast_upstream(loop_event)
+
             self.publish_downstream(loop_event.sub_id, loop_event)
             target_ids = {loop_event.sub_id}
 

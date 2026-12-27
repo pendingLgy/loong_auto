@@ -104,7 +104,7 @@ class ToolRunner:
         if not is_dangerous:
             return False
 
-        return session_config.workspace_mode == WorkspaceModelType.FULL
+        return session_config.workspace_mode != WorkspaceModelType.FULL
 
     def _to_workspace_paths(self,session_config: SessionConfigModel) -> tuple[Path, ...]:
         return tuple(Path(w) for w in session_config.workspaces)
@@ -208,14 +208,15 @@ class ToolRunner:
             )
 
         # Step 4: 准入通过 -> 标记 RUNNING、派发异步任务并立即返回运行中状态
-        await self._pending_tool_task_service.update_status(
-            session_id,
-            tool_id,
-            approval_status=ToolApprovalStatus.APPROVED,
-            run_status=ToolRunStatus.RUNNING,
-            user_token=user_token,
-            result=None,
-        )
+        if pending_task.run_status != ToolRunStatus.RUNNING:
+            await self._pending_tool_task_service.update_status(
+                session_id,
+                tool_id,
+                approval_status=ToolApprovalStatus.APPROVED,
+                run_status=ToolRunStatus.RUNNING,
+                user_token=user_token,
+                result=None,
+            )
 
         request_data = inspection.request.model_dump(mode="json")
         self.submit(

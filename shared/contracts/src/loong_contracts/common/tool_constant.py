@@ -17,7 +17,3 @@ class ToolRunStatus(str, Enum):
     SUCCESS = "success"
     FAILED = "failed"
 
-
-class GlobalToolCallStatus(str, Enum):
-    SUCCESS = "success"
-    FAIL = "fail"

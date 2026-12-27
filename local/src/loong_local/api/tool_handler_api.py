@@ -12,12 +12,14 @@ from loong_contracts.utils import Response
 from loong_contracts.utils.uuid_util import uuid_str
 from loong_local.core.context import SessionContext
 from loong_local.core.logging import log_exception
+from loong_local.loop.agent_loop import AgentLoop
 from loong_local.schema.model import PendingToolTaskModel, ToolCalledResponse
 from loong_local.schema.request import ApprovalDecisionRequest
 from loong_local.service.pending_tool_task_service import PendingToolTaskService
 from loong_local.service.session_config_service import SessionConfigService
 
 router = APIRouter(prefix="/tools", tags=["工具审批"])
+
 
 @router.post("/{session_id}/approved/{tool_id}", response_model=BaseResponse[ToolCalledResponse])
 @inject
@@ -30,59 +32,20 @@ async def resume_tool_endpoint(
     session_config_service: SessionConfigService = Depends(Provide["SessionConfigService"])
 ):
     session_context: SessionContext = request.state.session_context
-    scheduler = request.app.state.tool_execution_scheduler
+    agent_loop: AgentLoop = session_context.agent_loop
+    user_token = request.state.user_token
 
     session_config = await session_config_service.get(session_id,
                                                       user_token=request.state.user_token)
     if session_config is None:
-        return Response.fail(request, data="Workspace not exist")
+        return Response.fail(request, msg="Workspace not exist")
 
-    policy = SessionConfigService.to_policy(session_config)
-    # 工作目录只做解析前的传递，存在性校验延迟到工具执行时处理，减少中间件耗时。
-    workspaces = SessionConfigService.to_workspaces(session_config)
-
-    pending_task = await pending_tool_task_service.get_task(
-        session_id=session_id, tool_id=tool_id, user_token=request.state.user_token)
+    pending_task = await pending_tool_task_service.get_task(session_id=session_id, tool_id=tool_id,
+                                                            user_token=request.state.user_token)
     if not pending_task:
         # 客户端可能在 tool_calling 帧到达后立即审批，此时后台任务可能尚未落库；
         # 返回 404 让客户端按统一重试逻辑等待，而不是把“任务不存在”当成成功。
         return Response.fail(request, code=404, data="Tool not exist")
-
-    if pending_task.approval_status != ToolApprovalStatus.PENDING:
-        if (
-            pending_task.approval_status == ToolApprovalStatus.APPROVED
-            and pending_task.run_status in {ToolRunStatus.PENDING, ToolRunStatus.RUNNING}
-            and not scheduler.has_running_task(pending_task.session_id, pending_task.tool_id)
-        ):
-            # 服务重启后内存任务表为空，但数据库仍是 running；重新提交执行。
-            latest = await pending_tool_task_service.get_task(
-                session_id=session_id,
-                tool_id=tool_id,
-                user_token=request.state.user_token,
-            ) or pending_task
-            if (
-                latest.approval_status == ToolApprovalStatus.APPROVED
-                and latest.run_status in {ToolRunStatus.PENDING, ToolRunStatus.RUNNING}
-            ):
-                if latest.run_status == ToolRunStatus.PENDING:
-                    await pending_tool_task_service.update_status(
-                        session_id,
-                        tool_id,
-                        run_status=ToolRunStatus.RUNNING,
-                        user_token=request.state.user_token,
-                        result=None,
-                    )
-                executor = session_context.tool_executor
-                scheduler.start(
-                    pending_tool_task_service=pending_tool_task_service,
-                    executor=executor,
-                    pending_task=latest,
-                    policy=policy,
-                    workspaces=workspaces,
-                    user_token=request.state.user_token,
-                )
-                pending_task = latest
-        return Response.ok(request, _task_response(pending_task))
 
     # 用户拒绝：标记审核拒绝和任务完成，不执行工具。
     if not decision.approved:
@@ -95,6 +58,7 @@ async def resume_tool_endpoint(
             user_token=request.state.user_token,
             result=content,
         )
+
         return Response.ok(request, _tool_message(
             tool_id,
             pending_task.parent_message_id,
@@ -103,8 +67,6 @@ async def resume_tool_endpoint(
             approval_status=ToolApprovalStatus.REJECTED,
         ))
 
-    # 用户同意：先标记审核通过和任务运行中，再在后台执行工具。
-    executor = session_context.tool_executor
     try:
         await pending_tool_task_service.update_status(
             session_id,
@@ -114,14 +76,10 @@ async def resume_tool_endpoint(
             user_token=request.state.user_token,
             result=None,
         )
-        scheduler.start(
-            pending_tool_task_service=pending_tool_task_service,
-            executor=executor,
-            pending_task=pending_task,
-            policy=policy,
-            workspaces=workspaces,
-            user_token=request.state.user_token,
-        )
+
+        agent_loop.on_tool_approval_completed(session_id=session_id, tool_id=tool_id,
+                                        user_token=user_token)
+
     except Exception as exc:
         log_exception(exc, "启动工具执行失败")
         await pending_tool_task_service.update_status(
@@ -155,7 +113,6 @@ async def list_tool_results(
     session_id: str,
     parent_message_id: str = Query(default=None),
     pending_tool_task_service: PendingToolTaskService = Depends(Provide["PendingToolTaskService"]),
-    session_config_service: SessionConfigService = Depends(Provide["SessionConfigService"]),
 ):
     """查询父消息下已保存的工具执行结果，供工具 Loop 回传云端。"""
     results = await pending_tool_task_service.list_results(
@@ -163,22 +120,12 @@ async def list_tool_results(
         parent_message_id=parent_message_id,
         user_token=request.state.user_token,
     )
-    sse_context = getattr(request.state, "sse_context", None)
-    executor = getattr(sse_context, "tool_executor", None) or request.app.state.tool_executor
-    await request.app.state.tool_execution_scheduler.recover_running_tasks(
-        pending_tool_task_service=pending_tool_task_service,
-        session_config_service=session_config_service,
-        session_id=session_id,
-        results=results,
-        executor=executor,
-        user_token=request.state.user_token,
-    )
+
     data = [
         _task_response(result, parent_message_id=parent_message_id)
         for result in results
     ]
     return Response.ok(request, data)
-
 
 
 def _tool_message(

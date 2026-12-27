@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
-from loguru import logger
 
 from loong_contracts.agent.models import LoopEvent
 from loong_contracts.common.llm_message_constant import GlobalMessageStatus
@@ -23,11 +22,6 @@ async def subscribe(
 ):
     session_context: SessionContext = request.state.session_context
     user_token = request.state.user_token
-    if not user_token:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Missing required header: x-user-token",
-        )
 
     client_id = session_context.client_id
 
