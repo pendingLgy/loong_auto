@@ -1,5 +1,5 @@
 import {
-  AddMessageRequest,
+  AddMessageRequest, HttpRequestError,
   MessageRoles,
   MessageStatus,
   ToolCall,
@@ -11,7 +11,7 @@ import {
   LocalChatMessage,
   LoopChatMessage,
   LoopEvent,
-  PendingChatMessage,
+  PendingChatMessage, RetrySubmitMessage,
 } from "./types";
 import {
   mergeToolCallsByKey,
@@ -64,6 +64,7 @@ export interface ChatExecutor {
   remove_session: (sessionId: string) => void;
   clearAll: () => void;
   subscribe: (sessionId: string, listener: () => void) => () => void;
+  doRetrySubmitMessage: (retryMessage:RetrySubmitMessage) => Promise<void>;
 }
 
 interface Connection {
@@ -822,6 +823,56 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     saveMessages(session_id)
   };
 
+
+  const doRetrySubmitMessage = async (retryMessage:RetrySubmitMessage) => {
+
+    if (!retryMessage.session_id) {
+      return
+    }
+
+    const sessionId = retryMessage.session_id
+    const workspaceId = retryMessage.workspace_id
+    const message = retryMessage.message
+    const provider = retryMessage.provider
+    const model = retryMessage.model
+    const thinking_level = retryMessage.thinking_level
+
+    const list = getMessages(sessionId);
+
+    // reset stop flag is false
+    const existing = list.find((item) => item.message_id === message.id);
+    if (!existing) {
+      console.error("Not find message.", {
+        message_id: message.id,
+        message,
+      });
+
+      throw new HttpRequestError("Not find message")
+    }
+
+    // ensure connect ok
+    start();
+
+    const {tenant_id, user_id} = options.identity();
+    const request: AddMessageRequest = {
+      tenant_id,
+      user_id,
+      workspace_id: workspaceId,
+      session_id: sessionId,
+      session_title: "",
+      tools: [],
+      messages: [],
+      parent_message_id: message.id ?? null,
+      llm: {provider: provider, model: model, thinking_level: thinking_level},
+    };
+
+    await options.apiClient().events.retry({sessionId: sessionId, body: request})
+
+    existing.stop_flag = false
+    saveMessages(sessionId)
+    publish_listener(sessionId)
+  };
+
   return {
     initLastPageMessages,
     enqueue,
@@ -859,5 +910,6 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
         listeners.delete(sessionId);
       };
     },
+    doRetrySubmitMessage
   };
 }

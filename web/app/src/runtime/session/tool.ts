@@ -1,6 +1,3 @@
-import {AddMessageRequest} from "@loong/web-api";
-
-import {LocalChatMessage} from "./types";
 import {ChatExecutor, ChatIdentity} from "./executor";
 import {ServerApiClient} from "../http/http-executor";
 
@@ -21,14 +18,6 @@ export interface ToolExecution {
     provider: string,
     model: string,
     thinking_level?: string | null
-  ) => Promise<void>;
-
-  /** 清除当前消息的工具去重记录后重新执行（重试按钮使用）。 */
-  retry: (
-    message: LocalChatMessage,
-    provider: string,
-    model: string,
-    thinking_level?: string | null,
   ) => Promise<void>;
 }
 
@@ -60,33 +49,5 @@ export function createToolExecutionLoop(options: ToolExecutionLoopOptions): Tool
     });
   }
 
-  const retry = async (
-    message: LocalChatMessage,
-    provider: string,
-    model: string,
-    thinking_level?: string | null,
-  ) => {
-
-    if (!message.session_id) {
-      return
-    }
-
-    const {tenant_id, user_id} = options.identity();
-    const request: AddMessageRequest = {
-      tenant_id,
-      user_id,
-      workspace_id: options.workspaceId(),
-      session_id: options.sessionId(),
-      session_title: options.sessionTitle(),
-      tools: [],
-      messages: [],
-      parent_message_id: message.id ?? null,
-      llm: {provider: provider, model: model, thinking_level: thinking_level},
-    };
-
-    await options.client()?.events.retry({sessionId: options.sessionId(), body: request})
-
-  };
-
-  return {tool_approval, retry};
+  return {tool_approval};
 }

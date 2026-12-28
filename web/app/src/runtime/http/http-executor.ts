@@ -4,12 +4,10 @@ import {
   BoundEndpoints,
   EndpointDef,
   EndpointExecutor, EVENT_ENDPOINTS, FILE_ENDPOINTS, HEALTH_ENDPOINTS,
-  HttpRefreshTokenExpiredError, MESSAGE_ENDPOINTS, SESSION_CONFIG_ENDPOINTS, SESSION_ENDPOINTS,
+  MESSAGE_ENDPOINTS, SESSION_CONFIG_ENDPOINTS, SESSION_ENDPOINTS,
   SUPPLIER_CONFIG_ENDPOINTS, TOOL_ENDPOINTS, WORKSPACE_ENDPOINTS, PLUGIN_ENDPOINTS
 } from "@loong/web-api";
 import {HttpClient} from "./http-client";
-import {readAuthSession, saveAuthSession} from "../../store/auth";
-import type {MessageKey} from "../i18n/en-US";
 import {TokenManager} from "./refresh-token";
 
 

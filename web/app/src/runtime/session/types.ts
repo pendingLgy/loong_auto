@@ -97,3 +97,12 @@ export interface LoopEvent {
   tool_calls?: ToolCall[];
   remote_tool_calls?: ToolCall[];
 }
+
+export interface RetrySubmitMessage {
+  message: LocalChatMessage,
+  session_id: string,
+  workspace_id: string,
+  provider: string,
+  model: string,
+  thinking_level?: string | null,
+}

@@ -11,7 +11,7 @@ import {
 } from "solid-js";
 
 import {MessageResponse, MessageRoles, MessageStatus, WorkspaceResponse} from "@loong/web-api";
-import {type ChatPermission, type ChatTool, ChatUserMessage} from "@loong/ui";
+import {type ChatPermission, type ChatTool, ChatUserMessage, MessageTips} from "@loong/ui";
 
 import {useLayoutContext} from "../../context/LayoutContext";
 import {useServerContext} from "../../context/ServerContext";
@@ -31,6 +31,7 @@ import {StreamingAssistantMessage} from "./StreamingMessage";
 import {emitOpenFile} from "../../event-bus";
 import {useLoginContext} from "../../context/LoginContext";
 import {useChatContext} from "../../context/ChatContext";
+import {toErrorMessage} from "../../runtime/http/http-client";
 
 const measuredHeightCache = new Map<string, number>();
 
@@ -208,7 +209,11 @@ export function ChatPanel(props: ChatPanelProps) {
     tool: ChatTool,
     approved: boolean,
   ) => {
-    await toolExecutionLoop.tool_approval(tool.id, approved, provider(), model(), thinkingLevel());
+    try {
+      await toolExecutionLoop.tool_approval(tool.id, approved, provider(), model(), thinkingLevel());
+    } catch (e) {
+      setConfigError(toErrorMessage(e))
+    }
   };
 
   const loadSelectedOption = async (targetSessionId: string) => {
@@ -277,14 +282,16 @@ export function ChatPanel(props: ChatPanelProps) {
 
   const retrySubmitMessage = async (msg: LocalChatMessage) => {
     try {
-      sessionChatExecutor.start();
-      await toolExecutionLoop.retry(
-        msg,
-        provider(),
-        model(),
-        thinkingLevel(),
-      );
+      await sessionChatExecutor.doRetrySubmitMessage({
+        message:msg,
+        session_id:props.conversationId,
+        workspace_id:workspace().id,
+        provider:provider(),
+        model:model(),
+        thinking_level:thinkingLevel(),
+      })
     } catch (err) {
+      setConfigError(toErrorMessage(err))
       console.error("Retry submit message failed:", {messageId: msg.id, err});
     }
   };
@@ -555,6 +562,16 @@ export function ChatPanel(props: ChatPanelProps) {
 
   return (
     <>
+      <Show when={configError()}>
+      {(message) => (
+        <MessageTips
+          type="error"
+          message={message()}
+          duration={5000}
+          onClose={() => setConfigError(null)}
+        />
+      )}
+    </Show>
       <Show when={rows()}>
         <div
           class="h-full overflow-y-auto pt-4 pr-4 pl-4"

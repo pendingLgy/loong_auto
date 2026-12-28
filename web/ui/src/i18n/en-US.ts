@@ -52,6 +52,7 @@ export const enUS = {
   "workspace.cancel": "Cancel",
   "workspace.save": "Save",
   "workspace.saving": "Saving…",
+  "chat.showDetails": "Details",
 } as const;
 
 export type UiMessageKey = keyof typeof enUS;
