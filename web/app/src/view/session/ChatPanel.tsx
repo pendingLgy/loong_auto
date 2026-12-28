@@ -33,7 +33,7 @@ import {useLoginContext} from "../../context/LoginContext";
 import {useChatContext} from "../../context/ChatContext";
 import {toErrorMessage} from "../../runtime/http/http-client";
 
-const measuredHeightCache = new Map<string, number>();
+const rowLastHeight = new Map<string, number>();
 
 function MeasuredRow(props: {
   rowKey: string;
@@ -44,49 +44,32 @@ function MeasuredRow(props: {
 }) {
   let elRef: HTMLDivElement | undefined;
   let observer: ResizeObserver | undefined;
-  let lastHeight = 0;
+  let rafId: number | undefined;
 
-  const measureNow = (invalidateCache: boolean) => {
-    if (invalidateCache) {
-      measuredHeightCache.delete(props.rowKey);
-    }
+  const commitMeasure = () => {
     if (!elRef) return;
-
-    // 折叠/重测前先解除 min-height 锁定，允许高度收缩
-    if (invalidateCache) {
-      elRef.style.minHeight = "";
-    }
-
     props.measureElement(elRef);
+    const h = Math.round(elRef.getBoundingClientRect().height);
+    if (h > 0) {
+      rowLastHeight.set(props.rowKey, h);
+    }
+  };
 
-    requestAnimationFrame(() => {
-      if (!elRef) return;
-      const h = elRef.offsetHeight;
-      if (h > 0) {
-        lastHeight = h;
-        measuredHeightCache.set(props.rowKey, h);
-        elRef.style.minHeight = `${h}px`;
-      }
+  const scheduleMeasure = () => {
+    if (rafId !== undefined) return;
+    rafId = requestAnimationFrame(() => {
+      rafId = undefined;
+      commitMeasure();
     });
   };
 
   props.onRegisterRemeasure?.(props.rowKey, () => {
-    measureNow(true);
-    // 再补一帧，防止内部折叠/展开布局滞后
-    requestAnimationFrame(() => {
-      if (!elRef) return;
-      elRef.style.minHeight = "";
-      props.measureElement(elRef);
-      const h = elRef.offsetHeight;
-      if (h > 0 && h !== lastHeight) {
-        lastHeight = h;
-        measuredHeightCache.set(props.rowKey, h);
-        elRef.style.minHeight = `${h}px`;
-      }
-    });
+    rowLastHeight.delete(props.rowKey);
+    scheduleMeasure();
   });
 
   onCleanup(() => {
+    if (rafId !== undefined) cancelAnimationFrame(rafId);
     observer?.disconnect();
     observer = undefined;
   });
@@ -100,15 +83,17 @@ function MeasuredRow(props: {
         observer = new ResizeObserver((entries) => {
           const entry = entries[0];
           if (!entry || !elRef) return;
-          const nextHeight = Math.round(entry.contentRect.height);
-          if (nextHeight > 0 && nextHeight !== lastHeight) {
-            lastHeight = nextHeight;
-            measuredHeightCache.set(props.rowKey, nextHeight);
+          const nextHeight = Math.round(
+            entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height
+          );
+          const prev = rowLastHeight.get(props.rowKey);
+          if (nextHeight > 0 && nextHeight !== prev) {
+            rowLastHeight.set(props.rowKey, nextHeight);
             props.measureElement(elRef);
           }
         });
         observer.observe(el);
-        measureNow(false);
+        scheduleMeasure();
       }}
     >
       {props.children}
@@ -529,7 +514,7 @@ export function ChatPanel(props: ChatPanelProps) {
 
   onSettled(() => {
     cancelScheduledFollowBottom();
-    measuredHeightCache.clear();
+    rowLastHeight.clear();
     rowRemeasureMap.clear();
     setMessages([]);
     setPageNum(0);
