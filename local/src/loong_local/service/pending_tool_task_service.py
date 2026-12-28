@@ -62,7 +62,7 @@ class PendingToolTaskService:
                 (self.pending_tool_tasks_table.c.user_token == user_token)
             )
             result = await session.execute(stmt)
-            existing = result.first()
+            existing = result.mappings().first()
 
             if existing:
                 # 3. 已审批或已运行过的任务不能被重复 SSE 事件覆盖回 PENDING。

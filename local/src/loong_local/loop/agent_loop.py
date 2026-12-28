@@ -528,6 +528,7 @@ class AgentLoop:
                     break
 
         if sub_id is None:
+            state = await self.start_sub(config)
             logger.warning("not found sub for session_id={}", session_id)
             return
 
@@ -730,18 +731,20 @@ class AgentLoop:
         worker = self._workers.get(sub_id)
         return worker.state if worker is not None else None
 
-    def on_tool_approval_completed(
+    async def on_tool_approval_completed(
         self,
         *,
         session_id: str,
         tool_id: str,
         user_token: str,
+        loop_config: SubLoopConfig,
         model_config: SubLoopModelConfig,
     ) -> None:
         """工具审批完成后异步触发执行，后续状态更新与事件推送交由 Loop / 回调统一处理。"""
+        await self.start_sub(loop_config)
+
         resolved_sub_id = user_token
         worker = self._workers.get(resolved_sub_id)
-
         task = asyncio.create_task(
             self._run_approval_completed(
                 session_id=session_id,

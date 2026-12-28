@@ -16,7 +16,7 @@ from loong_contracts.utils import Response
 from loong_contracts.utils.uuid_util import uuid_str
 from loong_local.core.context import SessionContext
 from loong_local.core.logging import log_exception
-from loong_local.loop.agent_loop import AgentLoop, SubLoopModelConfig
+from loong_local.loop.agent_loop import AgentLoop, SubLoopModelConfig, SubLoopConfig
 from loong_local.schema.model import PendingToolTaskModel, ToolCalledResponse, SessionConfigModel
 from loong_local.schema.request import ApprovalDecisionRequest
 from loong_local.service.pending_tool_task_service import PendingToolTaskService
@@ -40,6 +40,7 @@ async def resume_tool_endpoint(
     session_context: SessionContext = request.state.session_context
     agent_loop: AgentLoop = session_context.agent_loop
 
+    sub_id = session_context.sub_id
     user_token = session_context.user_token
 
     session_config:SessionConfigModel | None = await session_config_service.get(session_id,
@@ -101,6 +102,13 @@ async def resume_tool_endpoint(
         tenant_id = int(session_context.tenant_id) if session_context.tenant_id else 0
         user_id = int(session_context.user_id) if session_context.user_id else 0
 
+        loop_config = SubLoopConfig(
+            sub_id=sub_id,
+            user_token=user_token,
+            headers=session_context.build_headers(),
+            pause_on_approval=True,
+        )
+
         model_config = SubLoopModelConfig(
             tenant_id=tenant_id,
             user_id=user_id,
@@ -113,8 +121,9 @@ async def resume_tool_endpoint(
             thinking_level=llm.thinking_level,
         )
 
-        agent_loop.on_tool_approval_completed(session_id=session_id, tool_id=tool_id,
-                                              user_token=user_token, model_config=model_config)
+        await agent_loop.on_tool_approval_completed(session_id=session_id, tool_id=tool_id,
+                                                    user_token=user_token, loop_config=loop_config,
+                                                    model_config=model_config)
 
     except Exception as exc:
         log_exception(exc, "启动工具执行失败")
