@@ -301,6 +301,8 @@ TOOL_WAITING_APPROVED
 POST /api/tools/{session_id}/approved/{tool_id}
    ├─ approved=false
    │    -> 更新为 rejected/success
+   │    -> AgentLoop.on_tool_approval_completed()
+   │    -> 下游接收 TOOL_CALLED（approval_status=rejected）
    │    -> HTTP 返回工具拒绝结果
    │
    └─ approved=true
@@ -312,15 +314,26 @@ POST /api/tools/{session_id}/approved/{tool_id}
 
 ### 6.4 工具结果回传与下一轮
 
-Remote 工具结果由客户端/前端工具 Loop 重新提交给 Cloud：
+Remote 工具结果由 Local AgentLoop 自动回传给 Cloud，Web 端不再负责提交工具结果：
 
 ```text
-工具结果消息
-  role=tool
-  status=tool_called
-  tool_call_id=...
-  parent_message_id=...
-  content=...
+Local ToolRunner 后台执行完成
+   │
+   ▼
+AgentLoop._route_tool_completed()
+   ├─ 按 parent_message_id 查询本轮工具结果
+   ├─ 检查全部工具是否都已进入终态
+   ├─ 构造 tool 消息：
+   │    role=tool
+   │    status=tool_called
+   │    tool_call_id=...
+   │    parent_message_id=...
+   │    content=...
+   │    approval_status=...
+   │    run_status=...
+   └─ 全部完成后调用 cloud_client.events.submit(
+         sub_id, session_id, body, headers
+      )
    │
    ▼
 Cloud 再次调用模型
@@ -332,7 +345,7 @@ Cloud 再次调用模型
 all_messages -> done
 ```
 
-同一轮存在多个工具时，必须等待本轮所有工具完成/拒绝后再续跑 Cloud，不能按单个工具提前提交。
+同一轮存在多个工具时，Local AgentLoop 会等待同一个 `parent_message_id` 下的所有工具完成/拒绝后，一次性提交本轮工具结果并续跑 Cloud；同一批提交会按 `(sub_id, parent_message_id)` 去重。
 
 ## 7. enable_summary 与 DONE
 
@@ -535,7 +548,7 @@ thinking.end             -> 结束 thinking 整体
 tool_calling             -> 展示工具调用；处理 remote_tool_calls
 tool_waiting_approved    -> 展示待审批工具并启用审批按钮
 tool_running             -> 展示工具执行中
-tool_called              -> 展示工具结果，执行工具 Loop 回传
+tool_called              -> 展示工具结果；Local AgentLoop 自动回传并续跑下一轮
 stop                     -> 当前模型回复结束
 all_messages             -> 完整汇总
 done                     -> 本轮 Loop 结束
