@@ -139,7 +139,7 @@ def test_complete_tool_messages_fixture_missing_tool_result() -> None:
     raw_items = json.loads(SAMPLE_SESSION_JSON)
     messages = [Message.model_validate(item) for item in raw_items]
 
-    result = complete_tool_messages(messages,"deepseek")
+    result, change = complete_tool_messages(messages,"deepseek")
 
     assert len(result) == len(messages) + 1
     supplemented = result[-1]

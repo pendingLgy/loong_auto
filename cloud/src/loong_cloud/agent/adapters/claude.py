@@ -475,7 +475,7 @@ class ClaudeCodeAdapter(ModelAdapter):
         response_id = uuid_str()
         first_created = time.time_ns() // 1_000_000
 
-        # print(f"anthropic_msg:\n{json.dumps(body, ensure_ascii=False)}")
+        logger.debug(f"anthropic_msg:\n{json.dumps(body, ensure_ascii=False)}")
 
         try:
             async with aclosing(self._stream_post("v1/messages", body, headers)) as events:
@@ -504,11 +504,14 @@ class ClaudeCodeAdapter(ModelAdapter):
 
                     if messages:
                         for message in messages:
+                            if message.status == GlobalMessageStatus.ERROR:
+                                logger.warning("sse error. data:{}",request.model_dump_json(ensure_ascii=False))
                             yield message
 
-        except ModelError:
-            logger.exception("claude sse error")
-            raise
+
+        except ModelError as e:
+            logger.exception("sse exception. data:{}",request.model_dump_json(ensure_ascii=False),e)
+            raise e
         except Exception as e:
             logger.exception("claude stream unexpected error: {}", e)
             raise ModelError(f"Claude 流式解析异常: {e}") from e

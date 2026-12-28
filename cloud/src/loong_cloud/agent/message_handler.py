@@ -44,79 +44,159 @@ def build_tool_call_message(
 
     return messages
 
+def _pick_preferred_tool_message(candidates: list[Message]) -> Message | None:
+    """从同一 tool_call_id 的多条候选 TOOL 消息中挑选最合适的一条：
+    1. 最后一条终态且非失败（成功）
+    2. 最后一条终态失败
+    3. 最后一条（兜底）
+    """
+    if not candidates:
+        return None
+
+    for msg in reversed(candidates):
+        if msg.run_status in _TERMINAL_TOOL_STATUSES and msg.run_status != ToolRunStatus.FAILED:
+            return msg
+
+    for msg in reversed(candidates):
+        if msg.run_status in _TERMINAL_TOOL_STATUSES:
+            return msg
+
+    return candidates[-1]
+
 
 def complete_tool_messages(
     messages: Sequence[Message],
     provider: str,
 ) -> tuple[list[Message], bool]:
-    """检查最后一条 TOOL_CALLING 的 ASSISTANT 消息的 tool_calls，按顺序对齐并补齐缺失/未完成的 TOOL 消息。
+    """检查并修复所有工具调用消息的完整性、数量与顺序。
+
+    规则：
+    1. 每条 TOOL 消息必须能归属到某个前置 ASSISTANT(TOOL_CALLING) 的 tool_calls；
+       无归属的孤立/越界 TOOL 消息直接移除。
+    2. 对每个 ASSISTANT(TOOL_CALLING)，按其 tool_calls 顺序对齐后续 TOOL 消息：
+       - 重复同 tool_call_id：去重并保留最优终态（优先最后一条成功，否则最后一条失败）；
+       - 缺失或未达终态：补齐失败态 TOOL 消息；
+       - 乱序/延迟到达的同 id 结果：统一重排到对应 ASSISTANT 之后，保证数量与顺序严格一致。
 
     Returns:
-        (completed_messages, supplemented): 完整消息数组；若发生了补齐，supplemented 为 True。
+        (completed_messages, changed): 修复后的消息列表；若发生移除、去重、补齐或重排，changed 为 True。
     """
-    last_idx = -1
-    for i in range(len(messages) - 1, -1, -1):
-        msg = messages[i]
+    if not messages:
+        return [], False
+
+    n = len(messages)
+
+    # 1. 记录所有 ASSISTANT(TOOL_CALLING) 索引及其有序 tool_call_id 列表
+    assistant_indices: list[int] = []
+    # tid -> 最近声明该 tool_call_id 的 ASSISTANT 下标
+    tid_to_assistant_idx: dict[str, int] = {}
+    # assistant_idx -> {tid -> [候选 TOOL 消息]}
+    candidates_by_assistant: dict[int, dict[str, list[Message]]] = {}
+
+    for idx, msg in enumerate(messages):
         if msg.role == GlobalMessageRole.ASSISTANT and msg.status == GlobalMessageStatus.TOOL_CALLING:
-            last_idx = i
-            break
+            assistant_indices.append(idx)
+            candidates_by_assistant[idx] = {}
+            for tc in msg.tool_calls or ():
+                tid = (tc.id or "").strip()
+                if tid:
+                    tid_to_assistant_idx[tid] = idx
 
-    if last_idx < 0:
-        return list(messages), False
+    assistant_index_set = set(assistant_indices)
 
-    last_msg = messages[last_idx]
-    tool_calls = last_msg.tool_calls or ()
-    if not tool_calls:
-        return list(messages), False
+    # 2. 全局收集归属合法的 TOOL 消息；标记孤立/失配 TOOL 以便移除
+    consumed_tool_indices: set[int] = set()
+    orphan_tool_count = 0
 
-    tail = messages[last_idx + 1 :]
-
-    # 1. 收集后续已存在的 TOOL 消息（按 tool_call_id 去重保留首条），同时保留非 TOOL 尾随消息
-    existing_tools: dict[str, Message] = {}
-    non_tool_tail: list[Message] = []
-    for msg in tail:
-        if msg.role == GlobalMessageRole.TOOL and msg.tool_call_id:
-            tid = msg.tool_call_id.strip()
-            if tid and tid not in existing_tools:
-                existing_tools[tid] = msg
-        else:
-            non_tool_tail.append(msg)
-
-    # 2. 按 tool_calls 顺序组装 TOOL 消息：已有终态直接复用，缺失或未完成则补齐失败态
-    ordered_tool_msgs: list[Message] = []
-    seen_ids: set[str] = set()
-    supplemented = False
-
-    for tc in tool_calls:
-        tid = (tc.id or "").strip()
-        if not tid or tid in seen_ids:
+    for idx, msg in enumerate(messages):
+        if msg.role != GlobalMessageRole.TOOL:
             continue
-        seen_ids.add(tid)
-
-        existing = existing_tools.get(tid)
-        if existing is not None and existing.run_status in _TERMINAL_TOOL_STATUSES:
-            ordered_tool_msgs.append(existing)
-            continue
-
-        supplemented = True
-        logger.warning("find error tool message, msg_id:{}, tool_id:{}", last_msg.id, tid)
-        reason = (
-            f"Tool '{tc.name}' result missing"
-            if existing is None
-            else f"Tool '{tc.name}' incomplete status: {existing.run_status}"
-        )
-        ordered_tool_msgs.append(
-            Message(
-                id=uuid_str(),
-                provider=provider,
-                parent_message_id=(existing.parent_message_id if existing else None) or last_msg.id,
-                role=GlobalMessageRole.TOOL,
-                status=GlobalMessageStatus.TOOL_CALLED,
-                tool_call_id=tid,
-                content=reason,
-                approval_status=ToolApprovalStatus.REJECTED,
-                run_status=ToolRunStatus.FAILED,
+        tid = (msg.tool_call_id or "").strip()
+        owner_idx = tid_to_assistant_idx.get(tid) if tid else None
+        if owner_idx is None:
+            orphan_tool_count += 1
+            logger.warning(
+                "remove orphan tool message without TOOL_CALLING assistant, msg_id:{}, tool_call_id:{}",
+                msg.id,
+                msg.tool_call_id,
             )
-        )
+            continue
+        candidates_by_assistant[owner_idx].setdefault(tid, []).append(msg)
+        consumed_tool_indices.add(idx)
 
-    return [*messages[: last_idx + 1], *ordered_tool_msgs, *non_tool_tail], supplemented
+    # 3. 重建消息流：非 TOOL 消息原位保留；ASSISTANT(TOOL_CALLING) 后紧跟对齐后的 TOOL 序列
+    result: list[Message] = []
+    changed = orphan_tool_count > 0
+
+    for idx, msg in enumerate(messages):
+        if msg.role == GlobalMessageRole.TOOL:
+            # 所有合法 TOOL 都会在对应 ASSISTANT 后统一重排输出；孤立 TOOL 已丢弃
+            continue
+
+        result.append(msg)
+
+        if idx not in assistant_index_set:
+            continue
+
+        tool_calls = msg.tool_calls or ()
+        tid_candidates = candidates_by_assistant[idx]
+        seen_ids: set[str] = set()
+        ordered_tool_msgs: list[Message] = []
+
+        for tc in tool_calls:
+            tid = (tc.id or "").strip()
+            if not tid or tid in seen_ids:
+                continue
+            seen_ids.add(tid)
+
+            candidates = tid_candidates.get(tid, [])
+            chosen = _pick_preferred_tool_message(candidates)
+
+            if chosen is not None and chosen.run_status in _TERMINAL_TOOL_STATUSES:
+                if len(candidates) > 1:
+                    changed = True
+                    logger.warning(
+                        "duplicate tool messages deduplicated, msg_id:{}, tool_id:{}, count:{}",
+                        msg.id,
+                        tid,
+                        len(candidates),
+                    )
+                ordered_tool_msgs.append(chosen)
+            else:
+                changed = True
+                logger.warning(
+                    "complete missing/incomplete tool message, msg_id:{}, tool_id:{}, prev_status:{}",
+                    msg.id,
+                    tid,
+                    chosen.run_status if chosen is not None else None,
+                )
+                reason = (
+                    f"Tool '{tc.name}' result missing"
+                    if chosen is None
+                    else f"Tool '{tc.name}' incomplete status: {chosen.run_status}"
+                )
+                ordered_tool_msgs.append(
+                    Message(
+                        id=uuid_str(),
+                        provider=provider,
+                        parent_message_id=(chosen.parent_message_id if chosen else None) or msg.id,
+                        role=GlobalMessageRole.TOOL,
+                        status=GlobalMessageStatus.TOOL_CALLED,
+                        tool_call_id=tid,
+                        content=reason,
+                        approval_status=ToolApprovalStatus.REJECTED,
+                        run_status=ToolRunStatus.FAILED,
+                    )
+                )
+
+        result.extend(ordered_tool_msgs)
+
+    # 4. 检测是否发生顺序调整（例如延迟到达的 TOOL 被重排到了 ASSISTANT 之后）
+    if not changed:
+        original_non_orphan = [m for i, m in enumerate(messages) if not (m.role == GlobalMessageRole.TOOL and i not in consumed_tool_indices)]
+        if len(result) != len(original_non_orphan) or any(
+            a is not b for a, b in zip(result, original_non_orphan)
+        ):
+            changed = True
+
+    return result, changed

@@ -316,12 +316,11 @@ class DeepSeekAdapter(ModelAdapter):
             "thinking_end": False,
         }
 
-        print(f"deepseek_msg:\n{json.dumps(body, ensure_ascii=False)}")
+        logger.debug(f"deepseek_msg:\n{json.dumps(body, ensure_ascii=False)}")
 
         try:
             async with aclosing(self._stream_post("chat/completions", body, headers)) as events:
                 async for data in events:
-                    # print(f"deepseek: {json.dumps(data, ensure_ascii=False)}")
 
                     # init
                     if response_id is None:
@@ -343,10 +342,12 @@ class DeepSeekAdapter(ModelAdapter):
 
                     if messages:
                         for message in messages:
+                            if message.status == GlobalMessageStatus.ERROR:
+                                logger.warning("sse error. data:{}",request.model_dump_json(ensure_ascii=False))
                             yield message
 
         except ModelError as e:
-            logger.exception("sse error: {}", e)
+            logger.exception("sse exception. data:{}",request.model_dump_json(ensure_ascii=False),e)
             raise e
 
     async def complete(self, request: ModelRequest, config: ModelConfig | None = None) -> Message:

@@ -536,7 +536,7 @@ class OpenAIAdapter(ModelAdapter):
         response_id = uuid_str()
         first_created = time.time_ns() // 1_000_000
 
-        # print(f"openai_msg:\n{json.dumps(body,ensure_ascii=False)}")
+        logger.debug(f"openai_msg:\n{json.dumps(body,ensure_ascii=False)}")
 
         try:
             async with aclosing(self._stream_post("v1/responses", body, headers)) as events:
@@ -560,10 +560,15 @@ class OpenAIAdapter(ModelAdapter):
                         first_created=first_created,
                     )
                     if message:
+
+                        if message.status == GlobalMessageStatus.ERROR:
+                            logger.warning("sse error. data:{}",
+                                           request.model_dump_json(ensure_ascii=False))
+
                         yield message
 
         except ModelError as e:
-            logger.exception("sse error:")
+            logger.exception("sse exception. data:{}", request.model_dump_json(ensure_ascii=False),e)
             raise e
 
     async def complete(self, request: ModelRequest, config: ModelConfig | None = None) -> Message:

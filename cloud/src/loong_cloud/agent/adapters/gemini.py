@@ -463,7 +463,7 @@ class GeminiAdapter(ModelAdapter):
         response_id = uuid_str()
         first_created = time.time_ns() // 1_000_000
 
-        # print(f"gemini_msg:\n{json.dumps(body, ensure_ascii=False)}")
+        logger.debug(f"gemini_msg:\n{json.dumps(body, ensure_ascii=False)}")
 
         try:
             async with aclosing(self._stream_post("v1beta/interactions", body, headers)) as events:
@@ -491,10 +491,12 @@ class GeminiAdapter(ModelAdapter):
 
                     if messages:
                         for message in messages:
+                            if message.status == GlobalMessageStatus.ERROR:
+                                logger.warning("sse error. data:{}",request.model_dump_json(ensure_ascii=False))
                             yield message
 
         except ModelError as e:
-            logger.exception("gemini sse error",e)
+            logger.exception("sse exception. data:{}", request.model_dump_json(ensure_ascii=False),e)
             raise e
         except Exception as e:
             logger.exception("gemini stream unexpected error: {}", e)
