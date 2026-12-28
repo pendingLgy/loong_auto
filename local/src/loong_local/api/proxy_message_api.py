@@ -40,7 +40,8 @@ async def submit_message(request: Request, session_id: str, body: AddMessageRequ
     cloud_client = session_context.cloud_client
     agent_loop = session_context.agent_loop
 
-    user_token = request.state.user_token
+    user_token = session_context.user_token
+    sub_id = session_context.sub_id
 
     if not body.llm:
         return Response.fail(request, msg="请求选择模型")
@@ -68,7 +69,7 @@ async def submit_message(request: Request, session_id: str, body: AddMessageRequ
         user_id = int(session_context.user_id) if session_context.user_id else 0
 
         loop_config = SubLoopConfig(
-            sub_id=user_token,
+            sub_id=sub_id,
             user_token=user_token,
             headers=session_context.build_headers(),
             pause_on_approval=True,
@@ -99,7 +100,7 @@ async def submit_message(request: Request, session_id: str, body: AddMessageRequ
     try:
 
         result: BaseResponse = await cloud_client.events.submit(
-            request.state.user_token, session_id, body=body, headers=session_context.build_headers()
+            sub_id, session_id, body=body, headers=session_context.build_headers()
         )
         logger.info("path={} status={}", request.url.path, result.code,
                     request_id=result.request_id,
@@ -120,8 +121,7 @@ async def retry_message(request: Request, session_id: str, body: AddMessageReque
     session_context: SessionContext = request.state.session_context
     cloud_client = session_context.cloud_client
     agent_loop = session_context.agent_loop
-
-    user_token = request.state.user_token
+    user_token = session_context.user_token
 
     if not body.llm:
         return Response.fail(request, msg="请求选择模型")
@@ -129,7 +129,7 @@ async def retry_message(request: Request, session_id: str, body: AddMessageReque
     llm: LLMParamRequest = body.llm
 
     provider_config = await supplier_config_service.get_config(llm.provider,
-                                                               user_token=request.state.user_token)
+                                                               user_token=user_token)
     if provider_config is None:
         return Response.fail(request, msg="未配置供应商")
     if not provider_config.api_key:
@@ -174,7 +174,7 @@ async def retry_message(request: Request, session_id: str, body: AddMessageReque
 
     try:
         result: BaseResponse = await cloud_client.events.retry(
-            request.state.user_token, session_id, body=body, headers=session_context.build_headers()
+            user_token, session_id, body=body, headers=session_context.build_headers()
         )
         logger.info("path={} status={}", request.url.path, result.code,
                     request_id=result.request_id,
@@ -224,6 +224,9 @@ async def _attach_pending_tool_tasks(request: Request, result: BasePageResponse,
     if not rows:
         return result
 
+    session_context: SessionContext = request.state.session_context
+    user_token = session_context.user_token
+
     parent_ids = {str(row.message_id) for row in rows}
     table = schema.GLOBAL_TABLES.pending_tool_tasks_table
     async with request.app.state.container.db.session() as db_session:
@@ -231,7 +234,7 @@ async def _attach_pending_tool_tasks(request: Request, result: BasePageResponse,
             await db_session.execute(
                 select(table).where(
                     table.c.session_id == session_id,
-                    table.c.user_token == request.state.user_token,
+                    table.c.user_token == user_token,
                     table.c.parent_message_id.in_(parent_ids),
                 ).order_by(table.c.id.asc())
             )

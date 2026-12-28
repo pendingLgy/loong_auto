@@ -22,8 +22,8 @@ def loading_middleware(app: FastAPI):
                        allow_origins=global_config.allowed_origins,
                        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
                        allow_headers=["Authorization", "Content-Type", "Accept", "Last-Event-ID",
-                                      "X-Tenant-ID", "X-User-ID", "X-User-Token",
-                                      "X-Platform", "X-Session-ID", "X-Security-Token","cache-control"],
+                                      "X-Tenant-ID", "X-User-ID", "X-Sub-Id",
+                                      "X-Platform", "X-Security-Token","cache-control"],
                        expose_headers=["X-Request-ID", "X-Request-Date", "X-Local-Request-ID"])
 
     app.add_middleware(RequestMiddleware)

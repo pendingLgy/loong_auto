@@ -5,10 +5,11 @@ Shell 命令一律按高危处理（``requires_approval = True``）。
 """
 import os
 import platform
+from typing import Any
 
 from pydantic import BaseModel, Field
 
-from loong_local.tools.base_tool import ABSTool, BaseToolParameters, ToolContext, default_shell
+from loong_local.tools.base_tool import ABSTool, BaseToolParameters, ToolContext
 
 
 class ShellParameters(BaseToolParameters):
@@ -17,13 +18,14 @@ class ShellParameters(BaseToolParameters):
     command: str = Field(
         min_length=1,
         description=(
-            "要执行的完整 Shell 命令。一次调用只写一条简单命令，不要使用管道、重定向、"
-            "变量、通配符或多条命令串联；命令操作的文件路径必须位于允许的工作空间内。"
-            "对于文件操作必须返回文件的绝对路径。"
+            "Complete shell command to execute. Provide only one simple command per call; do not use pipes, "
+            "redirections, variables, wildcards, or chained commands. Any file paths operated on must stay "
+            "within the allowed workspace, and file operations must return absolute file paths."
         ),
     )
 
-    timeout: float = Field(default=30, gt=0, le=300, description="命令执行超时（秒）")
+    timeout: float = Field(default=30, gt=0, le=300,
+                           description="Command execution timeout in seconds")
 
 
 class ShellResult(BaseModel):
@@ -35,7 +37,7 @@ class ShellResult(BaseModel):
 
 class ShellTool(ABSTool[ShellParameters, ShellResult]):
     tool_name = "shell_command"
-    description = f"用户系统：{platform.system()} {platform.release()}；执行本地原生 Shell 命令，读取和编辑文件；必须准确填写风险标记"
+
     request_model = ShellParameters
     requires_approval = True
     uses_sandbox = True
@@ -45,12 +47,22 @@ class ShellTool(ABSTool[ShellParameters, ShellResult]):
     def __init__(self) -> None:
         self.shell = default_shell()
 
-    def system_prompt(self) -> str:
-        return (f"用户系统：{platform.system()} {platform.release()}；Shell：{self.shell}。"
-                "使用原生系统命令，不使用 Python 操作文件。文本使用 UTF-8。"
-                "一次调用只执行一条简单命令，不要使用管道、重定向、变量、通配符或 cd。"
-                "Shell 命令一律需要人工确认，请在 risk_reason 中说明命令目的与影响范围。"
-                "不能自行声明已经授权。只操作用户指定范围。")
+    @classmethod
+    def description(cls, provider: str | None = None) -> str:
+        """按模型厂商（provider）返回工具描述；子类必须实现。"""
+        return (
+            f"Host OS: {platform.system()} {platform.release()}; Shell: {default_shell()}. "
+            "Use native system commands; do not use Python to manipulate files. Use UTF-8 for text. "
+            "Execute only one simple command per call; do not use pipes, redirections, variables, wildcards, or cd. "
+            "Explain the command purpose and scope of impact in risk_reason. "
+            "Do not self-declare authorization. Operate only within the user-specified scope."
+        )
+
+    @classmethod
+    def build_parameters_schema(cls, provider: str | None = None) -> dict[str, Any]:
+        """按模型厂商（provider）生成参数 JSON Schema；默认走 request_model，可由子类覆写。"""
+        return cls.request_model.model_json_schema()
+
 
     async def execute(self, context: ToolContext, request: ShellParameters) -> ShellResult:
         command = request.command
@@ -67,3 +79,13 @@ class ShellTool(ABSTool[ShellParameters, ShellResult]):
             stderr=result.stderr,
             timed_out=result.timed_out,
         )
+
+def default_shell() -> str:
+    """当前平台的默认 Shell 可执行文件。"""
+    import shutil
+
+    shell = ((shutil.which("pwsh") or shutil.which("powershell")) if os.name == "nt"
+             else (shutil.which("bash") or shutil.which("sh")))
+    if not shell:
+        raise RuntimeError("Not found Shell")
+    return shell

@@ -3,28 +3,36 @@
 工具实现里不应出现路径校验、权限判断或子进程启动；这些都由执行器完成，
 工具只接收执行器准备好的 ``ToolContext``（已校验路径 + 受控沙箱）。
 """
+from __future__ import annotations
+
 import os
+import shutil
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import ClassVar, Generic, TypeVar
+from typing import Any, ClassVar, Generic, TypeVar
 
 from loong_contracts.agent.models import ToolDefinition
 from pydantic import BaseModel, Field
 
-from loong_local.tools.security import PathPermission, SandboxExecutor, SandboxResult, WorkspacePolicy
+from loong_local.tools.security import (
+    PathPermission,
+    SandboxExecutor,
+    SandboxResult,
+    WorkspacePolicy,
+)
 
 
 class BaseToolParameters(BaseModel):
     dangerous: bool = Field(
         default=False,
-        description="非读操作危险操作，返回true为危险操作，false我为普通操作"
+        description="非读操作危险操作，返回true为危险操作，false我为普通操作",
     )
 
     risk_reason: str = Field(
         default="",
-        description="若评估为高风险，请在此简述原因，该说明将展示给用户进行人工审批"
+        description="若评估为高风险，请在此简述原因，该说明将展示给用户进行人工审批",
     )
 
     description: str = Field(default="", description="执行简介，20字符内")
@@ -38,14 +46,23 @@ class ToolExecutionError(Exception):
 
 class ToolUnauthorizedError(ToolExecutionError):
     def __init__(self, detail: str):
-        super().__init__(f"操作被拦截：该操作被判定为高危，且未获得用户授权 -> [{detail}]", code=403)
+        super().__init__(
+            f"操作被拦截：该操作被判定为高危，且未获得用户授权 -> [{detail}]",
+            code=403,
+        )
 
 
 class ToolSuspendedError(Exception):
     """高危操作需要人工审核时抛出，由网关持久化并等待审批。"""
 
-    def __init__(self, tool_id: str, tool_name: str, request_data: dict,
-                 summary: str, risk_reason: str):
+    def __init__(
+        self,
+        tool_id: str,
+        tool_name: str,
+        request_data: dict,
+        summary: str,
+        risk_reason: str,
+    ):
         self.tool_id = tool_id
         self.tool_name = tool_name
         self.request_data = request_data
@@ -102,7 +119,6 @@ class ABSTool(ABC, Generic[InputT, OutputT]):
     """工具能力声明与执行实现；安全策略全部由执行器负责。"""
 
     tool_name: ClassVar[str]
-    description: ClassVar[str]
     request_model: type[InputT]
 
     # 该工具是否属于高危操作（workspace_write 模式下需要人工确认）。
@@ -115,18 +131,25 @@ class ABSTool(ABC, Generic[InputT, OutputT]):
     command_field: ClassVar[str | None] = None
 
     @classmethod
-    def definition(cls) -> ToolDefinition:
-        return ToolDefinition(
-            name=cls.tool_name,
-            description=cls.description,
-            location="remote",
-            parameters=cls.request_model.model_json_schema()
-        )
+    @abstractmethod
+    def description(cls, provider: str | None = None) -> str:
+        """按模型厂商（provider）返回工具描述；子类必须实现。"""
+        ...
 
     @classmethod
-    def system_prompt(cls) -> str:
-        """工具专属的系统提示词；默认空字符串。"""
-        return ""
+    @abstractmethod
+    def build_parameters_schema(cls, provider: str | None = None) -> dict[str, Any]:
+        """按模型厂商（provider）生成参数 JSON Schema；子类必须实现。"""
+        ...
+
+    @classmethod
+    def definition(cls, provider: str | None = None) -> ToolDefinition:
+        return ToolDefinition(
+            name=cls.tool_name,
+            description=cls.description(provider=provider),
+            location="remote",
+            parameters=cls.build_parameters_schema(provider=provider),
+        )
 
     def path_arguments(self, request: InputT) -> dict[str, PathArgument]:
         """声明本次调用涉及的路径参数；由执行器统一校验。"""
@@ -138,12 +161,4 @@ class ABSTool(ABC, Generic[InputT, OutputT]):
         ...
 
 
-def default_shell() -> str:
-    """当前平台的默认 Shell 可执行文件。"""
-    import shutil
 
-    shell = ((shutil.which("pwsh") or shutil.which("powershell")) if os.name == "nt"
-             else (shutil.which("bash") or shutil.which("sh")))
-    if not shell:
-        raise RuntimeError("未找到可用的 Shell")
-    return shell

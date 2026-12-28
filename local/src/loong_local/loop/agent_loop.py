@@ -390,7 +390,7 @@ class _SubLoopWorker:
                     dangerous=True,
                     risk_reason="",
                     parent_message_id=pending.parent_message_id or pending.id,
-                    user_token=event.sub_id or self.config.sub_id,
+                    user_token=self.config.user_token,
                     approval_status=ToolApprovalStatus.PENDING,
                     run_status=ToolRunStatus.PENDING,
                     result_content=None,

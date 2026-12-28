@@ -9,6 +9,7 @@ from loong_contracts.response import BaseResponse
 from loong_contracts.utils import Response
 
 from loong_local.commons.constant import WorkspaceModelType
+from loong_local.core.context import SessionContext
 from loong_local.schema.model import SessionConfigModel
 from loong_local.schema.request import SessionConfigSaveRequest
 from loong_local.service.session_config_service import SessionConfigService
@@ -26,7 +27,11 @@ async def get_session_config(
         session_id: str,
         session_config_service: SessionConfigService = Depends(Provide["SessionConfigService"]),
 ):
-    config = await session_config_service.get(session_id, user_token=request.state.user_token)
+
+    session_context: SessionContext = request.state.session_context
+    user_token = session_context.user_token
+
+    config = await session_config_service.get(session_id, user_token=user_token)
 
     return Response.ok(request, config)
 
@@ -39,9 +44,12 @@ async def save_session_config(
         body: SessionConfigSaveRequest,
         session_config_service: SessionConfigService = Depends(Provide["SessionConfigService"]),
 ):
+    session_context: SessionContext = request.state.session_context
+    user_token = session_context.user_token
+
     saved = await session_config_service.save(
         session_id,
-        user_token=request.state.user_token,
+        user_token=user_token,
         workspace_id=body.workspace_id,
         policy_model=WorkspaceModelType(body.workspace_mode.value),
         workspaces=body.workspaces,
@@ -56,7 +64,10 @@ async def delete_session_config(
         session_id: str,
         session_config_service: SessionConfigService = Depends(Provide["SessionConfigService"]),
 ):
-    deleted = await session_config_service.delete(session_id, user_token=request.state.user_token)
+    session_context: SessionContext = request.state.session_context
+    user_token = session_context.user_token
+
+    deleted = await session_config_service.delete(session_id, user_token=user_token)
     if not deleted:
         raise HTTPException(status_code=404, detail=f"会话配置不存在：{session_id}")
     return Response.ok(request, True)

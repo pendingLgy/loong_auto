@@ -16,9 +16,11 @@ class SessionContext:
     cloud_client: CloudClient
     agent_loop: AgentLoop
 
-    tenant_id: str | None = None
-    user_id: str | None = None
-    platform: str | None = None
+    tenant_id: str = ""
+    user_id: str = ""
+    platform: str = ""
+    sub_id: str = ""
+    user_token: str = ""
 
     def build_headers(self) -> Headers:
         headers = Headers()

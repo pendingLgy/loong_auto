@@ -37,9 +37,9 @@ class UserTokenMiddleware:
             await self.app(scope, receive, send)
             return
 
-        user_token = request.headers.get("x-user-token", "").strip()
-        if not user_token:
-            await self._reject(request, "用户身份错误")(scope, receive, send)
+        sub_id = request.headers.get("x-sub-id", "").strip()
+        if not sub_id:
+            await self._reject(request, "缺少请求头 x-sub-id")(scope, receive, send)
             return
 
         token = request.headers.get("authorization", "").strip()
@@ -52,12 +52,17 @@ class UserTokenMiddleware:
             await self._reject(request, "缺少请求头 x-tenant-id")(scope, receive, send)
             return
 
-        request.state.user_token = user_token
-        request.state.tenant_id = tenant_id
         user_id = request.headers.get("x-user-id", "").strip()
+        if not user_id:
+            await self._reject(request, "缺少请求头 x-user-id")(scope, receive, send)
+            return
+
+        request.state.tenant_id = tenant_id
+        request.state.user_id = user_id
+        request.state.sub_id = sub_id
+        request.state.token = token
+
         platform = request.headers.get("x-platform", "").strip()
-        if user_id:
-            request.state.user_id = user_id
         if platform:
             request.state.platform = platform
 

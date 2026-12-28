@@ -1,6 +1,7 @@
 """在工作区内按文件名模式搜索文件。"""
 import os
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -9,9 +10,12 @@ from loong_local.tools.security import PathPermission
 
 
 class SearchFilesParameters(BaseToolParameters):
-    pattern: str = Field(min_length=1, description="文件名匹配模式，如 *.py 或 sub/*.txt")
-    path: str = Field(default=".", min_length=1, description="搜索起始目录，必须是工作区内目录，返回绝对路径。")
-    max_results: int = Field(default=100, gt=0, le=1000, description="最多返回的匹配数")
+    pattern: str = Field(min_length=1,
+                         description="Filename matching pattern, e.g., *.py or sub/*.txt")
+    path: str = Field(default=".", min_length=1,
+                      description="Search starting directory; must be a directory within the workspace and returns absolute paths.")
+    max_results: int = Field(default=100, gt=0, le=1000,
+                             description="Maximum number of matching results to return")
 
 
 class FileMatch(BaseModel):
@@ -28,18 +32,27 @@ class SearchFilesResult(BaseModel):
 
 class SearchFilesTool(ABSTool[SearchFilesParameters, SearchFilesResult]):
     tool_name = "search_files"
-    description = "按文件名模式搜索工作区内的文件，不跟随符号链接"
     request_model = SearchFilesParameters
     summary_fields = ("pattern", "path")
 
     def path_arguments(self, request: SearchFilesParameters) -> dict[str, PathArgument]:
         return {"path": PathArgument(request.path, PathPermission.READ)}
 
+    @classmethod
+    def description(cls, provider: str | None = None) -> str:
+        """按模型厂商（provider）返回工具描述；子类必须实现。"""
+        return "Search files within the workspace by filename pattern without following symlinks."
+
+    @classmethod
+    def build_parameters_schema(cls, provider: str | None = None) -> dict[str, Any]:
+        """按模型厂商（provider）生成参数 JSON Schema；默认走 request_model，可由子类覆写。"""
+        return cls.request_model.model_json_schema()
+
     async def execute(self, context: ToolContext,
                       request: SearchFilesParameters) -> SearchFilesResult:
         root = context.path("path")
         if not root.is_dir():
-            raise ToolExecutionError(f"目标不是目录：{root}")
+            raise ToolExecutionError(f"Target is not a directory: {root}")
 
         root_abs = root.resolve()
         matches: list[FileMatch] = []
@@ -58,7 +71,7 @@ class SearchFilesTool(ABSTool[SearchFilesParameters, SearchFilesResult]):
                     if not relative.match(request.pattern):
                         continue
                 except ValueError as exc:
-                    raise ToolExecutionError(f"非法的匹配模式：{request.pattern}") from exc
+                    raise ToolExecutionError(f"Invalid matching pattern: {request.pattern}") from exc
 
                 if len(matches) >= request.max_results:
                     truncated = True

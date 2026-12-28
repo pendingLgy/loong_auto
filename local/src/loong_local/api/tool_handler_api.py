@@ -39,15 +39,16 @@ async def resume_tool_endpoint(
 ):
     session_context: SessionContext = request.state.session_context
     agent_loop: AgentLoop = session_context.agent_loop
-    user_token = request.state.user_token
+
+    user_token = session_context.user_token
 
     session_config:SessionConfigModel | None = await session_config_service.get(session_id,
-                                                      user_token=request.state.user_token)
+                                                      user_token=user_token)
     if session_config is None:
         return Response.fail(request, msg="Workspace not exist")
 
     pending_task = await pending_tool_task_service.get_task(session_id=session_id, tool_id=tool_id,
-                                                            user_token=request.state.user_token)
+                                                            user_token=user_token)
     if not pending_task:
         # 客户端可能在 tool_calling 帧到达后立即审批，此时后台任务可能尚未落库；
         # 返回 404 让客户端按统一重试逻辑等待，而不是把“任务不存在”当成成功。
@@ -61,7 +62,7 @@ async def resume_tool_endpoint(
             tool_id,
             approval_status=ToolApprovalStatus.REJECTED,
             run_status=ToolRunStatus.SUCCESS,
-            user_token=request.state.user_token,
+            user_token=user_token,
             result=content,
         )
 
@@ -93,7 +94,7 @@ async def resume_tool_endpoint(
             tool_id,
             approval_status=ToolApprovalStatus.APPROVED,
             run_status=ToolRunStatus.RUNNING,
-            user_token=request.state.user_token,
+            user_token=user_token,
             result=None,
         )
 
@@ -121,7 +122,7 @@ async def resume_tool_endpoint(
             session_id,
             tool_id,
             run_status=ToolRunStatus.FAILED,
-            user_token=request.state.user_token,
+            user_token=user_token,
             result="Run tool failed",
         )
         return Response.ok(request, _tool_message(
@@ -150,10 +151,14 @@ async def list_tool_results(
     pending_tool_task_service: PendingToolTaskService = Depends(Provide["PendingToolTaskService"]),
 ):
     """查询父消息下已保存的工具执行结果，供工具 Loop 回传云端。"""
+
+    session_context: SessionContext = request.state.session_context
+    user_token = session_context.user_token
+
     results = await pending_tool_task_service.list_results(
         session_id,
         parent_message_id=parent_message_id,
-        user_token=request.state.user_token,
+        user_token=user_token,
     )
 
     data = [

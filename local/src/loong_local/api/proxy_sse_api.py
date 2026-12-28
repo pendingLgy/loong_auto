@@ -21,20 +21,21 @@ async def subscribe(
     request: Request,
 ):
     session_context: SessionContext = request.state.session_context
-    user_token = request.state.user_token
+    user_token =session_context.user_token
+    sub_id =session_context.sub_id
 
     client_id = session_context.client_id
 
     agent_loop: AgentLoop = session_context.agent_loop
 
     await agent_loop.start_sub(SubLoopConfig(
-        sub_id=user_token,
+        sub_id=sub_id,
         user_token=user_token,
         headers=session_context.build_headers(),
         pause_on_approval=True
     ))
 
-    downstream = agent_loop.bridge.subscribe_downstream(user_token)
+    downstream = agent_loop.bridge.subscribe_downstream(sub_id)
 
     async def generate_proxy_stream():
         try:
@@ -57,7 +58,7 @@ async def subscribe(
 
                 yield event.to_sse()
         finally:
-            await agent_loop.stop_sub(user_token)
+            await agent_loop.stop_sub(sub_id)
 
     return StreamingResponse(
         generate_proxy_stream(),
