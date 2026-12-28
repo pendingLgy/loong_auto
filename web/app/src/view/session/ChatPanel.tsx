@@ -42,36 +42,72 @@ function MeasuredRow(props: {
   children: any;
 }) {
   let elRef: HTMLDivElement | undefined;
+  let observer: ResizeObserver | undefined;
+  let lastHeight = 0;
 
-  const remeasure = () => {
-    measuredHeightCache.delete(props.rowKey);
+  const measureNow = (invalidateCache: boolean) => {
+    if (invalidateCache) {
+      measuredHeightCache.delete(props.rowKey);
+    }
     if (!elRef) return;
+
+    // 折叠/重测前先解除 min-height 锁定，允许高度收缩
+    if (invalidateCache) {
+      elRef.style.minHeight = "";
+    }
+
     props.measureElement(elRef);
+
     requestAnimationFrame(() => {
-      if (elRef && elRef.offsetHeight > 0) {
-        measuredHeightCache.set(props.rowKey, elRef.offsetHeight);
+      if (!elRef) return;
+      const h = elRef.offsetHeight;
+      if (h > 0) {
+        lastHeight = h;
+        measuredHeightCache.set(props.rowKey, h);
+        elRef.style.minHeight = `${h}px`;
       }
     });
   };
 
-  props.onRegisterRemeasure?.(props.rowKey, remeasure);
+  props.onRegisterRemeasure?.(props.rowKey, () => {
+    measureNow(true);
+    // 再补一帧，防止内部折叠/展开布局滞后
+    requestAnimationFrame(() => {
+      if (!elRef) return;
+      elRef.style.minHeight = "";
+      props.measureElement(elRef);
+      const h = elRef.offsetHeight;
+      if (h > 0 && h !== lastHeight) {
+        lastHeight = h;
+        measuredHeightCache.set(props.rowKey, h);
+        elRef.style.minHeight = `${h}px`;
+      }
+    });
+  });
+
+  onCleanup(() => {
+    observer?.disconnect();
+    observer = undefined;
+  });
 
   return (
     <div
       data-index={props.index}
-      style={{
-        "min-height": measuredHeightCache.has(props.rowKey)
-          ? `${measuredHeightCache.get(props.rowKey)}px`
-          : undefined,
-      }}
       ref={(el) => {
         elRef = el;
-        props.measureElement(el);
-        requestAnimationFrame(() => {
-          if (elRef && elRef.offsetHeight > 0) {
-            measuredHeightCache.set(props.rowKey, elRef.offsetHeight);
+        observer?.disconnect();
+        observer = new ResizeObserver((entries) => {
+          const entry = entries[0];
+          if (!entry || !elRef) return;
+          const nextHeight = Math.round(entry.contentRect.height);
+          if (nextHeight > 0 && nextHeight !== lastHeight) {
+            lastHeight = nextHeight;
+            measuredHeightCache.set(props.rowKey, nextHeight);
+            props.measureElement(elRef);
           }
         });
+        observer.observe(el);
+        measureNow(false);
       }}
     >
       {props.children}
