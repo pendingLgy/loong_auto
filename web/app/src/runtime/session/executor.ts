@@ -630,6 +630,42 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     saveMessages(sessionId)
   }
 
+  const appendErrorMessage = (payload: LoopEvent) => {
+    if (!Array.isArray(payload.messages)) return;
+    if (!payload.session_id) return;
+
+    const type = payload.last_message_event;
+    const sessionId = payload.session_id;
+    const message: LoopChatMessage = payload.messages[0]
+
+    const list = getMessages(sessionId);
+
+    if (message.parent_message_id) {
+      const parent_msg = list.find((item) => item.id === message.parent_message_id);
+      if (!parent_msg) {
+        console.error("Not find parent message.", {
+          message_id: message.id,
+          payload,
+        });
+        return;
+      }
+      parent_msg.content = parent_msg.content + message.content
+      parent_msg.stop_flag = true
+    } else {
+      const existing = list.find((item) => item.message_id === message.id);
+      if (!existing) {
+        console.error("Not find message.", {
+          message_id: message.id,
+          payload,
+        });
+        return;
+      }
+      existing.content = existing.content + message.content
+      existing.stop_flag = true
+    }
+
+    saveMessages(sessionId)
+  }
 
   const handleEvent = (current: Connection, event: SseEvent) => {
     if (connection !== current) return;
@@ -659,7 +695,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       return;
     } else if (type === MessageStatus.ERROR) {
       if (payload.session_id && payload.messages?.length) {
-        appendStopMessage(payload)
+        appendErrorMessage(payload)
         publish_listener(payload.session_id)
       } else {
         const message = payload.messages?.[0]?.content?.trim();
