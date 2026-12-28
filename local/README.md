@@ -136,6 +136,7 @@ uv run --package loong-local python -m pytest local/tests/test_tool_call_api.py 
 ## 相关文档
 
 - [AGENTS.md](AGENTS.md)：local 协作规范；
+- [AGENT_LOOP.md](AGENT_LOOP.md)：Local AgentLoop 架构；
 - [BUILD.md](BUILD.md)：构建与运行；
 - [path_secutiry.md](path_secutiry.md)：路径安全；
 - [云端 SSE 事件流转](../cloud/LLM_SSE_EVENT_FLOW.md)；

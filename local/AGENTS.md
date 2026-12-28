@@ -20,6 +20,7 @@ local/
 │   ├── config/        # GlobalConfig、GatewayConfig、DB 配置
 │   ├── core/          # 容器、请求上下文、日志、锁与异常
 │   ├── db/            # SQLite 访问
+│   ├── loop/          # AgentLoop、Cloud SSE Bridge、工具调度
 │   ├── middleware/    # 请求上下文、会话、访问控制
 │   ├── schema/        # 内部数据模型与表定义
 │   ├── service/       # 审批、待处理工具任务、会话/供应商配置
@@ -28,6 +29,7 @@ local/
 │   └── startup.py     # 启动入口
 ├── tests/             # 真实 HTTP 集成测试
 ├── BUILD.md           # 构建与运行说明
+├── AGENT_LOOP.md      # AgentLoop 架构说明
 └── path_secutiry.md   # 路径安全说明
 ```
 

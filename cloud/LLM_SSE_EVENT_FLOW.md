@@ -108,8 +108,9 @@ Local 侧提交入口：
 
 ```text
 POST /api/cloud/session/{session_id}/message
-  -> AgentLoop.submit(...)
-       -> 确保 worker 运行
+  -> AgentLoop.submit(config, model_config)
+       -> 确保 sub_id 对应的 worker 运行
+       -> 保存本轮模型配置，供后续自动回传工具结果使用
        -> CloudSSEBridge.ensure_connected(sub_id, headers)
        -> POST /api/events/chat/{sub_id}/messages/{session_id}
 ```
