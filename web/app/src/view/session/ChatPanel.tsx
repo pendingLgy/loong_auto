@@ -11,7 +11,7 @@ import {
 } from "solid-js";
 
 import {MessageResponse, MessageRoles, MessageStatus, WorkspaceResponse} from "@loong/web-api";
-import { type ChatPermission, type ChatTool, ChatUserMessage} from "@loong/ui";
+import {type ChatPermission, type ChatTool, ChatUserMessage} from "@loong/ui";
 
 import {useLayoutContext} from "../../context/LayoutContext";
 import {useServerContext} from "../../context/ServerContext";
@@ -34,14 +34,27 @@ import {useChatContext} from "../../context/ChatContext";
 
 const measuredHeightCache = new Map<string, number>();
 
-
 function MeasuredRow(props: {
   rowKey: string;
   index: number;
   measureElement: (el: HTMLElement) => void;
+  onRegisterRemeasure?: (rowKey: string, fn: () => void) => void;
   children: any;
 }) {
   let elRef: HTMLDivElement | undefined;
+
+  const remeasure = () => {
+    measuredHeightCache.delete(props.rowKey);
+    if (!elRef) return;
+    props.measureElement(elRef);
+    requestAnimationFrame(() => {
+      if (elRef && elRef.offsetHeight > 0) {
+        measuredHeightCache.set(props.rowKey, elRef.offsetHeight);
+      }
+    });
+  };
+
+  props.onRegisterRemeasure?.(props.rowKey, remeasure);
 
   return (
     <div
@@ -94,13 +107,18 @@ export function ChatPanel(props: ChatPanelProps) {
   const [historyLoading, setHistoryLoading] = createSignal(false);
   const [sseMsgCount, setSseMsgCount] = createSignal(0);
   const [waitingSse, setWaitingSse] = createSignal(false);
-  const [retry,setRetry] = createSignal<string>()
+  const [retry, setRetry] = createSignal<string>();
 
   const {loginUser} = useLoginContext();
 
   let scrollRef: HTMLDivElement | undefined;
   let bottomRafId: number | undefined;
   let loadMoreAllowed = false;
+  const rowRemeasureMap = new Map<string, () => void>();
+
+  const registerRowRemeasure = (rowKey: string, fn: () => void) => {
+    rowRemeasureMap.set(rowKey, fn);
+  };
 
   const permissionFromMode = (mode: string): ChatPermission =>
     mode === "full" ? "full" : mode === "workspace_write" ? "edit" : "read";
@@ -145,8 +163,8 @@ export function ChatPanel(props: ChatPanelProps) {
     sessionId: () => props.conversationId,
     workspaceId: () => workspace().id,
     sessionTitle: () => {
-      const exist = messages().find((message) => message && message.role === "user")
-      return exist && exist.content ? exist.content.slice(0, 10) : "New chat"
+      const exist = messages().find((message) => message && message.role === "user");
+      return exist && exist.content ? exist.content.slice(0, 10) : "New chat";
     }
   });
 
@@ -190,6 +208,13 @@ export function ChatPanel(props: ChatPanelProps) {
     scrollRef.scrollTop = Math.max(0, scrollRef.scrollHeight - scrollRef.clientHeight);
   };
 
+  const cancelScheduledFollowBottom = () => {
+    if (bottomRafId !== undefined) {
+      cancelAnimationFrame(bottomRafId);
+      bottomRafId = undefined;
+    }
+  };
+
   const scheduleFollowBottom = () => {
     if (!followBottom() || !scrollRef) return;
     if (bottomRafId !== undefined) return;
@@ -203,7 +228,7 @@ export function ChatPanel(props: ChatPanelProps) {
     });
   };
 
-  const canRetryMessage = (msg:LocalChatMessage):boolean => {
+  const canRetryMessage = (msg: LocalChatMessage): boolean => {
     return Boolean(
       permission() &&
       provider() !== "" &&
@@ -212,11 +237,11 @@ export function ChatPanel(props: ChatPanelProps) {
       retry() === msg.id &&
       msg.stop_flag !== true
     );
-  }
+  };
 
   const retrySubmitMessage = async (msg: LocalChatMessage) => {
     try {
-      sessionChatExecutor.start()
+      sessionChatExecutor.start();
       await toolExecutionLoop.retry(
         msg,
         provider(),
@@ -245,15 +270,15 @@ export function ChatPanel(props: ChatPanelProps) {
       });
 
       // new chat
-      if((messageResponse.total ?? 0) < 1){
-        sessionChatExecutor.start()
-        syncMessages()
+      if ((messageResponse.total ?? 0) < 1) {
+        sessionChatExecutor.start();
+        syncMessages();
         setHistoryLoading(false);
-        return
+        return;
       } else {
         // not new chat, clean cache
         if (page == 1) {
-          sessionChatExecutor.remove_session(targetSessionId)
+          sessionChatExecutor.remove_session(targetSessionId);
         }
       }
 
@@ -267,7 +292,7 @@ export function ChatPanel(props: ChatPanelProps) {
       }
       const serverMessagesRaw = [...rawServerMessages.values()].map(fromServerMessage);
 
-      const processed = ([...messages(),...serverMessagesRaw])
+      const processed = ([...messages(), ...serverMessagesRaw])
         .sort((left, right) =>
           messageTime(left.created) - messageTime(right.created));
 
@@ -276,17 +301,15 @@ export function ChatPanel(props: ChatPanelProps) {
       }
       setMessages(processed);
 
-      if (page == 1 && (messageResponse.total ?? 0) > 0){
+      if (page == 1 && (messageResponse.total ?? 0) > 0) {
+        sessionChatExecutor.initLastPageMessages(targetSessionId, serverMessagesRaw);
 
-        sessionChatExecutor.initLastPageMessages(targetSessionId,serverMessagesRaw)
-
-        const last_msg = processed[processed.length -1]
-        if (last_msg.role == MessageRoles.USER){
-          setWaitingSse(true)
-        }
-        else if(last_msg.role == MessageRoles.ASSISTANT){
-          if(last_msg.status == MessageStatus.TOOL_CALLING){
-            setRetry(last_msg.id ?? "")
+        const last_msg = processed[processed.length - 1];
+        if (last_msg.role == MessageRoles.USER) {
+          setWaitingSse(true);
+        } else if (last_msg.role == MessageRoles.ASSISTANT) {
+          if (last_msg.status == MessageStatus.TOOL_CALLING) {
+            setRetry(last_msg.id ?? "");
           }
         }
       }
@@ -317,7 +340,7 @@ export function ChatPanel(props: ChatPanelProps) {
   };
 
   const rows = createMemo<LocalChatMessage[]>(() => {
-    return messages()
+    return messages();
   });
 
   const [virtual, onScroll, helpers] = createVirtualList({
@@ -341,6 +364,7 @@ export function ChatPanel(props: ChatPanelProps) {
 
     const nextList = [...old];
     const newMsgMap = new Map<string | number, LocalChatMessage>();
+    let hasNewUserMessage = false;
 
     for (let i = 0; i < incomingMsgs.length; i++) {
       const inc = incomingMsgs[i];
@@ -364,6 +388,10 @@ export function ChatPanel(props: ChatPanelProps) {
         continue;
       }
 
+      if (inc.role === MessageRoles.USER) {
+        hasNewUserMessage = true;
+      }
+
       const newMsg = newMsgMap.get(inc.message_id);
       newMsgMap.set(
         inc.message_id,
@@ -373,19 +401,23 @@ export function ChatPanel(props: ChatPanelProps) {
 
     nextList.push(...newMsgMap.values());
 
-    const processed = nextList.sort((left, right) =>messageTime(left.created) - messageTime(right.created));
+    const processed = nextList.sort(
+      (left, right) => messageTime(left.created) - messageTime(right.created),
+    );
 
-    const lastProcessedMsg = processed.at(-1)
+    const lastProcessedMsg = processed.at(-1);
     if (lastProcessedMsg && lastProcessedMsg.role != MessageRoles.USER) {
       if (lastProcessedMsg.stop_flag === true) {
-        setWaitingSse(false)
+        setWaitingSse(false);
       }
     } else {
-      setWaitingSse(true)
+      setWaitingSse(true);
     }
 
-    // 发送新消息或收到新消息流时恢复底部跟随
-    setFollowBottom(true);
+    // 仅在用户发出新消息时恢复底部跟随；流式增量与工具更新期间保留用户上滚状态
+    if (hasNewUserMessage) {
+      setFollowBottom(true);
+    }
 
     if (import.meta.env.VITE_DEBUG === "true") {
       console.log(processed);
@@ -397,14 +429,16 @@ export function ChatPanel(props: ChatPanelProps) {
 
   const do_subscribe = () => {
     sessionChatExecutor.subscribe(props.conversationId, syncMessages);
-  }
+  };
 
   const handleUserScrollInterrupt = () => {
     loadMoreAllowed = true;
     if (!scrollRef) return;
-    const distanceToBottom = scrollRef.scrollHeight - scrollRef.clientHeight - scrollRef.scrollTop;
+    const distanceToBottom =
+      scrollRef.scrollHeight - scrollRef.clientHeight - scrollRef.scrollTop;
     if (distanceToBottom > 16) {
       setFollowBottom(false);
+      cancelScheduledFollowBottom();
     }
   };
 
@@ -433,31 +467,31 @@ export function ChatPanel(props: ChatPanelProps) {
   };
 
   createEffect(
-    () => ({
-      len: rows().length,
-      ready: loading(),
-      follow: followBottom(),
-    }),
-    (next) => {
-      if (next.len > 0 && next.ready && next.follow) {
+    () => [rows().length, loading(), followBottom()] as const,
+    ([len, ready, follow]) => {
+      if (len > 0 && ready && follow) {
         scheduleFollowBottom();
       }
     }
   );
 
   createEffect(
-    () => ({
-      count: sseMsgCount(),
-      follow: followBottom(),
-    }),
-    (next) => {
-      if (next.count > 0 && next.follow) {
+    () => [sseMsgCount(), followBottom()] as const,
+    ([count, follow]) => {
+      if (count > 0 && follow) {
         scheduleFollowBottom();
       }
     }
   );
 
   onSettled(() => {
+    cancelScheduledFollowBottom();
+    measuredHeightCache.clear();
+    rowRemeasureMap.clear();
+    setMessages([]);
+    setPageNum(0);
+    setHasMore(false);
+    setRetry(undefined);
     setSessionId(props.conversationId);
     setLoading(false);
     setFollowBottom(true);
@@ -479,10 +513,8 @@ export function ChatPanel(props: ChatPanelProps) {
 
   onCleanup(() => {
     loadMoreAllowed = false;
-    if (bottomRafId !== undefined) {
-      cancelAnimationFrame(bottomRafId);
-      bottomRafId = undefined;
-    }
+    cancelScheduledFollowBottom();
+    rowRemeasureMap.clear();
   });
 
   return (
@@ -533,6 +565,7 @@ export function ChatPanel(props: ChatPanelProps) {
                       rowKey={rowKey()}
                       index={rowIndex()}
                       measureElement={helpers.measureElement}
+                      onRegisterRemeasure={registerRowRemeasure}
                     >
                       <Switch>
                         <Match when={current().role === MessageRoles.USER}>
@@ -554,6 +587,9 @@ export function ChatPanel(props: ChatPanelProps) {
                             onApproveTool={(tool) => approveTool(tool, true)}
                             onRejectTool={(tool) => approveTool(tool, false)}
                             onFileOpen={openChatFile}
+                            onLayoutChange={() => {
+                              rowRemeasureMap.get(rowKey())?.();
+                            }}
                             onRetry={
                               canRetryMessage(current())
                                 ? () => {
@@ -569,15 +605,13 @@ export function ChatPanel(props: ChatPanelProps) {
                 }}
               </For>
               <Show when={waitingSse()}>
-                <div
-                  class="flex justify-start px-1 py-1"
-                >
+                <div class="flex justify-start px-1 py-1">
                   <div
                     role="status"
                     aria-label="正在生成"
                     class="grid h-8 w-8 place-items-center text-indigo-500"
                   >
-                    <ThreeDotsLoadingIcon class="h-6 w-6"/>
+                    <ThreeDotsLoadingIcon class="h-6 w-6" />
                   </div>
                 </div>
               </Show>

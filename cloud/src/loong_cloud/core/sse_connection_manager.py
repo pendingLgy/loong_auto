@@ -1,6 +1,5 @@
 import asyncio
 from collections.abc import Awaitable, Callable
-from contextlib import suppress
 from dataclasses import dataclass, field
 
 import anyio
@@ -18,7 +17,6 @@ HEARTBEAT_INTERVAL_SECONDS = 5
 HEARTBEAT_SEND_TIMEOUT_SECONDS = 5
 HEARTBEAT_MAX_FAILURES = 5
 HEARTBEAT_BACKOFF_SECONDS = 1
-HEARTBEAT_SAVE_DRAIN_TIMEOUT_SECONDS = 10
 DEFAULT_SESSION_QUEUE_MAXSIZE = 128
 
 SAVE_TRIGGER_EVENTS: frozenset[str] = frozenset(
@@ -142,6 +140,9 @@ def _parse_sse_event_and_data(frame: str) -> tuple[str | None, str | None]:
     data_str = "\n".join(data_lines) if data_lines else None
     return event_name, data_str
 
+SAVE_TRIGGER_EVENT_MARKERS: tuple[bytes, ...] = tuple(
+    f"event: {name}".encode("ascii") for name in SAVE_TRIGGER_EVENTS
+)
 
 class HeartbeatStreamingResponse(StreamingResponse):
     """在实际 ASGI 发送阶段检查心跳失败，并确保连接资源释放。"""
@@ -158,37 +159,35 @@ class HeartbeatStreamingResponse(StreamingResponse):
         self.on_close = on_close
         self.client_id = client_id
         self.on_stop = on_stop
-        self.save_queue: asyncio.Queue[LoopEvent | None] = asyncio.Queue()
-        self.save_task: asyncio.Task[None] | None = None
 
-    async def _save_worker(self) -> None:
-        """串行保存结束消息，避免与 SSE 发送和心跳互相等待。"""
-        while True:
-            event = await self.save_queue.get()
-            try:
-                if event is None:
-                    return
-                await self.on_stop(event)
-            except Exception as e:
-                log_exception(e, f"SSE on_stop 后台任务失败，client_id={self.client_id}")
-            finally:
-                self.save_queue.task_done()
-
-    def _enqueue_save_if_needed(self, raw_body: bytes) -> None:
-        """解析关键生命周期事件并异步入队落盘，不阻塞主发送链路。"""
+    async def _save_if_needed(self, raw_body: bytes) -> None:
+        """按需解析关键生命周期事件并同步串行落盘，尽量避免无关帧解码与重复反序列化。"""
         if not raw_body:
             return
+        # 快路径：心跳/注释/普通增量帧直接跳过，不走 decode 与行解析
+        if not any(marker in raw_body for marker in SAVE_TRIGGER_EVENT_MARKERS):
+            return
+
         frame = raw_body.decode(self.charset, errors="replace")
         event_name, data_str = _parse_sse_event_and_data(frame)
-        if event_name in SAVE_TRIGGER_EVENTS and data_str:
-            try:
-                loop_event = LoopEvent.model_validate_json(data_str)
-                self.save_queue.put_nowait(loop_event)
-            except Exception as e:
-                log_exception(
-                    e,
-                    f"SSE 生命周期事件解析失败，client_id={self.client_id}, event={event_name}",
-                )
+        if event_name not in SAVE_TRIGGER_EVENTS or not data_str:
+            return
+
+        try:
+            # 若 LoopEvent 构造开销较大且下游仅读少量字段，可改用 json.loads + 轻量包装；
+            # 若下游强依赖 LoopEvent 契约，则仅在此命中分支做一次 model_validate_json。
+            loop_event = LoopEvent.model_validate_json(data_str)
+        except Exception as e:
+            log_exception(
+                e,
+                f"SSE 生命周期事件解析失败，client_id={self.client_id}, event={event_name}",
+            )
+            return
+
+        try:
+            await self.on_stop(loop_event)
+        except Exception as e:
+            log_exception(e, f"SSE on_stop 保存失败，client_id={self.client_id}, event={event_name}")
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         disconnected = asyncio.Event()
@@ -206,8 +205,8 @@ class HeartbeatStreamingResponse(StreamingResponse):
                 await send(message)
                 return
 
-            # 每个队列元素是一帧 SSE；保存操作在发送重试循环外只执行一次。
-            self._enqueue_save_if_needed(message.get("body", b""))
+            # 每帧按到达顺序同步保存一次（放在重试循环外，避免重试重复落盘）。
+            await self._save_if_needed(message.get("body", b""))
 
             for attempt in range(1, HEARTBEAT_MAX_FAILURES + 1):
                 try:
@@ -232,7 +231,6 @@ class HeartbeatStreamingResponse(StreamingResponse):
                     await asyncio.sleep(delay)
 
         watcher = asyncio.create_task(watch_disconnect(), name=f"sse-watch:{self.client_id}")
-        self.save_task = asyncio.create_task(self._save_worker(), name=f"sse-done-messages:{self.client_id}")
         stream_task = asyncio.create_task(self.stream_response(send_with_retry), name=f"sse-stream:{self.client_id}")
 
         try:
@@ -253,27 +251,9 @@ class HeartbeatStreamingResponse(StreamingResponse):
                     await asyncio.gather(watcher, stream_task, return_exceptions=True)
                 finally:
                     try:
-                        # 保存队列不随 SSE 断连取消；等待时间受限，避免保存卡住时永不释放连接。
-                        if self.save_task is not None:
-                            self.save_queue.put_nowait(None)
-                            try:
-                                await asyncio.wait_for(
-                                    self.save_task,
-                                    timeout=HEARTBEAT_SAVE_DRAIN_TIMEOUT_SECONDS,
-                                )
-                            except asyncio.TimeoutError:
-                                logger.warning(
-                                    "SSE 保存任务超时，取消剩余保存，client_id={}",
-                                    self.client_id,
-                                )
-                                self.save_task.cancel()
-                                with suppress(asyncio.CancelledError):
-                                    await self.save_task
+                        await self.on_close()
                     finally:
-                        try:
-                            await self.on_close()
-                        finally:
-                            await self.body_iterator.aclose()
+                        await self.body_iterator.aclose()
 
         if self.background is not None:
             await self.background()

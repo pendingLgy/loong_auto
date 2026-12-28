@@ -20,13 +20,13 @@ interface StreamingAssistantMessageProps {
   onFileOpen?: (path: string) => void;
   onRetry?: () => undefined | void | Promise<void>;
   onTick?: () => void;
+  onLayoutChange?: () => void;
 }
 
 const shownLengthCache = new Map<string, number>();
 
 /** 按 SSE 增量逐字显示助手消息。 */
 export function StreamingAssistantMessage(props: StreamingAssistantMessageProps) {
-
   const initialLength = props.streaming
     ? Math.min(shownLengthCache.get(props.messageKey) ?? 0, props.content.length)
     : props.content.length;
@@ -120,18 +120,22 @@ export function StreamingAssistantMessage(props: StreamingAssistantMessageProps)
     : undefined;
 
   const thinkingMessages = () =>
-    props.thinkingMessages?.filter(m => m.content && m.content.length > 0)?.map((message) => ({
-      id: String(message.id ?? message.message_id ?? ""),
-      content: message.content,
-      created: message.created,
-    }))
+    props.thinkingMessages
+      ?.filter((m) => m.content && m.content.length > 0)
+      ?.map((message) => ({
+        id: String(message.id ?? message.message_id ?? ""),
+        content: message.content,
+        created: message.created,
+      }));
 
   return (
     <div class="flex w-full min-w-0 flex-col">
       <ChatToolList
+        scopeKey={props.messageKey}
         currentTool={currentTool()}
         tools={tools()}
         thinkingMessages={thinkingMessages()}
+        onLayoutChange={props.onLayoutChange}
       />
       <ChatToolApproval
         tools={tools()}

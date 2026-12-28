@@ -1,4 +1,10 @@
-import {For, Show, createMemo, createSignal, onCleanup} from "solid-js";
+import {
+  For,
+  Show,
+  createMemo,
+  createSignal,
+  onCleanup,
+} from "solid-js";
 
 import {CheckIcon, ChevronRightIcon, CopyIcon} from "../assets/icons";
 import {useUiI18n} from "../i18n";
@@ -26,11 +32,30 @@ export interface ChatThinkingMessage {
 }
 
 export interface ChatToolListProps {
+  scopeKey?: string;
   currentTool?: string;
   tools?: ChatTool[];
   thinkingMessages?: ChatThinkingMessage[];
   toolContentMaxHeightClass?: string;
   toolResultMaxHeightClass?: string;
+  defaultBlockOpen?: boolean;
+  onLayoutChange?: () => void;
+}
+
+// 按 scopeKey（如 conversationId / messageKey）分桶持久化展开状态，避免虚拟列表重算或复用丢失
+const expandedToolBuckets = new Map<string, Set<string>>();
+const expandedThinkingBuckets = new Map<string, Set<string>>();
+const blockOpenBuckets = new Map<string, boolean>();
+
+const DEFAULT_SCOPE = "__default__";
+
+function getBucket(map: Map<string, Set<string>>, scope: string): Set<string> {
+  let bucket = map.get(scope);
+  if (!bucket) {
+    bucket = new Set<string>();
+    map.set(scope, bucket);
+  }
+  return bucket;
 }
 
 function SummaryArrow(props: {class: string}) {
@@ -41,14 +66,24 @@ function SummaryArrow(props: {class: string}) {
   );
 }
 
+function syncDetailsOpen(el: HTMLDetailsElement | undefined, desired: boolean) {
+  if (!el) return;
+  if (el.open !== desired) {
+    el.open = desired;
+  }
+}
+
 function ToolItem(props: {
   tool: ChatTool;
   maxHeightClass: string;
   resultMaxHeightClass: string;
+  open: boolean;
+  onToggle: (open: boolean) => void;
 }) {
   const {t} = useUiI18n();
   const [copied, setCopied] = createSignal(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
+
   onCleanup(() => {
     if (timer) clearTimeout(timer);
   });
@@ -89,7 +124,17 @@ function ToolItem(props: {
     }[callStatus()]);
 
   return (
-    <details class="group/tool-item">
+    <details
+      ref={(el) => syncDetailsOpen(el, props.open)}
+      class="group/tool-item"
+      prop:open={props.open}
+      onToggle={(e) => {
+        const nextOpen = (e.currentTarget as HTMLDetailsElement).open;
+        if (nextOpen !== props.open) {
+          props.onToggle(nextOpen);
+        }
+      }}
+    >
       <summary class="flex cursor-pointer list-none select-none items-center gap-2 px-2 py-1.5 text-[12px] text-slate-600 outline-none transition focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-300 [&::-webkit-details-marker]:hidden">
         <span class={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass()}`} aria-hidden="true" />
         <span class="min-w-0 truncate">{props.tool.description || props.tool.name}</span>
@@ -123,7 +168,6 @@ function ToolItem(props: {
           </div>
         </div>
       </Show>
-
     </details>
   );
 }
@@ -138,11 +182,15 @@ function createdTime(value: number | string | null | undefined): number {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-function ThinkingItem(props: {message: ChatThinkingMessage}) {
+function ThinkingItem(props: {
+  message: ChatThinkingMessage;
+  open: boolean;
+  onToggle: (open: boolean) => void;
+}) {
   const {t} = useUiI18n();
-
   const [copied, setCopied] = createSignal(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
+
   onCleanup(() => {
     if (timer) clearTimeout(timer);
   });
@@ -155,7 +203,17 @@ function ThinkingItem(props: {message: ChatThinkingMessage}) {
   };
 
   return (
-    <details class="group/thinking-item">
+    <details
+      ref={(el) => syncDetailsOpen(el, props.open)}
+      class="group/thinking-item"
+      prop:open={props.open}
+      onToggle={(e) => {
+        const nextOpen = (e.currentTarget as HTMLDetailsElement).open;
+        if (nextOpen !== props.open) {
+          props.onToggle(nextOpen);
+        }
+      }}
+    >
       <summary class="flex cursor-pointer list-none select-none items-center gap-2 px-2 py-1.5 text-[12px] text-slate-500 outline-none transition focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-400 [&::-webkit-details-marker]:hidden">
         <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden="true" />
         <span class="min-w-0 truncate">{t("chat.thinking", "思考过程")}</span>
@@ -186,6 +244,52 @@ function ThinkingItem(props: {message: ChatThinkingMessage}) {
 /** 工具执行列表：工具状态、内容、结果与审批操作。 */
 export function ChatToolList(props: ChatToolListProps) {
   const {t} = useUiI18n();
+  const [tick, setTick] = createSignal(0);
+
+  const scope = () => props.scopeKey || DEFAULT_SCOPE;
+
+  const notifyLayoutChange = () => {
+    requestAnimationFrame(() => {
+      props.onLayoutChange?.();
+    });
+  };
+
+  const isBlockOpen = () => {
+    tick();
+    return blockOpenBuckets.get(scope()) ?? props.defaultBlockOpen ?? false;
+  };
+
+  const setBlockOpen = (open: boolean) => {
+    blockOpenBuckets.set(scope(), open);
+    setTick((n) => n + 1);
+    notifyLayoutChange();
+  };
+
+  const isToolOpen = (toolId: string) => {
+    tick();
+    return getBucket(expandedToolBuckets, scope()).has(toolId);
+  };
+
+  const setToolOpen = (toolId: string, open: boolean) => {
+    const bucket = getBucket(expandedToolBuckets, scope());
+    if (open) bucket.add(toolId);
+    else bucket.delete(toolId);
+    setTick((n) => n + 1);
+    notifyLayoutChange();
+  };
+
+  const isThinkingOpen = (messageId: string) => {
+    tick();
+    return getBucket(expandedThinkingBuckets, scope()).has(messageId);
+  };
+
+  const setThinkingOpen = (messageId: string, open: boolean) => {
+    const bucket = getBucket(expandedThinkingBuckets, scope());
+    if (open) bucket.add(messageId);
+    else bucket.delete(messageId);
+    setTick((n) => n + 1);
+    notifyLayoutChange();
+  };
 
   const entries = createMemo(() => {
     const tools = (props.tools ?? []).map((tool) => ({
@@ -209,7 +313,17 @@ export function ChatToolList(props: ChatToolListProps) {
       || (props.tools?.length ?? 0) > 0
       || (props.thinkingMessages?.length ?? 0) > 0
     }>
-      <details class="group/tool-block w-full min-w-0 open:border-b open:border-slate-200 dark:open:border-slate-700">
+      <details
+        ref={(el) => syncDetailsOpen(el, isBlockOpen())}
+        prop:open={isBlockOpen()}
+        onToggle={(e) => {
+          const nextOpen = (e.currentTarget as HTMLDetailsElement).open;
+          if (nextOpen !== isBlockOpen()) {
+            setBlockOpen(nextOpen);
+          }
+        }}
+        class="group/tool-block w-full min-w-0 open:border-b open:border-slate-200 dark:open:border-slate-700"
+      >
         <summary class="flex cursor-pointer list-none select-none items-center gap-2 px-0 py-1.5 text-[12px] text-slate-500 outline-none transition focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-400 [&::-webkit-details-marker]:hidden">
           <span>{t("chat.executingTool", "处理过程")}</span>
           <Show when={props.currentTool}>
@@ -229,11 +343,19 @@ export function ChatToolList(props: ChatToolListProps) {
                 ? (
                   <ToolItem
                     tool={entry.tool}
+                    open={isToolOpen(entry.tool.id)}
+                    onToggle={(open) => setToolOpen(entry.tool.id, open)}
                     maxHeightClass={props.toolContentMaxHeightClass ?? "max-h-[20vh]"}
                     resultMaxHeightClass={props.toolResultMaxHeightClass ?? "max-h-[20vh]"}
                   />
                 )
-                : <ThinkingItem message={entry.message} />}
+                : (
+                  <ThinkingItem
+                    message={entry.message}
+                    open={isThinkingOpen(entry.message.id)}
+                    onToggle={(open) => setThinkingOpen(entry.message.id, open)}
+                  />
+                )}
             </For>
           </div>
         </Show>
