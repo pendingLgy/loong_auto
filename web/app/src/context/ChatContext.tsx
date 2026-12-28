@@ -44,12 +44,14 @@ const chatCtx = createSimpleContext<ChatContextValue>({
         const config = readServerConfig();
         const headers: Record<string, string> = {};
         if (auth?.access_token) headers.Authorization = `Bearer ${auth.access_token}`;
-        if (auth?.user_token) headers["X-User-Token"] = auth.user_token;
+        if (auth?.sub_id) headers["X-Sub-Id"] = auth.sub_id;
         if (auth?.user) {
           headers["X-Tenant-Id"] = auth.user.tenant_id;
           headers["X-User-Id"] = auth.user.id;
         }
         if (config?.security_token) headers["X-Security-Token"] = config.security_token;
+
+        headers["X-Platform"] = "web";
         return headers;
       },
     });

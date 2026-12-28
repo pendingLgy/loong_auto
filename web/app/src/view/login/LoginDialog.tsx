@@ -1,14 +1,14 @@
-import {createSignal, ParentProps, Show} from "solid-js";
+import {type Accessor, createSignal, ParentProps, Show} from "solid-js";
 import {Dialog} from "@kobalte/core/dialog";
 
 import {useLocaleContext} from "../../context/LocaleContext";
 import {useServerContext} from "../../context/ServerContext";
-import {type LoginResponse} from "@loong/web-api";
+import {type LoginResponse,UserInfoResponse} from "@loong/web-api";
 import {AuthSession} from "../../store/auth";
 import {useLoginContext} from "../../context/LoginContext";
 import {toErrorMessage} from "../../runtime/http/http-client";
+import {createRandomEntropy, sha256PureJs} from "../../utils/message-digest";
 
-type LoginSessionInput = Omit<AuthSession, "user_token">;
 
 interface LoginFieldErrors {
   username?: string;
@@ -17,33 +17,61 @@ interface LoginFieldErrors {
   name?: string;
 }
 
+async function hashUserToken(user: UserInfoResponse): Promise<string> {
+  const payload = `${user.id}:${user.username}`;
+  const data = new TextEncoder().encode(payload);
+  const subtle = globalThis.crypto?.subtle;
 
-function toSession(response: LoginResponse): LoginSessionInput {
-  const data = response as unknown as Record<string, unknown>;
-  const rawUser = (data.user ?? data.user_info) as Record<string, unknown> | undefined;
+  if (subtle && typeof subtle.digest === "function") {
+    const digest = await subtle.digest("SHA-256", data);
+    return Array.from(new Uint8Array(digest))
+      .map((byte) => byte.toString(16).padStart(2, "0"))
+      .join("");
+  }
+
+  return sha256PureJs(data);
+}
+
+async function hashSubID(user: UserInfoResponse): Promise<string> {
+  const [r1, r2, r3] = createRandomEntropy(3);
+  const payload = `${user.id}:${user.username}:${r1}:${r2}:${r3}`;
+  const data = new TextEncoder().encode(payload);
+  const subtle = globalThis.crypto?.subtle;
+
+  if (subtle && typeof subtle.digest === "function") {
+    const digest = await subtle.digest("SHA-256", data);
+    return Array.from(new Uint8Array(digest))
+      .map((byte) => byte.toString(16).padStart(2, "0"))
+      .join("");
+  }
+
+  return sha256PureJs(data);
+}
+
+async function toSession(response: LoginResponse): Promise<AuthSession> {
+  const data = response as LoginResponse;
+  const rawUser = data.user_info;
   const accessToken = data.access_token;
   const refreshToken = data.refresh_token;
   if (typeof accessToken !== "string" || !accessToken
     || typeof refreshToken !== "string" || !refreshToken) {
     throw new Error("登录响应缺少令牌");
   }
+
+  const subId = await hashSubID(rawUser);
+
   return {
     access_token: accessToken,
     refresh_token: refreshToken,
-    token_type: typeof data.tokenType === "string"
-      ? data.tokenType
-      : typeof data.token_type === "string" ? data.token_type : "bearer",
-    expires_in: typeof data.expiresIn === "number"
-      ? data.expiresIn
-      : typeof data.expires_in === "number" ? data.expires_in : 0,
+    sub_id: subId,
+    token_type: data.token_type,
+    expires_in: data.expires_in ?? 0,
     user: {
-      id: typeof rawUser?.id === "string" ? rawUser.id : String(rawUser?.id ?? ""),
-      tenant_id: typeof rawUser?.tenantId === "string"
-        ? rawUser.tenantId
-        : typeof rawUser?.tenant_id === "string" ? rawUser.tenant_id : "",
-      username: typeof rawUser?.username === "string" ? rawUser.username : "",
-      name: typeof rawUser?.name === "string" ? rawUser.name : null,
-      role: typeof rawUser?.role === "string" ? rawUser.role : null,
+      id: String(rawUser?.id ?? ""),
+      tenant_id: rawUser.tenant_id ?? "",
+      username: rawUser.username ?? "",
+      name: rawUser.name ?? null,
+      role: rawUser.role ?? null,
     },
   };
 }
@@ -62,7 +90,7 @@ export function ShowLoginDialog(props: ParentProps) {
 }
 
 export interface LoginDialogProps {
-  onComplete: (session: LoginSessionInput) => Promise<void>;
+  onComplete: (session: AuthSession) => Promise<void>;
 }
 
 /** 未登录时的登录 / 注册弹窗。 */
@@ -154,7 +182,7 @@ export function LoginDialog(props:LoginDialogProps) {
           platform: "web",
         }
       });
-      await props.onComplete(toSession(response));
+      await props.onComplete(await toSession(response));
       return true;
     } catch (reason) {
       setLocalError(toErrorMessage(reason))

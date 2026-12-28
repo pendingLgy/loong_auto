@@ -6,7 +6,7 @@ export interface AuthSession {
   token_type: string;
   expires_in: number;
   user: UserInfoResponse;
-  user_token: string;
+  sub_id: string;
 }
 
 const STORAGE_KEY = "loong.web.auth";
@@ -23,8 +23,8 @@ export function readAuthSession(): AuthSession | null {
       || typeof parsed.refresh_token !== "string"
       || typeof parsed.user !== "object"
       || parsed.user === null
-      || typeof parsed.user_token !== "string"
-      || !parsed.user_token
+      || typeof parsed.sub_id !== "string"
+      || !parsed.sub_id
     ) {
       return null;
     }
@@ -34,7 +34,7 @@ export function readAuthSession(): AuthSession | null {
       token_type: typeof parsed.token_type === "string" ? parsed.token_type : "bearer",
       expires_in: typeof parsed.expires_in === "number" ? parsed.expires_in : 0,
       user: parsed.user as UserInfoResponse,
-      user_token: parsed.user_token,
+      sub_id: parsed.sub_id,
     };
   } catch {
     return null;

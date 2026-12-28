@@ -8,21 +8,6 @@ import {clearSessionConfig} from "../store/session-config";
 import {EVENT_NAMES, appEvents} from "../event-bus";
 import {createRandomEntropy, sha256PureJs} from "../utils/message-digest";
 
-async function hashUserToken(user: AuthSession["user"]): Promise<string> {
-  const [r1, r2, r3] = createRandomEntropy(3);
-  const payload = `${user.id}:${user.username}:${r1}:${r2}:${r3}`;
-  const data = new TextEncoder().encode(payload);
-  const subtle = globalThis.crypto?.subtle;
-
-  if (subtle && typeof subtle.digest === "function") {
-    const digest = await subtle.digest("SHA-256", data);
-    return Array.from(new Uint8Array(digest))
-      .map((byte) => byte.toString(16).padStart(2, "0"))
-      .join("");
-  }
-
-  return sha256PureJs(data);
-}
 
 export interface LoginContextValue {
   ready: Accessor<boolean>;
@@ -30,7 +15,7 @@ export interface LoginContextValue {
   loginUser: Accessor<AuthSession["user"] | null>;
   loginAuthenticated: Accessor<boolean>;
   clearSessionFunc: () => void;
-  completeLoginFunc: (session: Omit<AuthSession, "user_token">) => Promise<void>;
+  completeLoginFunc: (session: AuthSession) => Promise<void>;
   loginSessionExpired: () => void;
 }
 
@@ -41,9 +26,7 @@ const loginCtx = createSimpleContext<LoginContextValue>({
     const [loginSession, setLoginSession] = createSignal<AuthSession | null>(readAuthSession());
     const [ready, setReady] = createSignal(false);
 
-    const completeLoginFunc = async (next: Omit<AuthSession, "user_token">) => {
-      const userToken = await hashUserToken(next.user);
-      const session = {...next, user_token: userToken};
+    const completeLoginFunc = async (session: AuthSession) => {
       setLoginSession(session);
       saveAuthSession(session);
     };

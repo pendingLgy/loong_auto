@@ -36,7 +36,7 @@ export interface LoginResponse {
   refresh_token: string;
   token_type: string;
   expires_in: number;
-  user: UserInfoResponse;
+  user_info: UserInfoResponse;
 }
 
 /** 云端原始登录响应字段。 */

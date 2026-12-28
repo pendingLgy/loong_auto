@@ -91,8 +91,8 @@ const serverCtx = createSimpleContext<ServerContextValue>({
         if (authSession?.access_token) {
           authHeader.set("Authorization", `Bearer ${authSession.access_token}`);
         }
-        if (authSession?.user_token) {
-          authHeader.set("X-User-Token", authSession.user_token);
+        if (authSession?.sub_id) {
+          authHeader.set("X-Sub-Id", authSession.sub_id);
         }
         if (authSession?.user) {
           authHeader.set("X-Tenant-Id", authSession.user.tenant_id);
@@ -109,6 +109,7 @@ const serverCtx = createSimpleContext<ServerContextValue>({
           authHeader.set("Accept-Language", currentLocale);
         }
 
+        authHeader.set("X-Platform", "web");
         return authHeader;
       },
       refreshToken: async () => {
