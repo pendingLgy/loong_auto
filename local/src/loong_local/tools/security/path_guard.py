@@ -61,9 +61,9 @@ class WorkspacePolicy:
     """连接级放行策略，由客户端在建立连接时声明。
 
     三种模式：
-    - ``read_only``：只允许读，写/删/执行一律拒绝；
-    - ``workspace_write``：工作区内允许读/写/删/执行，但高危操作需要人工确认；
-    - ``full``：工作区内完全权限，不再逐次要求人工确认。
+- ``read_only``：只允许读，写/删/执行一律拒绝；
+- ``workspace_write``：工作区内允许读/写/删/执行，但高危操作需要人工确认；
+- ``full``：工作区内完全权限，不再逐次要求人工确认。
 
     无论哪种模式，路径仍然必须位于工作区内：工作区边界不随权限放宽。
     """
@@ -117,7 +117,7 @@ class PathGuard:
     def __init__(
             self,
             *,
-            allow_absolute_path: bool = False,
+            allow_absolute_path: bool = True,
             allow_path_traversal: bool = False,
             allow_symlink: bool = False,
             follow_symlink: bool = False,
@@ -130,7 +130,7 @@ class PathGuard:
     # ------------------------------------------------------------------ 规范化
     def normalize_path(self, raw: PathLike, *, base: PathLike | None = None,
                        workspaces: Sequence[PathLike] = ()) -> Path:
-        """解析路径并消解 ``..`` 与符号链接；不检查归属与权限。"""
+        """解析路径并消解 ``..`` 与符号链接；允许绝对路径，后续由 check_workspace 校验归属。"""
         if not isinstance(raw, (str, Path)) or not str(raw).strip():
             raise PathSecurityError("路径不能为空", action=PathSecurityAction.INVALID_PATH)
 
@@ -148,9 +148,8 @@ class PathGuard:
         windows_path = PureWindowsPath(text)
         is_absolute = (windows_path.is_absolute() or bool(windows_path.drive)
                        or Path(text).is_absolute())
-        # Windows 下 Path("/etc/passwd") 不算绝对路径，但它仍是外部绝对路径，必须拦截。
         foreign_absolute = os.name == "nt" and text.startswith("/")
-        if foreign_absolute or (is_absolute and not self.allow_absolute_path):
+        if not self.allow_absolute_path and (is_absolute or foreign_absolute):
             raise PathSecurityError("不允许使用绝对路径", action=PathSecurityAction.ABSOLUTE_PATH,
                                     raw_path=text)
 
@@ -159,7 +158,10 @@ class PathGuard:
                                     raw_path=text)
 
         candidate = Path(text)
-        if not candidate.is_absolute():
+        if foreign_absolute and workspaces:
+            anchor = Path(workspaces[0]).resolve(strict=False).anchor
+            candidate = Path(f"{anchor}{text.lstrip('/')}")
+        elif not candidate.is_absolute():
             candidate = self._base(base, workspaces) / candidate
 
         try:
@@ -185,9 +187,10 @@ class PathGuard:
     # -------------------------------------------------------------- 工作区边界
     @staticmethod
     def check_workspace(path: Path, workspaces: Sequence[PathLike]) -> Path:
+        resolved_path = path.resolve(strict=False)
         for workspace in workspaces:
-            root = Path(workspace)
-            if path == root or path.is_relative_to(root):
+            root = Path(workspace).resolve(strict=False)
+            if resolved_path == root or resolved_path.is_relative_to(root):
                 return root
         raise PathSecurityError(f"路径越权访问：{path}", action=PathSecurityAction.OUTSIDE_WORKSPACE)
 
@@ -199,12 +202,12 @@ class PathGuard:
     def check_symlink(self, raw_path: str, path: Path,
                       workspaces: Sequence[PathLike]) -> None:
         if self.allow_symlink and self.follow_symlink:
-            # 允许跟随，但 resolve 已经保证目标仍在工作区内。
             return
 
-        root = self.check_workspace(path, workspaces)
+        resolved_path = path.resolve(strict=False)
+        root = self.check_workspace(resolved_path, workspaces)
         current = root
-        for part in path.relative_to(root).parts:
+        for part in resolved_path.relative_to(root).parts:
             current = current / part
             if current.is_symlink():
                 raise PathSecurityError(f"不允许通过符号链接访问：{current}",
@@ -293,7 +296,7 @@ class PathGuard:
                   policy: WorkspacePolicy, base: PathLike | None,
                   permission: PathPermission | None, tool_name: str,
                   declared_permission: PathPermission) -> Path:
-        roots = tuple(Path(workspace) for workspace in workspaces)
+        roots = tuple(Path(workspace).resolve(strict=False) for workspace in workspaces)
         raw_text = str(raw) if isinstance(raw, (str, Path)) else ""
         if not roots:
             raise PathSecurityError("未配置工作区", action=PathSecurityAction.INVALID_PATH)

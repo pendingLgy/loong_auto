@@ -347,7 +347,7 @@ web/app/src/runtime/session/sse.ts
 web/app/src/runtime/session/storage.ts
 web/app/src/runtime/session/types.ts
 web/app/src/runtime/session/sse-message-util.ts
-web/app/src/runtime/session/tool-execution-loop.ts
+web/app/src/runtime/session/tool.ts
 web/app/src/view/session/ChatPanel.tsx
 web/app/src/view/session/ComposePromptEdit.tsx
 ```

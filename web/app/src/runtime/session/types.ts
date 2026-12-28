@@ -24,7 +24,6 @@ export interface LocalChatMessage {
   tool_call_messages?: LocalChatMessage[] | null;
   remote_tool_calls?: ToolCall[] | null;
   tool_call_id?: string | null;
-  tool_call_status?: string | null;
   approval_status?: string | null;
   run_status?: string | null;
   tool_tasks?: ToolTask[] | null;
@@ -77,7 +76,6 @@ export interface LoopChatMessage {
   content?: string;
   tool_calls?: ToolCall[];
   tool_call_id?: string;
-  tool_call_status?: string | null;
   approval_status?: string | null;
   run_status?: string | null;
 }

@@ -90,7 +90,7 @@ web/
 - `sse.ts`：SSE 连接与事件解析。
 - `storage.ts`：消息、队列等本地持久化。
 - `sse-message-util.ts`：父子消息合并、工具字段归一化与 `executed` 标记。
-- `tool-execution-loop.ts`：自动/人工工具执行、结果查询与云端续跑。
+- `tool.ts`：自动/人工工具执行、结果查询与云端续跑。
 - `types.ts`：会话、消息、事件和执行器类型。
 
 规则：

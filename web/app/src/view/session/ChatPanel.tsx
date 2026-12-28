@@ -153,12 +153,10 @@ export function ChatPanel(props: ChatPanelProps) {
   });
 
   const approveTool = async (
-    message: LocalChatMessage,
     tool: ChatTool,
     approved: boolean,
   ) => {
-
-    await toolExecutionLoop.resolve(message, tool.id, approved, provider(), model(), thinkingLevel());
+    await toolExecutionLoop.tool_approval(tool.id, approved, provider(), model(), thinkingLevel());
   };
 
   const loadSelectedOption = async (targetSessionId: string) => {
@@ -220,6 +218,7 @@ export function ChatPanel(props: ChatPanelProps) {
 
   const retrySubmitMessage = async (msg: LocalChatMessage) => {
     try {
+      sessionChatExecutor.start()
       await toolExecutionLoop.retry(
         msg,
         provider(),
@@ -230,7 +229,6 @@ export function ChatPanel(props: ChatPanelProps) {
       console.error("Retry submit message failed:", {messageId: msg.id, err});
     }
   };
-
 
   const loadingHistoryList = async (targetSessionId: string, page = 1) => {
     if (historyLoading()) return;
@@ -354,6 +352,7 @@ export function ChatPanel(props: ChatPanelProps) {
       if (
         status == MessageStatus.CONNECTED ||
         status == MessageStatus.HEARTBEAT ||
+        status == MessageStatus.DONE ||
         status == MessageStatus.ALL_MESSAGES
       ) {
         continue;
@@ -394,17 +393,11 @@ export function ChatPanel(props: ChatPanelProps) {
       console.log(processed);
     }
 
-    if (permissionReady()) {
-      if (lastProcessedMsg && lastProcessedMsg.role === MessageRoles.ASSISTANT && lastProcessedMsg.status === MessageStatus.TOOL_CALLED) {
-        void toolExecutionLoop.autoExecute(lastProcessedMsg, sessionId(), provider(), model(), thinkingLevel());
-      }
-    }
-
     setMessages(processed);
     setSseMsgCount((c) => c + 1);
   };
 
-  const unsubscribe = () => {
+  const do_subscribe = () => {
     sessionChatExecutor.subscribe(props.conversationId, syncMessages);
   }
 
@@ -476,7 +469,7 @@ export function ChatPanel(props: ChatPanelProps) {
     ])
       .then(() => {
         setLoading(true);
-        unsubscribe();
+        do_subscribe();
         requestAnimationFrame(() => {
           scrollToBottomImmediate();
         });
@@ -492,7 +485,6 @@ export function ChatPanel(props: ChatPanelProps) {
       cancelAnimationFrame(bottomRafId);
       bottomRafId = undefined;
     }
-    unsubscribe();
   });
 
   return (
@@ -561,8 +553,8 @@ export function ChatPanel(props: ChatPanelProps) {
                             toolCalls={current().tool_calls}
                             toolCallMessages={current().tool_call_messages}
                             thinkingMessages={current().thinking_messages}
-                            onApproveTool={(tool) => approveTool(current(), tool, true)}
-                            onRejectTool={(tool) => approveTool(current(), tool, false)}
+                            onApproveTool={(tool) => approveTool(tool, true)}
+                            onRejectTool={(tool) => approveTool(tool, false)}
                             onFileOpen={openChatFile}
                             onRetry={
                               canRetryMessage(current())

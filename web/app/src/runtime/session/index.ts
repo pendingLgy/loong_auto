@@ -20,15 +20,14 @@ export type {
 } from "./executor";
 export {
   createToolExecutionLoop,
-  type ToolExecutionLoop,
+  type ToolExecution,
   type ToolExecutionLoopOptions,
-} from "./tool-execution-loop";
+} from "./tool";
 export {
   assembleMessagesByParent,
   mergeIncrementalMessage,
   mergeToolCallsByKey,
   mergeToolMessageArray,
-  markToolSubmitFlag,
   toLocalToolResult,
   dedupeMessagesById,
   findWaitingExecuteToolCalls,

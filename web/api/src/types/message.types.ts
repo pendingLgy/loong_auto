@@ -116,9 +116,12 @@ export enum MessageStatus {
 
     TOOL_CALLING = "tool_calling",  // return completed tool data
     TOOL_WAITING_APPROVED = "tool_waiting_approved",
+    TOOL_RUNNING = "tool_running",
     TOOL_CALLED = "tool_called",
 
     STOP = "stop", // return usage data
     ALL_MESSAGES = "all_messages",  // return all message, not include usage data
+
     ERROR = "error",
+    DONE = "done",
 }

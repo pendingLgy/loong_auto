@@ -59,18 +59,12 @@ export const toLocalToolResult = (
   tool_call_messages: null,
   remote_tool_calls: null,
   tool_call_id: child.tool_call_id,
-  tool_call_status: child.tool_call_status ?? child.run_status ?? null,
-  approval_status: child.approval_status ?? null,
   run_status: child.run_status ?? null,
+  approval_status: child.approval_status ?? null,
   history: true,
   streaming: false,
 });
 
-export const markToolSubmitFlag = (message: LocalChatMessage) => {
-  if (message.tool_call_messages && message.tool_calls) {
-    message.tool_all_submit_flag = message.tool_call_messages?.length >= message.tool_calls?.length
-  }
-}
 
 export const findWaitingExecuteToolCalls = (toolMsg: LocalChatMessage): ToolCall[] => {
   const resultIds = new Set(
@@ -317,9 +311,7 @@ export const toChatTools = (
 
     const resultMessage = resultMessages.get(String(call.id ?? ""));
     const toolCallStatus: ChatToolCallStatus = resultMessage
-      ? ((resultMessage.tool_call_status as ChatToolCallStatus | undefined)
-        ?? (resultMessage.run_status as ChatToolCallStatus | undefined)
-        ?? "success")
+      ? ((resultMessage.run_status as ChatToolCallStatus | undefined) ?? "success")
       : "pending";
     const approvalStatus: ChatToolStatus | undefined =
       resultMessage?.approval_status as ChatToolStatus | undefined;
@@ -357,7 +349,6 @@ export const fromServerMessage = (message: MessageResponse): LocalChatMessage =>
   tool_call_messages: message.tool_call_messages as unknown as LocalChatMessage[] | null,
   remote_tool_calls: message.remote_tool_calls,
   tool_call_id: message.tool_call_id,
-  tool_call_status: message.run_status ?? null,
   approval_status: message.approval_status ?? null,
   run_status: message.run_status ?? null,
   tool_tasks: message.tool_tasks ?? null,

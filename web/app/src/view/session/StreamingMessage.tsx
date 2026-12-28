@@ -114,7 +114,7 @@ export function StreamingAssistantMessage(props: StreamingAssistantMessageProps)
   const tools = () => toChatTools(props.toolCalls, props.toolCallMessages);
   const currentTool = () => props.status === "tool_calling"
     ? tools()
-      .filter((tool) => (tool.toolCallStatus ?? "pending") === "pending")
+      .filter((tool) => tool.toolCallStatus === "running")
       .map((tool) => tool.description || tool.name)
       .join("、")
     : undefined;

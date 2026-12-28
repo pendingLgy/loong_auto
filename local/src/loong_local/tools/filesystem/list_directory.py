@@ -1,4 +1,5 @@
 """列出工作区内目录内容。"""
+from pathlib import Path
 from pydantic import BaseModel, Field
 
 from loong_local.tools.base_tool import ABSTool, BaseToolParameters, PathArgument, ToolContext, ToolExecutionError
@@ -6,12 +7,17 @@ from loong_local.tools.security import PathPermission
 
 
 class ListDirectoryParameters(BaseToolParameters):
-    path: str = Field(default=".", min_length=1, description="工作区内的目录路径,对于文件必须返回文件的绝对路径。")
+    path: str = Field(
+        default=".",
+        min_length=1,
+        description="工作区内的目录路径（返回目录及条目的绝对路径）。",
+    )
     max_entries: int = Field(default=200, gt=0, le=2000, description="最多返回的条目数")
 
 
 class DirectoryEntry(BaseModel):
     name: str
+    path: str
     type: str
     size: int | None = None
 
@@ -30,11 +36,20 @@ class ListDirectoryTool(ABSTool[ListDirectoryParameters, ListDirectoryResult]):
     def path_arguments(self, request: ListDirectoryParameters) -> dict[str, PathArgument]:
         return {"path": PathArgument(request.path, PathPermission.READ)}
 
+    @staticmethod
+    def _entry_abs_path(target_abs: Path, child: Path) -> str:
+        # 不跟随符号链接：保留链接自身在目录中的绝对路径
+        if child.is_symlink():
+            return str(target_abs / child.name)
+        return str(child.resolve())
+
     async def execute(self, context: ToolContext,
                       request: ListDirectoryParameters) -> ListDirectoryResult:
         target = context.path("path")
         if not target.is_dir():
             raise ToolExecutionError(f"目标不是目录：{target}")
+
+        target_abs = target.resolve()
 
         try:
             children = sorted(target.iterdir(), key=lambda item: (item.is_symlink(), item.name))
@@ -43,14 +58,21 @@ class ListDirectoryTool(ABSTool[ListDirectoryParameters, ListDirectoryResult]):
 
         entries: list[DirectoryEntry] = []
         for child in children[:request.max_entries]:
+            entry_path = self._entry_abs_path(target_abs, child)
             if child.is_symlink():
-                entries.append(DirectoryEntry(name=child.name, type="symlink"))
+                entries.append(DirectoryEntry(name=child.name, path=entry_path, type="symlink"))
             elif child.is_dir():
-                entries.append(DirectoryEntry(name=child.name, type="dir"))
+                entries.append(DirectoryEntry(name=child.name, path=entry_path, type="dir"))
             elif child.is_file():
-                entries.append(DirectoryEntry(name=child.name, type="file",
-                                              size=child.lstat().st_size))
+                entries.append(
+                    DirectoryEntry(
+                        name=child.name,
+                        path=entry_path,
+                        type="file",
+                        size=child.lstat().st_size,
+                    )
+                )
             else:
-                entries.append(DirectoryEntry(name=child.name, type="other"))
+                entries.append(DirectoryEntry(name=child.name, path=entry_path, type="other"))
 
-        return ListDirectoryResult(path=context.display_path(target), entries=entries)
+        return ListDirectoryResult(path=str(target_abs), entries=entries)

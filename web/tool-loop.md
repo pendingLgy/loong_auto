@@ -5,7 +5,7 @@
 相关文件：
 
 - `web/app/src/view/session/ChatPanel.tsx`：消费 SSE 消息，触发自动执行和人工审批。
-- `web/app/src/runtime/session/tool-execution-loop.ts`：工具执行、结果查询与云端提交。
+- `app/src/runtime/session/tool.ts`：工具执行、结果查询与云端提交。
 - `web/app/src/runtime/session/executor.ts`：保存工具调用和工具结果。
 - `web/app/src/runtime/session/sse-message-util.ts`：父子消息合并、工具字段与 `executed` 标记。
 - `web/app/src/view/session/StreamingMessage.tsx`：工具调用消息渲染。

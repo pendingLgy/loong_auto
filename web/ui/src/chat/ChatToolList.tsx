@@ -61,24 +61,32 @@ function ToolItem(props: {
   };
 
   const callStatus = () => props.tool.toolCallStatus ?? "pending";
-  const statusDotClass = () => ({
-    pending: "bg-slate-400",
-    running: "bg-indigo-500 animate-pulse",
-    success: "bg-emerald-500",
-    failed: "bg-red-500",
-  }[callStatus()]);
-  const statusLabel = () => ({
-    pending: t("chat.toolPending", "未执行"),
-    running: t("chat.running", "运行中"),
-    success: t("chat.toolSuccess", "已完成"),
-    failed: t("chat.toolFailed", "执行失败"),
-  }[callStatus()]);
-  const statusTextClass = () => ({
-    pending: "text-slate-400 dark:text-slate-500",
-    running: "text-indigo-600 dark:text-indigo-300",
-    success: "text-emerald-600 dark:text-emerald-400",
-    failed: "text-red-600 dark:text-red-400",
-  }[callStatus()]);
+  const isWaitingApproval = () =>
+    props.tool.status === "pending" && callStatus() === "pending";
+  const statusDotClass = () => isWaitingApproval()
+    ? "bg-amber-500"
+    : ({
+      pending: "bg-slate-400",
+      running: "bg-indigo-500 animate-pulse",
+      success: "bg-emerald-500",
+      failed: "bg-red-500",
+    }[callStatus()]);
+  const statusLabel = () => isWaitingApproval()
+    ? t("chat.pendingApproval", "等待审核")
+    : ({
+      pending: t("chat.toolPending", "未执行"),
+      running: t("chat.running", "运行中"),
+      success: t("chat.toolSuccess", "已完成"),
+      failed: t("chat.toolFailed", "执行失败"),
+    }[callStatus()]);
+  const statusTextClass = () => isWaitingApproval()
+    ? "text-amber-600 dark:text-amber-400"
+    : ({
+      pending: "text-slate-400 dark:text-slate-500",
+      running: "text-indigo-600 dark:text-indigo-300",
+      success: "text-emerald-600 dark:text-emerald-400",
+      failed: "text-red-600 dark:text-red-400",
+    }[callStatus()]);
 
   return (
     <details class="group/tool-item">
