@@ -45,22 +45,9 @@ def build_tool_call_message(
     return messages
 
 def _pick_preferred_tool_message(candidates: list[Message]) -> Message | None:
-    """从同一 tool_call_id 的多条候选 TOOL 消息中挑选最合适的一条：
-    1. 最后一条终态且非失败（成功）
-    2. 最后一条终态失败
-    3. 最后一条（兜底）
-    """
+    """从同一 tool_call_id 的多条候选 TOOL 消息中挑选最合适的一条：默认使用最后一条。"""
     if not candidates:
         return None
-
-    for msg in reversed(candidates):
-        if msg.run_status in _TERMINAL_TOOL_STATUSES and msg.run_status != ToolRunStatus.FAILED:
-            return msg
-
-    for msg in reversed(candidates):
-        if msg.run_status in _TERMINAL_TOOL_STATUSES:
-            return msg
-
     return candidates[-1]
 
 
@@ -74,7 +61,7 @@ def complete_tool_messages(
     1. 每条 TOOL 消息必须能归属到某个前置 ASSISTANT(TOOL_CALLING) 的 tool_calls；
        无归属的孤立/越界 TOOL 消息直接移除。
     2. 对每个 ASSISTANT(TOOL_CALLING)，按其 tool_calls 顺序对齐后续 TOOL 消息：
-       - 重复同 tool_call_id：去重并保留最优终态（优先最后一条成功，否则最后一条失败）；
+       - 重复同 tool_call_id：去重并默认保留最后一条；
        - 缺失或未达终态：补齐失败态 TOOL 消息；
        - 乱序/延迟到达的同 id 结果：统一重排到对应 ASSISTANT 之后，保证数量与顺序严格一致。
 
@@ -84,13 +71,9 @@ def complete_tool_messages(
     if not messages:
         return [], False
 
-    n = len(messages)
-
     # 1. 记录所有 ASSISTANT(TOOL_CALLING) 索引及其有序 tool_call_id 列表
     assistant_indices: list[int] = []
-    # tid -> 最近声明该 tool_call_id 的 ASSISTANT 下标
     tid_to_assistant_idx: dict[str, int] = {}
-    # assistant_idx -> {tid -> [候选 TOOL 消息]}
     candidates_by_assistant: dict[int, dict[str, list[Message]]] = {}
 
     for idx, msg in enumerate(messages):
@@ -127,10 +110,10 @@ def complete_tool_messages(
     # 3. 重建消息流：非 TOOL 消息原位保留；ASSISTANT(TOOL_CALLING) 后紧跟对齐后的 TOOL 序列
     result: list[Message] = []
     changed = orphan_tool_count > 0
+    duplicate_tool_count = 0
 
     for idx, msg in enumerate(messages):
         if msg.role == GlobalMessageRole.TOOL:
-            # 所有合法 TOOL 都会在对应 ASSISTANT 后统一重排输出；孤立 TOOL 已丢弃
             continue
 
         result.append(msg)
@@ -150,17 +133,20 @@ def complete_tool_messages(
             seen_ids.add(tid)
 
             candidates = tid_candidates.get(tid, [])
+            if len(candidates) > 1:
+                duplicate_tool_count += len(candidates) - 1
+                changed = True
+                logger.warning(
+                    "duplicate tool messages detected, use the last one, assistant_msg_id:{}, tool_id:{}, count:{}, kept_msg_id:{}",
+                    msg.id,
+                    tid,
+                    len(candidates),
+                    candidates[-1].id,
+                )
+
             chosen = _pick_preferred_tool_message(candidates)
 
             if chosen is not None and chosen.run_status in _TERMINAL_TOOL_STATUSES:
-                if len(candidates) > 1:
-                    changed = True
-                    logger.warning(
-                        "duplicate tool messages deduplicated, msg_id:{}, tool_id:{}, count:{}",
-                        msg.id,
-                        tid,
-                        len(candidates),
-                    )
                 ordered_tool_msgs.append(chosen)
             else:
                 changed = True
@@ -193,10 +179,17 @@ def complete_tool_messages(
 
     # 4. 检测是否发生顺序调整（例如延迟到达的 TOOL 被重排到了 ASSISTANT 之后）
     if not changed:
-        original_non_orphan = [m for i, m in enumerate(messages) if not (m.role == GlobalMessageRole.TOOL and i not in consumed_tool_indices)]
+        original_non_orphan = [
+            m
+            for i, m in enumerate(messages)
+            if not (m.role == GlobalMessageRole.TOOL and i not in consumed_tool_indices)
+        ]
         if len(result) != len(original_non_orphan) or any(
             a is not b for a, b in zip(result, original_non_orphan)
         ):
             changed = True
+
+    if duplicate_tool_count > 0:
+        logger.info("total duplicate tool messages dropped: {}", duplicate_tool_count)
 
     return result, changed

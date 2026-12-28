@@ -55,6 +55,10 @@ async def resume_tool_endpoint(
         # 返回 404 让客户端按统一重试逻辑等待，而不是把“任务不存在”当成成功。
         return Response.fail(request, code=404, data="Tool not exist")
 
+    approval_status = ToolApprovalStatus.REJECTED
+    run_status = ToolRunStatus.FAILED
+    content = None
+
     # 用户拒绝：标记审核拒绝和任务完成，不执行工具。
     if not decision.approved:
         content = "User rejected the tool"
@@ -67,13 +71,23 @@ async def resume_tool_endpoint(
             result=content,
         )
 
-        return Response.ok(request, _tool_message(
+        approval_status = ToolApprovalStatus.REJECTED
+        run_status = ToolRunStatus.FAILED
+
+    else:
+
+        approval_status = ToolApprovalStatus.APPROVED
+        run_status = ToolRunStatus.RUNNING
+        content = "Tool is running"
+
+        await pending_tool_task_service.update_status(
+            session_id,
             tool_id,
-            pending_task.parent_message_id,
-            ToolRunStatus.SUCCESS,
-            content,
-            approval_status=ToolApprovalStatus.REJECTED,
-        ))
+            approval_status=approval_status,
+            run_status=ToolRunStatus.RUNNING,
+            user_token=user_token,
+            result=None,
+        )
 
     try:
 
@@ -89,15 +103,6 @@ async def resume_tool_endpoint(
             llm.url = provider_config.base_url.strip()
 
         llm.api_key = SecretStr(provider_config.api_key)
-
-        await pending_tool_task_service.update_status(
-            session_id,
-            tool_id,
-            approval_status=ToolApprovalStatus.APPROVED,
-            run_status=ToolRunStatus.RUNNING,
-            user_token=user_token,
-            result=None,
-        )
 
         tenant_id = int(session_context.tenant_id) if session_context.tenant_id else 0
         user_id = int(session_context.user_id) if session_context.user_id else 0
@@ -145,9 +150,9 @@ async def resume_tool_endpoint(
     return Response.ok(request, _tool_message(
         tool_id,
         pending_task.parent_message_id,
-        ToolRunStatus.RUNNING,
-        "Tool is running",
-        approval_status=ToolApprovalStatus.APPROVED,
+        tool_call_status=run_status,
+        content=content,
+        approval_status=approval_status,
     ))
 
 
