@@ -15,13 +15,11 @@ import { type ChatPermission, type ChatTool, ChatUserMessage} from "@loong/ui";
 
 import {useLayoutContext} from "../../context/LayoutContext";
 import {useServerContext} from "../../context/ServerContext";
-import {useSessionContext} from "../../context/SessionContext";
 import {ComposePromptEdit} from "./ComposePromptEdit";
 import {readSessionConfig} from "../../store/session-config";
 import {LocalChatMessage} from "../../runtime/session";
 import {
   createToolExecutionLoop,
-  assembleMessagesByParent,
   messageTime,
   messageDate,
   fromServerMessage,

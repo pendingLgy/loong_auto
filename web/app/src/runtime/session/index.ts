@@ -24,14 +24,10 @@ export {
   type ToolExecutionLoopOptions,
 } from "./tool";
 export {
-  assembleMessagesByParent,
   mergeIncrementalMessage,
   mergeToolCallsByKey,
   mergeToolMessageArray,
   toLocalToolResult,
-  dedupeMessagesById,
-  findWaitingExecuteToolCalls,
-  groupMessagesByParent,
   messageTime,
   messageDate,
   fromServerMessage,

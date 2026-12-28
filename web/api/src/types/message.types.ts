@@ -1,4 +1,5 @@
 /** 消息（cloud `/api/messages`）相关类型。 */
+import {ToolApprovalStatus, ToolRunStatus} from "./common.types";
 
 export type ToolLocation = "local" | "remote";
 
@@ -60,8 +61,8 @@ export interface MessageResponse {
   tool_call_id: string | null;
   thinking_messages?: MessageResponse[] | null;
   stop_flag?: boolean | null;
-  approval_status?: string | null;
-  run_status?: string | null;
+  approval_status?: ToolApprovalStatus | null;
+  run_status?: ToolRunStatus | null;
   tool_tasks?: ToolTask[] | null;
 }
 

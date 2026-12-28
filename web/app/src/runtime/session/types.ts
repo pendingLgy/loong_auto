@@ -1,4 +1,10 @@
-import {AddMessageRequest, ToolCall, ToolTask} from "@loong/web-api";
+import {
+  AddMessageRequest,
+  ToolApprovalStatus,
+  ToolCall,
+  ToolRunStatus,
+  ToolTask
+} from "@loong/web-api";
 
 
 /** 本地聊天消息。 */
@@ -24,8 +30,8 @@ export interface LocalChatMessage {
   tool_call_messages?: LocalChatMessage[] | null;
   remote_tool_calls?: ToolCall[] | null;
   tool_call_id?: string | null;
-  approval_status?: string | null;
-  run_status?: string | null;
+  approval_status?: ToolApprovalStatus | null;
+  run_status?: ToolRunStatus | null;
   tool_tasks?: ToolTask[] | null;
   history: boolean;
   streaming: boolean;
@@ -76,8 +82,8 @@ export interface LoopChatMessage {
   content?: string;
   tool_calls?: ToolCall[];
   tool_call_id?: string;
-  approval_status?: string | null;
-  run_status?: string | null;
+  approval_status?: ToolApprovalStatus | null;
+  run_status?: ToolRunStatus | null;
 }
 
 /** SSE 循环事件。 */

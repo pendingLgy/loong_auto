@@ -1,7 +1,6 @@
-import {AddMessageRequest, MessageRoles, MessageStatus, ToolInfoResponse} from "@loong/web-api";
+import {AddMessageRequest} from "@loong/web-api";
 
 import {LocalChatMessage} from "./types";
-import {findWaitingExecuteToolCalls} from "./sse-message-util";
 import {ChatExecutor, ChatIdentity} from "./executor";
 import {ServerApiClient} from "../http/http-executor";
 

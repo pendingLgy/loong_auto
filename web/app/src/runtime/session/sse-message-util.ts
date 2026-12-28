@@ -24,24 +24,6 @@ export const mergeToolCallsByKey = (
 };
 
 
-/** 按 parent_message_id 分组，返回 parent -> children。 */
-export function groupMessagesByParent(
-  messages: LocalChatMessage[],
-): Map<string, LocalChatMessage[]> {
-  const groups = new Map<string, LocalChatMessage[]>();
-
-  for (const message of messages) {
-    const parentId = message.parent_message_id;
-    if (!parentId) continue;
-
-    const children = groups.get(parentId);
-    if (children) children.push(message);
-    else groups.set(parentId, [message]);
-  }
-
-  return groups;
-}
-
 export const toLocalToolResult = (
   child: LocalChatMessage,
 ): LocalChatMessage => ({
@@ -66,35 +48,6 @@ export const toLocalToolResult = (
 });
 
 
-export const findWaitingExecuteToolCalls = (toolMsg: LocalChatMessage): ToolCall[] => {
-  const resultIds = new Set(
-    (toolMsg.tool_call_messages ?? [])
-      .map((result) => result.tool_call_id)
-      .filter((id): id is string => typeof id === "string"),
-  );
-
-  return (toolMsg.remote_tool_calls ?? []).filter(
-    (tool) => typeof tool.id === "string" && !resultIds.has(tool.id),
-  )
-};
-
-const appendToolResult = (
-  parent: LocalChatMessage,
-  child: LocalChatMessage,
-) => {
-  const result = toLocalToolResult(child);
-  const results = [...(parent.tool_call_messages ?? [])];
-  const index = results.findIndex((item) =>
-    (child.id && String(item.id ?? "") === String(child.id))
-    || (child.tool_call_id
-      && String(item.tool_call_id ?? "") === String(child.tool_call_id)));
-
-  if (index >= 0) results[index] = result;
-  else results.push(result);
-
-  parent.tool_call_messages = results;
-};
-
 export const mergeToolMessageArray = (
   parent: LocalChatMessage[] | null | undefined,
   child: LocalChatMessage[] | null | undefined,
@@ -114,124 +67,6 @@ export const mergeToolMessageArray = (
   return [...merged.values()];
 };
 
-export const dedupeMessagesById = (source: LocalChatMessage[]): LocalChatMessage[] => {
-  const seen = new Map<LocalChatMessage["id"], LocalChatMessage>();
-  for (const msg of source) {
-    if (!seen.has(msg.id)) {
-      seen.set(msg.id, msg);
-    }
-  }
-  return Array.from(seen.values());
-};
-
-/**
- * 双循环构建 Map<parent, childs>，再按父子关系拼接消息。
- */
-/**
- * 双循环构建 Map<parent, childs>，再按父子关系拼接消息。
- */
-export function assembleMessagesByParent(
-  source: LocalChatMessage[],
-): LocalChatMessage[] {
-  const messages = source.map((message) => ({
-    ...message,
-    tool_calls: message.tool_calls ? [...message.tool_calls] : null,
-    remote_tool_calls: message.remote_tool_calls
-      ? [...message.remote_tool_calls]
-      : message.remote_tool_calls,
-    tool_call_messages: message.tool_call_messages
-      ? [...message.tool_call_messages]
-      : message.tool_call_messages,
-  }));
-
-  const parentSet = new Set<LocalChatMessage>();
-  const childrenMaps = new Map<string, LocalChatMessage[]>();
-
-  for (const parent of messages) {
-    const parentId = parent.message_id ?? parent.id;
-    if (!parentId) continue;
-
-    if (!parent.parent_message_id) {
-      parentSet.add(parent);
-    }
-
-    const children: LocalChatMessage[] = [];
-    for (const child of messages) {
-      if (child.parent_message_id === parentId && child !== parent) {
-        children.push(child);
-      }
-    }
-
-    if (children) childrenMaps.set(parentId, children);
-  }
-
-  const mergeChildren = (parent: LocalChatMessage) => {
-    const messageId = parent.message_id ?? parent.id;
-    if (!messageId) return;
-
-    const childs = childrenMaps.get(messageId);
-    if (!childs?.length) return;
-
-    for (const child of childs) {
-      // 先合并更深层的子消息，保证最终 assistant 已带上工具结果/thinking。
-      mergeChildren(child);
-
-      if (child.status === MessageStatus.THINKING_START
-        || child.status === MessageStatus.THINKING_ITEM_START
-        || child.status === MessageStatus.THINKING_ITEM_DELTA
-        || child.status === MessageStatus.THINKING_ITEM_END
-        || child.status === MessageStatus.THINKING_END) {
-        parent.reasoning = [parent.reasoning, child.content]
-          .filter((value): value is string => Boolean(value && value.trim()))
-          .join("\n");
-        const thinkingById = new Map<string, LocalChatMessage>();
-        for (const item of [...(parent.thinking_messages ?? []), child]) {
-          thinkingById.set(
-            String(item.message_id ?? item.id ?? ""),
-            item,
-          );
-        }
-        parent.thinking_messages = [...thinkingById.values()];
-        continue;
-      }
-
-      if (child.role === MessageRoles.TOOL) {
-        appendToolResult(parent, child);
-      }
-      else if (child.role === MessageRoles.ASSISTANT) {
-        if (!child.tool_calls?.length) {
-          if (child.status == MessageStatus.STOP) {
-            parent.stop_messages = [...(parent.stop_messages ?? []), child];
-            parent.stop_flag = true;
-          }
-          if (child.content) parent.content = child.content;
-          if (child.reasoning) parent.reasoning = child.reasoning;
-          if (child.thinking_messages?.length) {
-            parent.thinking_messages = [...(parent.thinking_messages ?? []), ...child.thinking_messages];
-          }
-        } else {
-          parent.tool_calls = mergeToolCallsByKey(parent.tool_calls, child.tool_calls);
-          parent.remote_tool_calls = mergeToolCallsByKey(parent.remote_tool_calls, child.remote_tool_calls);
-          parent.tool_call_messages = mergeToolMessageArray(parent.tool_call_messages, child.tool_call_messages);
-          if (child.reasoning) parent.reasoning = child.reasoning;
-          if (child.thinking_messages?.length) {
-            parent.thinking_messages = [...(parent.thinking_messages ?? []), ...child.thinking_messages];
-          }
-        }
-      }
-    }
-  };
-
-  const consumed = new Set<LocalChatMessage>();
-  parentSet.forEach((parent) => {
-    mergeChildren(parent);
-    consumed.add(parent);
-  });
-
-  return [...consumed].map((message) => {
-    return message;
-  });
-}
 
 const mergeListByKey = <T,>(
   current: T[] | null | undefined,

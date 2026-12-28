@@ -3,7 +3,6 @@ import {
   MessageRoles,
   MessageStatus,
   ToolCall,
-  ToolInfoResponse
 } from "@loong/web-api";
 import {createSseEventConnection, type SseEvent, type SseEventConnection} from "./sse";
 import {type ChatStorage, createChatStorage} from "./storage";
