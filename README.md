@@ -17,11 +17,11 @@ Loong Auto 采用 Monorepo 组织云端服务、本地网关与用户界面。�
 
 | 模块 | 当前情况 |
 | --- | --- |
-| 云端 API | 认证、用户、会话、工作区、供应商配置、消息与事件接口 |
+| 云端 API | 认证、用户、会话、工作区、供应商配置、消息树、工具状态与事件接口 |
 | 认证与配置 | JWT、密码哈希、认证白名单、环境变量及 YAML 配置 |
 | 基础设施 | 异步数据库、SQLite 缓存、依赖注入、请求上下文日志 |
-| 本地网关 | HTTP / SSE 代理、工具审批、本地工具执行、SQLite 状态存储 |
-| 工具 Loop | Web 端自动/人工审批、结果保存、父子消息合并、云端续跑 |
+| 本地网关 | HTTP / SSE 代理、Cloud SSE Bridge、AgentLoop、工具审批、本地工具执行、SQLite 状态存储 |
+| 工具 Loop | Local AgentLoop/ToolRunner 调度、非危险工具自动执行、危险工具人工审批、结果回传与云端续跑 |
 | Web | SolidJS 2 界面、登录、会话列表、SSE 聊天、thinking/工具执行、右侧插件面板、工作区目录与文件浏览 |
 | TUI / Electron | 工程骨架，持续建设中 |
 | LLM 与任务编排 | OpenAI Responses、DeepSeek reasoning、Claude Messages 适配器；thinking 与工具调用链路持续完善 |
@@ -44,19 +44,22 @@ TUI / Web / Electron
       +--> 用户认证 / 数据库 / 缓存
 ```
 
-Web 端还负责组织工具执行 Loop：
+本地网关与 Web 端协同完成工具执行 Loop：
 
 ```text
-Cloud SSE tool_calling
-  -> Web 保存工具调用
-  -> 自动执行 / 人工审批
-  -> 本地网关执行工具
-  -> 保存执行结果
-  -> 全部工具完成
-  -> 提交云端续跑
+Cloud SSE tool_calling (remote_tool_calls)
+  -> Local AgentLoop 按 sub_id 接收事件
+  -> 持久化 pending_tool_tasks
+  -> ToolRunner 准入判断
+       ├─ 非危险/已批准 -> TOOL_RUNNING -> 本地执行 -> TOOL_CALLED
+       └─ 危险且非全托管 -> TOOL_WAITING_APPROVED -> 用户审批 -> TOOL_RUNNING -> TOOL_CALLED
+  -> Web 接收工具状态，全部工具完成/拒绝后回传云端
+  -> Cloud 续跑下一轮模型 -> stop / all_messages / done
 ```
 
 所有用户端业务请求经过本地网关访问云端。云端不直接操作用户工作区，本地保留工具执行的最终授权权力。通信采用 HTTP / HTTPS 与 SSE。
+
+Cloud SSE 连接按 `client_id` 复用，事件携带 `sub_id`，Local Bridge 按 `sub_id` 隔离上下游订阅；`session_id` 用于会话级消息和工具任务关联。
 
 ## Web 插件与右侧栏
 
@@ -86,14 +89,17 @@ Web 右侧栏默认显示插件面板，不自动打开目录或文件。当前�
 SSE 流使用 `LoopEvent.last_message_event` 表示事件类型，包含：
 
 ```text
+connected / heartbeat
 start
 message.start / message.delta / message.end
 thinking.start / thinking.item.* / thinking.end
-tool_calling / tool_called
-stop / all_messages / error
+tool_calling
+tool_waiting_approved / tool_running / tool_called
+stop / all_messages / done
+error
 ```
 
-详见 [LLM SSE 事件状态流转](cloud/LLM_SSE_EVENT_FLOW.md)。
+`tool_waiting_approved`、`tool_running`、`tool_called` 由 Local Loop 在工具调度过程中产生并推送；工具结果后续由客户端提交给 Cloud 继续对话。事件协议与完整状态流转详见 [LLM SSE 事件状态流转](cloud/LLM_SSE_EVENT_FLOW.md)。
 
 ## 技术栈
 
@@ -199,7 +205,13 @@ npm run serve:app
 uv run --package loong-cloud python -m pytest cloud/tests -v
 ```
 
-本地网关部分测试仍依赖旧消息契约，需要先完成迁移；真实云端、本地网关和工具联调需要启动服务并配置测试环境。
+本地网关测试可运行：
+
+```powershell
+uv run --package loong-local python -m pytest local/tests -v
+```
+
+部分集成测试需要先启动 Cloud 与 Local 服务，并在测试环境中配置令牌、供应商密钥等参数。
 
 模型 API 集成测试位于：
 
@@ -233,7 +245,7 @@ LOONG_TOKEN_CONFIG__REFRESH_TTL=604800
 ```text
 loong_auto/
 ├── cloud/          # Python 云端服务
-├── local/          # Python 本地网关与工具
+├── local/          # Python 本地网关、Loop、工具执行与审批
 ├── web/            # SolidJS Web 界面
 │   ├── app/        # @loong/web
 │   ├── api/        # @loong/web-api
