@@ -299,11 +299,9 @@ async def retry_message(
             api_key=llm.api_key,
         )
         tools = body.tools
-        messages = await message_store.load_history_message(session_id=session_id,
-                                                            tenant_id=body.tenant_id,
-                                                            user_id=body.user_id,
-                                                            workspace_id=body.workspace_id,
-                                                            provider=llm.provider)
+
+        messages = await message_store.add_message(body)
+
         if messages is None:
             channel.session_busy[session_id] = False
             return Response.fail(request, msg="Not Messages")

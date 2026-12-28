@@ -28,7 +28,7 @@ async def subscribe(
 
     agent_loop: AgentLoop = session_context.agent_loop
 
-    await agent_loop.start_sub(SubLoopConfig(
+    await agent_loop.start_sub(config=SubLoopConfig(
         sub_id=sub_id,
         user_token=user_token,
         headers=session_context.build_headers(),

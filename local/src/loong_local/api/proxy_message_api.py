@@ -7,11 +7,10 @@ from fastapi import APIRouter, Depends, Path, Query, Request
 from loguru import logger
 from pydantic import SecretStr
 from sqlalchemy import select
-from starlette import status
-from starlette.exceptions import HTTPException
 
-from loong_contracts.agent.models import ToolDefinition
+from loong_contracts.agent.models import Message
 from loong_contracts.common.llm_message_constant import GlobalMessageRole, GlobalMessageStatus
+from loong_contracts.common.tool_constant import ToolApprovalStatus, ToolRunStatus
 from loong_contracts.request.message import AddMessageRequest, LLMParamRequest
 from loong_contracts.response import BaseResponse
 from loong_contracts.response.base import BasePageResponse
@@ -24,7 +23,9 @@ from loong_local.core.context import SessionContext
 from loong_local.core.exceptions import CloudHttpError
 from loong_local.loop.agent_loop import SubLoopConfig, SubLoopState, SubLoopModelConfig
 from loong_local.loop.brige import CloudSSEConnectionError
+from loong_local.loop.tool.tool_runner import ToolExecutionResult
 from loong_local.schema.model import PendingToolTaskModel
+from loong_local.service.pending_tool_task_service import PendingToolTaskService
 from loong_local.service.supplier_config_service import SupplierConfigService
 from loong_local.tools import GLOBAL_TOOL_REGISTRY
 
@@ -117,10 +118,12 @@ async def submit_message(request: Request, session_id: str, body: AddMessageRequ
 @inject
 async def retry_message(request: Request, session_id: str, body: AddMessageRequest,
                         supplier_config_service: SupplierConfigService = Depends(Provide["SupplierConfigService"]),
+                        pending_tool_task_service: PendingToolTaskService = Depends(Provide["PendingToolTaskService"]),
                         ):
     session_context: SessionContext = request.state.session_context
     cloud_client = session_context.cloud_client
     agent_loop = session_context.agent_loop
+    sub_id = session_context.sub_id
     user_token = session_context.user_token
 
     if not body.llm:
@@ -147,7 +150,7 @@ async def retry_message(request: Request, session_id: str, body: AddMessageReque
         user_id = int(session_context.user_id) if session_context.user_id else 0
 
         loop_config = SubLoopConfig(
-            sub_id=user_token,
+            sub_id=sub_id,
             user_token=user_token,
             headers=session_context.build_headers(),
             pause_on_approval=True,
@@ -173,8 +176,61 @@ async def retry_message(request: Request, session_id: str, body: AddMessageReque
         return Response.fail(request, msg="SSE连接失败")
 
     try:
+
+        if body.parent_message_id:
+            tool_results = await pending_tool_task_service.list_results(
+                session_id,
+                parent_message_id=body.parent_message_id,
+                user_token=user_token,
+            )
+
+            if tool_results:
+
+                tool_execution_results: list[ToolExecutionResult] = []
+                tool_messages: list[Message] = []
+                for tool_result in tool_results:
+                    if tool_result.approval_status == ToolApprovalStatus.PENDING or tool_result.run_status == ToolRunStatus.PENDING:
+                        result_content = "Tool not running"
+
+                        await pending_tool_task_service.update_status(session_id=tool_result.session_id,
+                                                                tool_id=tool_result.tool_id,
+                                                                user_token=user_token,
+                                                                result=result_content,
+                                                                approval_status=ToolApprovalStatus.APPROVED,
+                                                                run_status=ToolRunStatus.FAILED,
+                                                                )
+
+                        tool_messages.append(
+                            Message(
+                                id=tool_result.tool_id,
+                                parent_message_id=tool_result.parent_message_id,
+                                role=GlobalMessageRole.TOOL,
+                                status=GlobalMessageStatus.TOOL_CALLED,
+                                content=result_content,
+                                tool_call_id=tool_result.tool_id,
+                                approval_status=ToolApprovalStatus.APPROVED,
+                                run_status=ToolRunStatus.FAILED,
+                            )
+                        )
+
+                        tool_execution_results.append(ToolExecutionResult(
+                            session_id=tool_result.session_id,
+                            parent_message_id=tool_result.parent_message_id,
+                            tool_id=tool_result.tool_id,
+                            tool_name=tool_result.tool_name,
+                            approval_status=ToolApprovalStatus.APPROVED,
+                            run_status=ToolRunStatus.FAILED,
+                            content=result_content,
+                        ))
+
+                await agent_loop.on_tool_miss(loop_config=loop_config, model_config=model_config,
+                                              tool_results=tool_execution_results)
+
+                body.messages = tool_messages
+
+
         result: BaseResponse = await cloud_client.events.retry(
-            user_token, session_id, body=body, headers=session_context.build_headers()
+            sub_id, session_id, body=body, headers=session_context.build_headers()
         )
         logger.info("path={} status={}", request.url.path, result.code,
                     request_id=result.request_id,

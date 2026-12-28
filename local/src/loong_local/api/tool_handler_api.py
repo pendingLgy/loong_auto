@@ -122,7 +122,7 @@ async def resume_tool_endpoint(
         )
 
         await agent_loop.on_tool_approval_completed(session_id=session_id, tool_id=tool_id,
-                                                    user_token=user_token, loop_config=loop_config,
+                                                    loop_config=loop_config,
                                                     model_config=model_config)
 
     except Exception as exc:

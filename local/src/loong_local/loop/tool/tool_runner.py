@@ -28,6 +28,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from loguru import logger
+
 from loong_contracts.common.tool_constant import (
     ToolApprovalStatus,
     ToolRunStatus,
@@ -36,6 +38,7 @@ from loong_local.core.logging import log_exception
 from loong_local.schema.model import PendingToolTaskModel, SessionConfigModel, WorkspaceModelType
 from loong_local.service.pending_tool_task_service import PendingToolTaskService
 from loong_local.service.session_config_service import SessionConfigService
+from loong_local.tools import ToolExecutionError
 from loong_local.tools.tool_executor import ToolCallRequest, ToolExecutor
 
 
@@ -52,7 +55,7 @@ class ToolExecutionResult:
     content: str
 
 
-OnToolCompleted = Callable[[ToolExecutionResult], Awaitable[None] | None]
+OnToolCompleted = Callable[[str,ToolExecutionResult], Awaitable[None] | None]
 
 
 class ToolRunner:
@@ -84,11 +87,12 @@ class ToolRunner:
     ) -> asyncio.Task[ToolExecutionResult] | None:
         return self._running_tasks.get((session_id, tool_id))
 
-    async def _emit_completed(self, result: ToolExecutionResult) -> None:
+    async def _emit_completed(self, sub_id: str, result: ToolExecutionResult) -> None:
         if self._on_completed is None:
+            logger.error("not hook _on_completed")
             return
         try:
-            output = self._on_completed(result)
+            output = self._on_completed(sub_id,result)
             if py_inspect.isawaitable(output):
                 await output
         except Exception as exc:
@@ -114,6 +118,7 @@ class ToolRunner:
         session_id: str,
         tool_id: str,
         *,
+        sub_id: str,
         user_token: str,
     ) -> ToolExecutionResult | None:
         """
@@ -224,6 +229,7 @@ class ToolRunner:
             request_data=request_data,
             policy=policy,
             workspaces=workspaces,
+            sub_id=sub_id,
             user_token=user_token,
         )
 
@@ -244,6 +250,7 @@ class ToolRunner:
         request_data: dict[str, Any] | None = None,
         policy,
         workspaces,
+        sub_id: str,
         user_token: str,
     ) -> asyncio.Task[ToolExecutionResult] | None:
         """提交异步执行任务（按 (session_id, tool_id) 去重，结束自动清理登记）。"""
@@ -264,6 +271,7 @@ class ToolRunner:
                 request_data=effective_args,
                 policy=policy,
                 workspaces=workspaces,
+                sub_id=sub_id,
                 user_token=user_token,
             )
         )
@@ -283,6 +291,7 @@ class ToolRunner:
         request_data: dict[str, Any],
         policy,
         workspaces,
+        sub_id: str,
         user_token: str,
     ) -> ToolExecutionResult:
         """后台执行链路：执行工具 -> 回写终态 -> 触发 on_completed Callable。"""
@@ -293,7 +302,7 @@ class ToolRunner:
             workspaces=workspaces,
             user_token=user_token,
         )
-        await self._emit_completed(exec_result)
+        await self._emit_completed(sub_id,exec_result)
         return exec_result
 
     async def _execute_once(
@@ -358,7 +367,7 @@ class ToolRunner:
             )
         except Exception as exc:
             log_exception(exc, "工具执行失败")
-            content = "Run tool failed"
+            content = str(exc) if isinstance(exc,ToolExecutionError) else "Run tool failed"
             try:
                 await self._pending_tool_task_service.update_status(
                     pending_task.session_id,
