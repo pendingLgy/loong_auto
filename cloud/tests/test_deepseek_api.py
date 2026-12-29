@@ -21,6 +21,7 @@ from loong_contracts.request.session import CreateSessionRequest
 from loong_contracts.request.working_directory import CreateWorkingDirectoryRequest
 from loong_contracts.response import BaseResponse
 from loong_contracts.response.session import SessionSimpleResponse
+from loong_contracts.utils.uuid_util import uuid_str
 
 
 async def _create_workspace(cloud: CloudClient, name: str, path: str):
@@ -658,6 +659,200 @@ async def test_deepseek_two_tools_execution(client, settings, tmp_path):
             assert marker_b in final_content
         finally:
             await response.aclose()
+
+
+async def test_deepseek_stop_message(client, settings, tmp_path):
+    key = settings("DEEPSEEK_API_KEY")
+    if not key:
+        pytest.skip("请在 cloud/.env.api_key 中配置 DEEPSEEK_API_KEY")
+
+    cloud = _cloud(client)
+    name = "deepseek-normal-test-" + uuid4().hex
+    workspace = await _create_workspace(cloud, name, str(tmp_path))
+    session_id = "session-" + uuid4().hex
+    await _create_session(cloud, workspace.id, session_id, name)
+
+    body = AddMessageRequest(
+        tenant_id=0,
+        user_id=0,
+        workspace_id=workspace.id,
+        session_id=session_id,
+        session_title=name,
+        llm=LLMParamRequest(
+            provider="deepseek",
+            model="deepseek-chat",
+            temperature=0,
+            api_key=key,
+            thinking_level="low"
+        ),
+        tools=[],
+        messages=[
+            Message(
+                id=uuid_str(),
+                role=GlobalMessageRole.USER,
+                content="请从1数数100",
+            )
+        ],
+    )
+
+    client_id = "client-" + uuid4().hex
+    sub_id = "sub-" + uuid4().hex
+    headers = {"X-Client-ID": client_id}
+
+    response = await cloud.events.subscribe(headers=headers)
+    assert response.status_code == 200
+    try:
+        lines = response.aiter_lines()
+        event, connected = await _read_event(lines)
+        assert event == "connected"
+        assert connected["client_id"] == client_id
+
+        submitted: BaseResponse = await cloud.events.submit(sub_id, session_id, body,
+                                                            headers=headers)
+        assert submitted.code == 200
+
+        stop_event: LoopEvent | None = None
+        count = 0
+        async with asyncio.timeout(180):
+            while True:
+                event, payload = await _read_event(lines)
+                if event == "heartbeat":
+                    continue
+
+                count += 1
+                if count == 50:
+                    await cloud.events.stop(session_id, headers=headers)
+
+                print(f"\nevent:{event} \ndata:\n{json.dumps(payload, ensure_ascii=False)}")
+
+                current = LoopEvent.model_validate(payload)
+
+                if event == GlobalMessageStatus.STOP.value:
+                    stop_event = current
+
+                if event == GlobalMessageStatus.DONE.value:
+                    break
+
+        assert stop_event
+        assert "100" not in (stop_event.messages[-1].content or "")
+    finally:
+        await response.aclose()
+
+
+async def test_deepseek_stop_tool(client, settings, tmp_path):
+    key = settings("DEEPSEEK_API_KEY")
+    if not key:
+        pytest.skip("请在 cloud/.env.api_key 中配置 DEEPSEEK_API_KEY")
+
+    cloud = _cloud(client)
+    name = "deepseek-single-tool-test-" + uuid4().hex
+    workspace = await _create_workspace(cloud, name, str(tmp_path))
+    session_id = "session-" + uuid4().hex
+    await _create_session(cloud, workspace.id, session_id, name)
+
+    tools = [
+        ToolDefinition(
+            name="read_file",
+            location="remote",
+            description="读取工作区文件",
+            parameters={
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+            },
+        ),
+    ]
+    body = AddMessageRequest(
+        tenant_id=0,
+        user_id=0,
+        workspace_id=workspace.id,
+        session_id=session_id,
+        session_title=name,
+        llm=LLMParamRequest(
+            provider="deepseek",
+            model="deepseek-flash",
+            temperature=1,
+            api_key=key,
+            thinking_level="low"
+        ),
+        tools=tools,
+        messages=[
+            Message(
+                id=uuid_str(),
+                role=GlobalMessageRole.USER,
+                content="必须调用 read_file 读取 hello.txt，path 参数使用 hello.txt，不要直接回答。",
+            )
+        ],
+    )
+
+    client_id = "client-" + uuid4().hex
+    sub_id = "sub-" + uuid4().hex
+    headers = {"X-Client-ID": client_id}
+
+    response = await cloud.events.subscribe(headers=headers)
+    assert response.status_code == 200
+    try:
+        lines = response.aiter_lines()
+        event, connected = await _read_event(lines)
+        assert event == "connected"
+        assert connected["client_id"] == client_id
+
+        submitted: BaseResponse = await cloud.events.submit(sub_id, session_id, body, headers=headers)
+        assert submitted.code == 200
+
+        await cloud.events.stop(session_id, headers=headers)
+
+        tool_event: LoopEvent | None = None
+        async with asyncio.timeout(180):
+            while True:
+                event, payload = await _read_event(lines)
+
+                if event == "heartbeat":
+                    continue
+
+                print(f"\nevent:{event} \ndata:{json.dumps(payload, ensure_ascii=False)}")
+                current = LoopEvent.model_validate(payload)
+                if event == GlobalMessageStatus.STOP.value:
+                    tool_event = current
+
+                if event == GlobalMessageStatus.DONE.value:
+                    break
+
+            assert tool_event
+            assert tool_event.tool_calls is None
+
+            body.messages = [Message(
+                id=uuid_str(),
+                role=GlobalMessageRole.USER,
+                content="重新调用 read_file 读取 hello.txt，path 参数使用 hello.txt，不要直接回答。",
+            )]
+
+            submitted2: BaseResponse = await cloud.events.submit(sub_id, session_id, body,
+                                                                headers=headers)
+            assert submitted2.code == 200
+
+            tool_event2: LoopEvent | None = None
+            while True:
+                event, payload = await _read_event(lines)
+
+                if event == "heartbeat":
+                    continue
+
+                print(f"\n2 event:{event} \ndata:{json.dumps(payload, ensure_ascii=False)}")
+                current = LoopEvent.model_validate(payload)
+                if event == GlobalMessageStatus.TOOL_CALLING.value:
+                    tool_event2 = current
+
+                if event == GlobalMessageStatus.DONE.value:
+                    break
+
+            assert tool_event2
+            assert tool_event2.tool_calls
+
+    finally:
+        await response.aclose()
+
+
 
 
 async def test_deepseek_chat_complete_normal_message(client, settings, tmp_path):

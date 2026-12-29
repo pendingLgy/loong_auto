@@ -10,6 +10,7 @@ from typing import Any
 from loguru import logger
 from loong_contracts.agent.models import Message, ModelRequest
 from loong_contracts.common.llm_message_constant import GlobalMessageRole, GlobalMessageStatus
+from loong_contracts.utils.datetime_util import now_mills
 from loong_contracts.utils.uuid_util import uuid_str
 
 from loong_cloud.agent.adapters.base import ModelAdapter, ModelError
@@ -140,8 +141,7 @@ class GeminiAdapter(ModelAdapter):
 
         return body, headers
 
-    @staticmethod
-    def _extract_usage(usage: dict[str, Any], token_usage: dict[str, int]) -> None:
+    def _extract_usage(self,usage: dict[str, Any], token_usage: dict[str, int]) -> None:
         """提取并更新 token 用量（兼容 snake_case 与 camelCase）。"""
 
         if not usage:
@@ -158,9 +158,8 @@ class GeminiAdapter(ModelAdapter):
         token_usage["output_tokens"] = total_output_tokens + total_thought_tokens
         token_usage["total_tokens"] = total_tokens
 
-    @classmethod
     def _handler_event(
-        cls,
+        self,
         data: Any,
         text: list[str],
         active_blocks: dict[int, dict[str, Any]],
@@ -272,7 +271,8 @@ class GeminiAdapter(ModelAdapter):
 
             if category == "model_output":
                 content = delta.get("text") or ""
-                text.append(content)
+                if not self._stop:
+                    text.append(content)
 
                 return [
                     Message(
@@ -407,9 +407,13 @@ class GeminiAdapter(ModelAdapter):
                 "output_tokens": 0,
                 "total_tokens": 0,
             }
-            cls._extract_usage(usage, token_usage)
+            self._extract_usage(usage, token_usage)
 
-            calls = [ModelAdapter._tool_call(request, item["id"], item["name"], item["arguments"]) for item in completed_tool_uses]
+            calls = []
+            for item in completed_tool_uses:
+                call = ModelAdapter._tool_call(request, item["id"], item["name"],(item["arguments"] or {}))
+                if call:
+                    calls.append(call)
 
             if len(calls) > 0:
                 merge_text = "" if len(text) > 0 else "".join(text)
@@ -433,20 +437,14 @@ class GeminiAdapter(ModelAdapter):
                 )
             ]
 
+        elif event_type in [GeminiResponseEvent.INTERACTION_STATUS_UPDATE]:
+
+            logger.info("Unhandle event:{}, data:{}", event_type,
+                           json.dumps(data, ensure_ascii=False))
+
         else:
             logger.warning("Unknown event:{}, data:{}", event_type, json.dumps(data,ensure_ascii=False))
-            return [Message(
-                id=response_id,
-                parent_message_id=parent_message_id,
-                created=created,
-                provider=provider,
-                model=model,
-                role=GlobalMessageRole.ASSISTANT,
-                status=GlobalMessageStatus.STOP,
-                finish_reason=event_type,
-                content="",
-                raw=data,
-            )]
+
 
     async def stream(self, request: ModelRequest, config: ModelConfig | None = None):
         config = config or self.config
@@ -461,7 +459,7 @@ class GeminiAdapter(ModelAdapter):
         completed_tool_uses: list[dict[str, Any]] = []
 
         response_id = uuid_str()
-        first_created = time.time_ns() // 1_000_000
+        first_created = now_mills()
 
         logger.debug(f"gemini_msg:\n{json.dumps(body, ensure_ascii=False)}")
 
@@ -493,13 +491,29 @@ class GeminiAdapter(ModelAdapter):
                         for message in messages:
                             if message.status == GlobalMessageStatus.ERROR:
                                 logger.warning("sse error. data:{}",request.model_dump_json(ensure_ascii=False))
-                            yield message
 
-        except ModelError as e:
-            logger.exception("sse exception. data:{}", request.model_dump_json(ensure_ascii=False),e)
-            raise e
+                            if self._stop:
+                                if message.status in [GlobalMessageStatus.STOP,
+                                                      GlobalMessageStatus.TOOL_CALLING]:
+                                    message.status = GlobalMessageStatus.STOP
+                                    message.tool_calls = None
+                                    message.content = "".join(text_parts) if len(text_parts) else "user stop"
+                                    yield message
+                                elif message.status == GlobalMessageStatus.THINKING_END:
+                                    yield message
+                                else:
+                                    continue
+                            else:
+                                yield message
+
         except Exception as e:
-            logger.exception("gemini stream unexpected error: {}", e)
+
+            logger.exception(
+                "gemini stream unexpected error. response_id={}, event_type={}",
+                response_id,
+                event_type,
+            )
+
             raise ModelError(f"Gemini 流式解析异常: {e}") from e
 
     async def complete(self, request: ModelRequest, config: ModelConfig | None = None) -> Message:

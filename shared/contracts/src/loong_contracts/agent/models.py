@@ -28,7 +28,7 @@ class Message(BaseModel):
 
     provider: str | None = Field(default=None, description="LLM provider")
     model: str | None = Field(default=None, description="LLM model")
-    id: str | None = Field(default=None, description="message id")
+    id: str = Field(description="message id")
     parent_message_id: str | None = Field(default=None, description="parent message id")
     created: int | None = Field(default=None, description="创建时间")
     role: GlobalMessageRole = Field(default=GlobalMessageRole.ASSISTANT, description="创建角色")

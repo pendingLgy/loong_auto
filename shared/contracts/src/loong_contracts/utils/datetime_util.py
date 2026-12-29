@@ -22,3 +22,7 @@ def to_millis(dt: datetime | None, tz: tzinfo | None = None) -> int:
 
     delta = dt - datetime(1970, 1, 1, tzinfo=timezone.utc)
     return (delta.days * 86_400 + delta.seconds) * 1000 + delta.microseconds // 1000
+
+
+def now_mills() -> int:
+    return time.time_ns() // 1_000_000

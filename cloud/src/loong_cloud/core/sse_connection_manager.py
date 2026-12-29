@@ -48,6 +48,7 @@ class EventSession:
     sse_msg_queue: dict[str, asyncio.Queue[str]] = field(default_factory=dict)
     session_tasks: dict[str, asyncio.Task[None]] = field(default_factory=dict)
     session_busy: dict[str, bool] = field(default_factory=dict)
+    session_stop: dict[str, bool] = field(default_factory=dict)
     session_contexts: dict[str, MessageSaveContext] = field(default_factory=dict)
     _notify_event: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
 
@@ -100,6 +101,7 @@ class EventSession:
             self._drain_queue(q)
         self.session_tasks.pop(session_id, None)
         self.session_busy.pop(session_id, None)
+        self.session_stop.pop(session_id, None)
         self.session_contexts.pop(session_id, None)
 
     def clean(self) -> None:
@@ -108,6 +110,7 @@ class EventSession:
             self._drain_queue(q)
         self.sse_msg_queue.clear()
         self.session_tasks.clear()
+        self.session_stop.clear()
         self.session_busy.clear()
         self.session_contexts.clear()
 
@@ -140,9 +143,6 @@ def _parse_sse_event_and_data(frame: str) -> tuple[str | None, str | None]:
     data_str = "\n".join(data_lines) if data_lines else None
     return event_name, data_str
 
-SAVE_TRIGGER_EVENT_MARKERS: tuple[bytes, ...] = tuple(
-    f"event: {name}".encode("ascii") for name in SAVE_TRIGGER_EVENTS
-)
 
 class HeartbeatStreamingResponse(StreamingResponse):
     """在实际 ASGI 发送阶段检查心跳失败，并确保连接资源释放。"""
@@ -160,34 +160,14 @@ class HeartbeatStreamingResponse(StreamingResponse):
         self.client_id = client_id
         self.on_stop = on_stop
 
-    async def _save_if_needed(self, raw_body: bytes) -> None:
+    async def _save_if_needed(self, loop_event: LoopEvent) -> None:
         """按需解析关键生命周期事件并同步串行落盘，尽量避免无关帧解码与重复反序列化。"""
-        if not raw_body:
+        if loop_event.last_message_event not in SAVE_TRIGGER_EVENTS:
             return
-        # 快路径：心跳/注释/普通增量帧直接跳过，不走 decode 与行解析
-        if not any(marker in raw_body for marker in SAVE_TRIGGER_EVENT_MARKERS):
-            return
-
-        frame = raw_body.decode(self.charset, errors="replace")
-        event_name, data_str = _parse_sse_event_and_data(frame)
-        if event_name not in SAVE_TRIGGER_EVENTS or not data_str:
-            return
-
-        try:
-            # 若 LoopEvent 构造开销较大且下游仅读少量字段，可改用 json.loads + 轻量包装；
-            # 若下游强依赖 LoopEvent 契约，则仅在此命中分支做一次 model_validate_json。
-            loop_event = LoopEvent.model_validate_json(data_str)
-        except Exception as e:
-            log_exception(
-                e,
-                f"SSE 生命周期事件解析失败，client_id={self.client_id}, event={event_name}",
-            )
-            return
-
         try:
             await self.on_stop(loop_event)
         except Exception as e:
-            log_exception(e, f"SSE on_stop 保存失败，client_id={self.client_id}, event={event_name}")
+            log_exception(e, f"SSE on_stop 保存失败，client_id={self.client_id}, event={loop_event.model_dump_json(ensure_ascii=False)}")
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         disconnected = asyncio.Event()
@@ -205,15 +185,38 @@ class HeartbeatStreamingResponse(StreamingResponse):
                 await send(message)
                 return
 
+            raw_body = message.get("body", b"")
+            frame = raw_body.decode(self.charset, errors="replace")
+            event_name, data_str = _parse_sse_event_and_data(frame)
+            if not data_str:
+                await send(message)
+                return
+
+            loop_event = LoopEvent.model_validate_json(data_str)
             # 每帧按到达顺序同步保存一次（放在重试循环外，避免重试重复落盘）。
-            await self._save_if_needed(message.get("body", b""))
+            await self._save_if_needed(loop_event)
+
+            if loop_event.messages:
+                if loop_event.last_message_event == GlobalMessageStatus.ALL_MESSAGES:
+                    for loop_event_msg in loop_event.messages:
+                        loop_event_msg.raw = None
+                else:
+                    last_message = loop_event.messages[-1]
+                    last_message.raw = None
+
+            sse_payload = loop_event.to_sse()
+            body_bytes = (
+                sse_payload
+                if isinstance(sse_payload, (bytes, bytearray))
+                else str(sse_payload).encode(self.charset)
+            )
 
             for attempt in range(1, HEARTBEAT_MAX_FAILURES + 1):
                 try:
                     # 部分 ASGI 服务端在断连后 send 会静默返回，不能只依赖 OSError。
                     if disconnected.is_set():
                         raise ConnectionError("客户端连接已经断开")
-                    await asyncio.wait_for(send(message), timeout=HEARTBEAT_SEND_TIMEOUT_SECONDS)
+                    await asyncio.wait_for(send({**message, "body": body_bytes}), timeout=HEARTBEAT_SEND_TIMEOUT_SECONDS)
                     if disconnected.is_set():
                         raise ConnectionError("发送期间客户端连接断开")
                     return

@@ -190,6 +190,7 @@ async def submit_message(
 
     # 在首次 await 前占用会话并注册队列与上下文，避免并发请求重复启动任务。
     channel.session_busy[session_id] = True
+    channel.session_stop[session_id] = False
     channel.get_or_create_queue(session_id, maxsize=128)
     channel.session_contexts[session_id] = MessageSaveContext(
         session_title=body.session_title or "",
@@ -280,6 +281,7 @@ async def retry_message(
 
     # 在首次 await 前占用会话并注册队列与上下文，避免并发请求重复启动任务。
     channel.session_busy[session_id] = True
+    channel.session_stop[session_id] = False
     channel.get_or_create_queue(session_id, maxsize=128)
     channel.session_contexts[session_id] = MessageSaveContext(
         session_title=body.session_title or "",
@@ -347,6 +349,25 @@ async def retry_message(
     return Response.ok(request, msg="消息已提交")
 
 
+@router.post("/chat/{session_id}/stop")
+@inject
+async def stop_session(
+    request: Request,
+    session_id: str,
+):
+    client_id = request.headers.get("x-client-id")
+    if not client_id:
+        return Response.fail(request, msg="Request param error")
+
+    channel = _sessions(request).get(_session_key(request, client_id))
+    if channel is None or not channel.connected:
+        return Response.fail(request, msg="请先建立当前会话的 SSE 连接")
+
+    channel.session_stop[session_id] = True
+
+    return Response.ok(request, msg="停止中")
+
+
 async def _run_dialogue(
     channel: EventSession,
     supplier: ModelSupplier,
@@ -371,6 +392,10 @@ async def _run_dialogue(
                 async for frame in stream:
                     if not channel.connected:
                         break
+
+                    if channel.session_stop[session_id]:
+                        executor.stop_sse()
+
                     await channel.put_frame(session_id, frame)
 
     except asyncio.CancelledError:

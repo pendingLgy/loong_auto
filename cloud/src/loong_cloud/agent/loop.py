@@ -103,17 +103,18 @@ class AgentLoop:
 
                             for call in tool_calls:
                                 if call.location == "local":
-                                    tool_response = await self._execute_local(call)
-                                    tool_call_messages.append(
-                                        Message(
-                                            id=uuid_util.uuid_str(),
-                                            created=int(time.time()),
-                                            role=GlobalMessageRole.TOOL,
-                                            status=GlobalMessageStatus.TOOL_CALLED,
-                                            tool_call_id=call.id,
-                                            content=tool_response,
-                                        )
-                                    )
+                                    ...
+                                    # tool_response = await self._execute_local(call)
+                                    # tool_call_messages.append(
+                                    #     Message(
+                                    #         id=uuid_util.uuid_str(),
+                                    #         created=int(time.time()),
+                                    #         role=GlobalMessageRole.TOOL,
+                                    #         status=GlobalMessageStatus.TOOL_CALLED,
+                                    #         tool_call_id=call.id,
+                                    #         content=tool_response,
+                                    #     )
+                                    # )
                                 else:
                                     remote_calls.append(call)
 

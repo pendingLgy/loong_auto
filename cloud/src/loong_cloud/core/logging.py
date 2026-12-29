@@ -23,7 +23,7 @@ def custom_format(record):
         fmt += " | request_date={extra[request_date]}"
 
     # 结尾部分：消息与其余的 extra
-    fmt += " | {message}\n"
+    fmt += " | {message}\n{exception}"
 
     return fmt
 

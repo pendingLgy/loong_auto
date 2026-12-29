@@ -35,8 +35,8 @@ class ModelExecutor:
         self._supplier = supplier
         self._client = client
         self._owns_client = client is None
-        self._adapters: dict[str, ModelAdapter] = {}
         self._closed = False
+        self._model_adapter: ModelAdapter | None = None
 
     async def __aenter__(self) -> "ModelExecutor":
         if self._closed:
@@ -46,7 +46,7 @@ class ModelExecutor:
     async def __aexit__(self, exc_type, exc, traceback) -> None:
         await self.close()
 
-    def _get_adapter(self, config: ModelConfig) -> ModelAdapter:
+    def _create_adapter(self, config: ModelConfig) -> ModelAdapter:
         if self._closed:
             raise RuntimeError("模型执行器已关闭")
         provider = self._supplier.provider(config.provider)
@@ -63,23 +63,24 @@ class ModelExecutor:
         key = config.provider
         if self._client is None:
             self._client = httpx.AsyncClient()
-        if key not in self._adapters:
-            new_config = config.model_copy(deep=True, update={"api_key": None})
-            # anthropic version set
-            if key == "anthropic":
-                config.anthropic_version = provider.version
-                new_config.anthropic_version = provider.version
 
-            self._adapters[key] = create_adapter(new_config, self._client, connection, adapter=provider.adapter)
+        new_config = config.model_copy(deep=True, update={"api_key": None})
 
-        return self._adapters[key]
+        # anthropic version set
+        if key == "anthropic":
+            config.anthropic_version = provider.version
+            new_config.anthropic_version = provider.version
+
+        self._model_adapter = create_adapter(new_config, self._client, connection, adapter=provider.adapter)
+        return self._model_adapter
+
 
     async def complete(self, config: ModelConfig, request: ModelRequest) -> Message:
         """选择模型配置，复用对应适配器并返回统一响应。"""
-        return await self._get_adapter(config).complete(request, config)
+        return await self._create_adapter(config).complete(request, config)
 
     async def stream(self, config: ModelConfig, request: ModelRequest):
-        async with aclosing(self._get_adapter(config).stream(request, config)) as events:
+        async with aclosing(self._create_adapter(config).stream(request, config)) as events:
             async for event in events:
                 yield event
 
@@ -89,11 +90,15 @@ class ModelExecutor:
             async for event in events:
                 yield event.to_sse()
 
+    def stop_sse(self) -> None:
+        if self._model_adapter:
+            self._model_adapter.stop()
+
     async def close(self) -> None:
         """调用方须先结束正在执行的请求，再关闭执行器。"""
         if self._closed:
             return
         if self._owns_client and self._client is not None:
             await self._client.aclose()
-        self._adapters.clear()
+        self._model_adapter = None
         self._closed = True

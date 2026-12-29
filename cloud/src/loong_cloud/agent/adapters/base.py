@@ -26,6 +26,7 @@ class ModelAdapter(ABC):
         self.connection = provider_config
         self._owns_client = client is None
         self._client = client or httpx.AsyncClient(timeout=self.connection.timeout)
+        self._stop = False
 
     async def __aenter__(self):
         return self
@@ -37,12 +38,16 @@ class ModelAdapter(ABC):
         if self._owns_client:
             await self._client.aclose()
 
+    def stop(self) -> None:
+        self._stop = True
+
     @staticmethod
-    def _tool_call(request: ModelRequest, call_id: str, name: str, arguments: dict[str, Any]) -> ToolCall:
+    def _tool_call(request: ModelRequest, call_id: str, name: str, arguments: dict[str, Any]) -> ToolCall | None:
         for tool in request.tools:
             if tool.name == name:
                 return ToolCall(id=call_id, name=name, arguments=arguments, location=tool.location)
-        raise ModelError("模型返回了未注册的工具调用")
+        logger.warning("模型返回了未注册的工具调用, call_id:{} name:{} arguments:{}",call_id, name, arguments)
+        return None
 
     async def _post(self, path: str, body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
         response = None
@@ -110,7 +115,7 @@ class ModelAdapter(ABC):
             error = ModelError(f"http request error（{self.config.provider}，{type(exc).__name__}）{str(exc)}")
             logger.exception("模型流式调用失败, error:{} \nresponse:{} \nbody:{}", str(exc), error_text, json.dumps(body,ensure_ascii=False))
             raise error from None
-        except (ValueError, KeyError, IndexError, TypeError) as exc:
+        except Exception as exc:
             error = ModelError(f"model error（{self.config.provider}，{type(exc).__name__}）{str(exc)}")
             logger.exception("模型流式调用失败, body:\n{} error:\n{}",json.dumps(body,ensure_ascii=False),str(exc))
             raise error from None

@@ -257,6 +257,19 @@ class EventsAPI:
             headers=headers,
         )
 
+    async def stop(
+        self,
+        session_id: str,
+        *,
+        headers: HeadersLike = None,
+    ) -> BaseResponse[None]:
+        """向已订阅的连接提交一轮消息。"""
+        return await self.client.request(
+            "POST",
+            f"{self.prefix}/api/events/chat/{_segment(session_id)}/stop",
+            BaseResponse[None],
+            headers=headers,
+        )
 
 class WorkspacesAPI:
     def __init__(self, client: CloudClient, prefix: str = ""):

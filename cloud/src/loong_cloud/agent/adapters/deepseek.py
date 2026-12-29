@@ -9,6 +9,7 @@ from typing import Any
 from loguru import logger
 from loong_contracts.agent.models import Message, ModelRequest
 from loong_contracts.common.llm_message_constant import GlobalMessageRole, GlobalMessageStatus
+from loong_contracts.utils.datetime_util import now_mills
 from loong_contracts.utils.uuid_util import uuid_str
 
 from loong_cloud.agent.adapters import ModelAdapter, ModelError
@@ -92,9 +93,8 @@ class DeepSeekAdapter(ModelAdapter):
             headers["Authorization"] = f"Bearer {config.api_key.get_secret_value()}"
         return body, headers
 
-    @classmethod
     def _handler_event(
-        cls,
+        self,
         data: Any,
         text: list[str],
         reasonings: list[str],
@@ -233,7 +233,9 @@ class DeepSeekAdapter(ModelAdapter):
                     sse_msg.append(thinking_delta)
 
                 if content:
-                    text.append(content)
+                    if not self._stop:
+                        text.append(content)
+
                     message_delta = Message(
                         id=response_id,
                         parent_message_id=parent_message_id,
@@ -266,7 +268,11 @@ class DeepSeekAdapter(ModelAdapter):
                     )
                     sse_msg.append(message_end)
 
-                calls = [cls._tool_call(request, item["id"], item["name"], json.loads(item["arguments"] or "{}")) for _, item in sorted(completed_tool_uses.items())]
+                calls = []
+                for _, item in sorted(completed_tool_uses.items()):
+                    call = ModelAdapter._tool_call(request, item["id"], item["name"],json.loads(item["arguments"] or "{}"))
+                    if call:
+                        calls.append(call)
 
                 usage = data.get("usage", {})
                 token_usage = {
@@ -307,7 +313,7 @@ class DeepSeekAdapter(ModelAdapter):
 
         response_id = uuid_str()
         thinking_msg_id = uuid_str()
-        first_created = time.time_ns() // 1_000_000
+        first_created = now_mills()
 
         node_status = {
             "start": False,
@@ -344,11 +350,24 @@ class DeepSeekAdapter(ModelAdapter):
                         for message in messages:
                             if message.status == GlobalMessageStatus.ERROR:
                                 logger.warning("sse error. data:{}",request.model_dump_json(ensure_ascii=False))
-                            yield message
 
-        except ModelError as e:
-            logger.exception("sse exception. data:{}",request.model_dump_json(ensure_ascii=False),e)
-            raise e
+                            if self._stop:
+                                if message.status in [GlobalMessageStatus.STOP,GlobalMessageStatus.TOOL_CALLING]:
+                                    message.status = GlobalMessageStatus.STOP
+                                    message.tool_calls = None
+                                    message.content = "".join(text) if len(text) else "user stop"
+                                    yield message
+                                elif message.status == GlobalMessageStatus.THINKING_END:
+                                    yield message
+                                else:
+                                    continue
+
+                            else:
+                                yield message
+
+        except Exception as e:
+            logger.exception("sse exception. data:{}",request.model_dump_json(ensure_ascii=False))
+            raise ModelError(f"Deepseek 流式解析异常: {e}") from e
 
     async def complete(self, request: ModelRequest, config: ModelConfig | None = None) -> Message:
         config = config or self.config
