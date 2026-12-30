@@ -497,7 +497,7 @@ class GeminiAdapter(ModelAdapter):
                                                       GlobalMessageStatus.TOOL_CALLING]:
                                     message.status = GlobalMessageStatus.STOP
                                     message.tool_calls = None
-                                    message.content = "".join(text_parts) if len(text_parts) else "user stop"
+                                    message.content = "".join(text_parts) if len(text_parts) else ""
                                     yield message
                                 elif message.status == GlobalMessageStatus.THINKING_END:
                                     yield message

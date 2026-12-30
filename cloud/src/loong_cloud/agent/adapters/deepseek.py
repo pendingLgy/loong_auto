@@ -355,7 +355,7 @@ class DeepSeekAdapter(ModelAdapter):
                                 if message.status in [GlobalMessageStatus.STOP,GlobalMessageStatus.TOOL_CALLING]:
                                     message.status = GlobalMessageStatus.STOP
                                     message.tool_calls = None
-                                    message.content = "".join(text) if len(text) else "user stop"
+                                    message.content = "".join(text) if len(text) else ""
                                     yield message
                                 elif message.status == GlobalMessageStatus.THINKING_END:
                                     yield message
