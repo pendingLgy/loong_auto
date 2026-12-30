@@ -19,6 +19,7 @@ from loong_contracts.utils import Response
 from loong_contracts.utils.datetime_util import to_millis
 from loong_contracts.utils.uuid_util import uuid_str
 from loong_local import schema
+from loong_local.config.config_global import GlobalConfig
 from loong_local.core.context import SessionContext
 from loong_local.core.exceptions import CloudHttpError
 from loong_local.core.logging import log_exception
@@ -39,6 +40,7 @@ async def submit_message(request: Request, session_id: str, body: AddMessageRequ
                              Provide["SupplierConfigService"])
                          ):
     session_context: SessionContext = request.state.session_context
+    global_config: GlobalConfig = request.app.state.global_config
     agent_loop = session_context.agent_loop
 
     user_token = session_context.user_token
@@ -70,6 +72,7 @@ async def submit_message(request: Request, session_id: str, body: AddMessageRequ
             user_token=user_token,
             headers=session_context.build_headers(),
             pause_on_approval=True,
+            max_turn_count=global_config.max_turn_count
         )
 
         model_config = SubLoopSessionConfig(
@@ -108,6 +111,7 @@ async def retry_message(request: Request, session_id: str, body: AddMessageReque
                             Provide["PendingToolTaskService"]),
                         ):
     session_context: SessionContext = request.state.session_context
+    global_config: GlobalConfig = request.app.state.global_config
     agent_loop = session_context.agent_loop
     sub_id = session_context.sub_id
     user_token = session_context.user_token
@@ -136,6 +140,7 @@ async def retry_message(request: Request, session_id: str, body: AddMessageReque
         user_token=user_token,
         headers=session_context.build_headers(),
         pause_on_approval=True,
+        max_turn_count=global_config.max_turn_count
     )
 
     session_config = SubLoopSessionConfig(

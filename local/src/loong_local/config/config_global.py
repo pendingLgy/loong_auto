@@ -34,6 +34,8 @@ class GlobalConfig(BaseModel):
 
     db_config: DatabaseConfig = Field(default_factory=DatabaseConfig, description="DB配置")
 
+    max_turn_count:int = Field(default=10, description="单次消息最大执行轮次")
+
     @classmethod
     def load(cls, path: str | Path) -> "GlobalConfig":
         """按文件名加载 .env 或 YAML，环境变量覆盖文件中的同名配置。"""

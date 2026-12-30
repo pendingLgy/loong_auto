@@ -59,6 +59,7 @@ from loong_local.tools.tool_executor import ToolExecutor
 WORKER_HEARTBEAT_INTERVAL_SECONDS = 5.0
 BRIDGE_CLOSE_CHECK_INTERVAL_SECONDS = 3.0
 BRIDGE_CLOSE_GRACE_SECONDS = 10.0
+DEFAULT_MAX_TURN_COUNT = 10
 
 _TERMINAL_TOOL_STATUSES = frozenset({
     ToolRunStatus.SUCCESS,
@@ -83,7 +84,7 @@ class SubLoopConfig:
     poll_timeout: float = 1.0
     heartbeat_interval: float = WORKER_HEARTBEAT_INTERVAL_SECONDS
     pause_on_approval: bool = False
-    max_turn: int = 10 #允许最大对话轮次
+    max_turn_count: int = DEFAULT_MAX_TURN_COUNT #允许最大对话轮次
 
 @dataclass
 class SubLoopSessionConfig:
@@ -281,33 +282,38 @@ class _SubLoopWorker:
         """直接通过 ToolRunner 逐个推进工具调用（审核分流 / 异步执行触发）。"""
         session_id = event.session_id
         tool_calls: list[ToolCall] = list(event.remote_tool_calls or ())
-        if not session_id or not tool_calls or event.messages:
+        if not session_id or not tool_calls or not event.messages:
             logger.error("not event:{}",event.to_sse())
             return
 
-        current_turn = 1
+        logger.debug("session:{} \n tool data:\n{}",session_id,event.model_dump_json(ensure_ascii=False))
+
         last_message = event.messages[-1]
         # new message, reset turn count
         if not last_message.parent_message_id:
             # _message_turns keep one message turn count
             self._message_turns.clear()
-            self._message_turns.setdefault(last_message.id,current_turn)
+            current_turn = 1
+            self._message_turns[last_message.id] = current_turn
         else:
-            current_turn = self._message_turns.get(last_message.parent_message_id, 1)
+            previous_turn = self._message_turns.get(last_message.parent_message_id, 1)
+            current_turn = previous_turn + 1
+            self._message_turns[last_message.parent_message_id] = current_turn
 
-        if current_turn >= self.config.max_turn:
+        logger.debug("session:{} max_turn_count:{} turn:{}",session_id, self.config.max_turn_count, current_turn)
+        if current_turn > self.config.max_turn_count:
             self.state.phase = LoopPhase.ERROR
             self.state.error = "Exceeded the maximum number of turns."
 
         try:
             for tool_call in tool_calls:
-                if current_turn >= self.config.max_turn:
+                if current_turn > self.config.max_turn_count:
                     result = await self.runner.execute_skip_by_id(
                         session_id,
                         tool_call.id,
                         sub_id=self.config.sub_id,
                         user_token=self.config.user_token,
-                        reason=f"Exceeded the maximum number of turns {self.config.max_turn}."
+                        reason=f"Exceeded the maximum number of turns {self.config.max_turn_count}."
                     )
                 else:
                     result = await self.runner.execute_by_id(
@@ -563,9 +569,11 @@ class AgentLoop:
             logger.error("not found work session_config:{}", worker.config.sub_id)
             return
 
+        parent_message_id = result.parent_message_id
+
         loop_config: SubLoopConfig = worker.config
         session_config: SubLoopSessionConfig= worker.session_config
-        parent_message_id = result.parent_message_id
+        session_config.parent_message_id = parent_message_id
 
         tool_results: list[PendingToolTaskModel] = await self.pending_tool_task_service.list_results(
             session_id,
@@ -772,6 +780,7 @@ class AgentLoop:
                 api_key=session_config.api_key,
                 thinking_level=session_config.thinking_level,
             ),
+            tools=session_config.tools or [],
             messages=messages,
         )
 

@@ -1,5 +1,6 @@
 log_level: INFO
 log_dir: logs
+max_turn_count: 10
 
 enable_security_token: true
 enable_summary: true

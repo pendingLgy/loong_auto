@@ -14,6 +14,7 @@ from loong_contracts.request.message import LLMParamRequest
 from loong_contracts.response import BaseResponse
 from loong_contracts.utils import Response
 from loong_contracts.utils.uuid_util import uuid_str
+from loong_local.config.config_global import GlobalConfig
 from loong_local.core.context import SessionContext
 from loong_local.core.logging import log_exception
 from loong_local.loop.agent_loop import AgentLoop, SubLoopSessionConfig, SubLoopConfig
@@ -40,6 +41,7 @@ async def resume_tool_endpoint(
 ):
     session_context: SessionContext = request.state.session_context
     agent_loop: AgentLoop = session_context.agent_loop
+    global_config: GlobalConfig = request.app.state.global_config
 
     sub_id = session_context.sub_id
     user_token = session_context.user_token
@@ -55,10 +57,6 @@ async def resume_tool_endpoint(
         # 客户端可能在 tool_calling 帧到达后立即审批，此时后台任务可能尚未落库；
         # 返回 404 让客户端按统一重试逻辑等待，而不是把“任务不存在”当成成功。
         return Response.fail(request, code=404, data="Tool not exist")
-
-    approval_status = ToolApprovalStatus.REJECTED
-    run_status = ToolRunStatus.FAILED
-    content = None
 
     # 用户拒绝：标记审核拒绝和任务完成，不执行工具。
     if not decision.approved:
@@ -113,6 +111,7 @@ async def resume_tool_endpoint(
             user_token=user_token,
             headers=session_context.build_headers(),
             pause_on_approval=True,
+            max_turn_count=global_config.max_turn_count
         )
 
         session_config = SubLoopSessionConfig(

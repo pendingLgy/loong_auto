@@ -11,6 +11,7 @@ from loong_contracts.agent.models import LoopEvent
 from loong_contracts.common.llm_message_constant import GlobalMessageStatus
 from loong_contracts.utils import Response
 from loong_contracts.utils.datetime_util import utcnow
+from loong_local.config.config_global import GlobalConfig
 from loong_local.core.context import SessionContext
 from loong_local.loop.agent_loop import AgentLoop, SubLoopConfig
 
@@ -22,6 +23,8 @@ async def subscribe(
     request: Request,
 ):
     session_context: SessionContext = request.state.session_context
+    global_config: GlobalConfig = request.app.state.global_config
+
     user_token =session_context.user_token
     sub_id =session_context.sub_id
 
@@ -33,7 +36,8 @@ async def subscribe(
         sub_id=sub_id,
         user_token=user_token,
         headers=session_context.build_headers(),
-        pause_on_approval=True
+        pause_on_approval=True,
+        max_turn_count=global_config.max_turn_count
     ))
 
     downstream = agent_loop.bridge.subscribe_downstream(sub_id)
