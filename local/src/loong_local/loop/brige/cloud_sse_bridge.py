@@ -61,6 +61,8 @@ class CloudSSEBridge:
         self._downstream_subs: dict[str, set[SSESubscription]] = {}
         self._terminated_subs: set[str] = set()
 
+        self._lock = asyncio.Lock()
+
     @property
     def running(self) -> bool:
         return self._running and self._task is not None and not self._task.done()
@@ -134,21 +136,22 @@ class CloudSSEBridge:
     # --- 连接生命周期 ---
 
     async def start(self, headers: Headers) -> None:
-        if self.running:
-            if not self._cloud_closed:
-                return
-            await self.stop(close_subscriptions=False)
+        async with self._lock:
+            if self.running:
+                if not self._cloud_closed:
+                    return
+                await self.stop(close_subscriptions=False)
 
-        self._cloud_closed = False
-        self._connected = False
-        self._connection_error = None
-        self._terminated_subs.clear()
-        self._connected_event.clear()
-        self._running = True
-        self._task = asyncio.create_task(
-            self._run(headers),
-            name=f"cloud-sse-bridge:{self.client_id}",
-        )
+            self._cloud_closed = False
+            self._connected = False
+            self._connection_error = None
+            self._terminated_subs.clear()
+            self._connected_event.clear()
+            self._running = True
+            self._task = asyncio.create_task(
+                self._run(headers),
+                name=f"cloud-sse-bridge:{self.client_id}",
+            )
 
     async def ensure_connected(self, sub_id: str, headers: Headers, timeout: float = 5.0) -> None:
         if self._subscriptions.get(sub_id) is None:

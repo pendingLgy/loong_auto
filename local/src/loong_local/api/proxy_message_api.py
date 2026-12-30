@@ -21,8 +21,8 @@ from loong_contracts.utils.uuid_util import uuid_str
 from loong_local import schema
 from loong_local.core.context import SessionContext
 from loong_local.core.exceptions import CloudHttpError
-from loong_local.loop.agent_loop import SubLoopConfig, SubLoopState, SubLoopModelConfig
-from loong_local.loop.brige import CloudSSEConnectionError
+from loong_local.core.logging import log_exception
+from loong_local.loop.agent_loop import SubLoopConfig, SubLoopSessionConfig
 from loong_local.loop.tool.tool_runner import ToolExecutionResult
 from loong_local.schema.model import PendingToolTaskModel
 from loong_local.service.pending_tool_task_service import PendingToolTaskService
@@ -35,10 +35,10 @@ router = APIRouter(prefix="/session", tags=["消息提交接口转发"])
 @router.post("/{session_id}/message")
 @inject
 async def submit_message(request: Request, session_id: str, body: AddMessageRequest,
-                         supplier_config_service: SupplierConfigService = Depends(Provide["SupplierConfigService"])
+                         supplier_config_service: SupplierConfigService = Depends(
+                             Provide["SupplierConfigService"])
                          ):
     session_context: SessionContext = request.state.session_context
-    cloud_client = session_context.cloud_client
     agent_loop = session_context.agent_loop
 
     user_token = session_context.user_token
@@ -49,7 +49,7 @@ async def submit_message(request: Request, session_id: str, body: AddMessageRequ
 
     llm: LLMParamRequest = copy(body.llm)
 
-    provider_config = await supplier_config_service.get_config(llm.provider,user_token=user_token)
+    provider_config = await supplier_config_service.get_config(llm.provider, user_token=user_token)
     if provider_config is None:
         return Response.fail(request, msg="未配置供应商")
     if not provider_config.api_key:
@@ -60,10 +60,6 @@ async def submit_message(request: Request, session_id: str, body: AddMessageRequ
 
     llm.api_key = SecretStr(provider_config.api_key)
     llm.temperature = 1
-
-    body.tools = GLOBAL_TOOL_REGISTRY.get_all_definitions()
-    body.enable_summary = request.app.state.global_config.enable_summary
-    body.llm = llm
 
     try:
         tenant_id = int(session_context.tenant_id) if session_context.tenant_id else 0
@@ -76,40 +72,29 @@ async def submit_message(request: Request, session_id: str, body: AddMessageRequ
             pause_on_approval=True,
         )
 
-        model_config = SubLoopModelConfig(
+        model_config = SubLoopSessionConfig(
             tenant_id=tenant_id,
             user_id=user_id,
             workspace_id=body.workspace_id,
+            session_id=session_id,
+            parent_message_id=body.parent_message_id,
             provider=llm.provider,
             model=llm.model,
             temperature=llm.temperature,
             url=llm.url,
             api_key=SecretStr(provider_config.api_key),
             thinking_level=llm.thinking_level,
+            enable_summary=request.app.state.global_config.enable_summary,
+            tools=GLOBAL_TOOL_REGISTRY.get_all_definitions(),
         )
 
-        sub_loop_status: SubLoopState = await agent_loop.submit(config=loop_config,
-                                                                model_config=model_config)
-
-        if sub_loop_status.error:
-            raise CloudSSEConnectionError(sub_loop_status.error)
+        result: BaseResponse = await agent_loop.on_send_messages(loop_config=loop_config,
+                                                                 session_config=model_config,
+                                                                 messages=body.messages)
 
     except Exception as exc:
-        logger.warning("SSE 订阅失败 session_id={} error={}", session_id, exc)
-        return Response.fail(request, msg="SSE连接失败")
-
-    try:
-
-        result: BaseResponse = await cloud_client.events.submit(
-            sub_id, session_id, body=body, headers=session_context.build_headers()
-        )
-        logger.info("path={} status={}", request.url.path, result.code,
-                    request_id=result.request_id,
-                    request_date=result.request_date)
-
-    except httpx.HTTPStatusError as e:
-        raise CloudHttpError(status=e.response.status_code, message=e.response.text,
-                             headers=e.response.headers)
+        logger.exception("SSE 订阅失败 session_id={} error={}", session_id, exc)
+        return Response.fail(request, msg="Request Error")
 
     return result
 
@@ -117,11 +102,12 @@ async def submit_message(request: Request, session_id: str, body: AddMessageRequ
 @router.post("/{session_id}/message/retry")
 @inject
 async def retry_message(request: Request, session_id: str, body: AddMessageRequest,
-                        supplier_config_service: SupplierConfigService = Depends(Provide["SupplierConfigService"]),
-                        pending_tool_task_service: PendingToolTaskService = Depends(Provide["PendingToolTaskService"]),
+                        supplier_config_service: SupplierConfigService = Depends(
+                            Provide["SupplierConfigService"]),
+                        pending_tool_task_service: PendingToolTaskService = Depends(
+                            Provide["PendingToolTaskService"]),
                         ):
     session_context: SessionContext = request.state.session_context
-    cloud_client = session_context.cloud_client
     agent_loop = session_context.agent_loop
     sub_id = session_context.sub_id
     user_token = session_context.user_token
@@ -142,40 +128,34 @@ async def retry_message(request: Request, session_id: str, body: AddMessageReque
     if provider_config.base_url and len(provider_config.base_url.strip()):
         llm.url = provider_config.base_url.strip()
 
-    body.tools = GLOBAL_TOOL_REGISTRY.get_all_definitions()
-    body.enable_summary = request.app.state.global_config.enable_summary
+    tenant_id = int(session_context.tenant_id) if session_context.tenant_id else 0
+    user_id = int(session_context.user_id) if session_context.user_id else 0
+
+    loop_config = SubLoopConfig(
+        sub_id=sub_id,
+        user_token=user_token,
+        headers=session_context.build_headers(),
+        pause_on_approval=True,
+    )
+
+    session_config = SubLoopSessionConfig(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        session_id=session_id,
+        workspace_id=body.workspace_id,
+        parent_message_id=body.parent_message_id,
+        provider=llm.provider,
+        model=llm.model,
+        temperature=llm.temperature,
+        url=llm.url,
+        api_key=SecretStr(provider_config.api_key),
+        thinking_level=llm.thinking_level,
+        enable_summary=request.app.state.global_config.enable_summary,
+        tools=GLOBAL_TOOL_REGISTRY.get_all_definitions(),
+    )
 
     try:
-        tenant_id = int(session_context.tenant_id) if session_context.tenant_id else 0
-        user_id = int(session_context.user_id) if session_context.user_id else 0
-
-        loop_config = SubLoopConfig(
-            sub_id=sub_id,
-            user_token=user_token,
-            headers=session_context.build_headers(),
-            pause_on_approval=True,
-        )
-
-        model_config = SubLoopModelConfig(
-            tenant_id=tenant_id,
-            user_id=user_id,
-            workspace_id=body.workspace_id,
-            provider=llm.provider,
-            model=llm.model,
-            temperature=llm.temperature,
-            url=llm.url,
-            api_key=SecretStr(provider_config.api_key),
-            thinking_level=llm.thinking_level,
-        )
-
-        sub_loop_status: SubLoopState = await agent_loop.submit(config=loop_config,model_config=model_config)
-        if sub_loop_status.error:
-            raise CloudSSEConnectionError(sub_loop_status.error)
-    except CloudSSEConnectionError as exc:
-        logger.warning("SSE 订阅失败 session_id={} error={}", session_id, exc)
-        return Response.fail(request, msg="SSE连接失败")
-
-    try:
+        tool_messages: list[Message] = []
 
         if body.parent_message_id:
             tool_results = await pending_tool_task_service.list_results(
@@ -187,18 +167,18 @@ async def retry_message(request: Request, session_id: str, body: AddMessageReque
             if tool_results:
 
                 tool_execution_results: list[ToolExecutionResult] = []
-                tool_messages: list[Message] = []
                 for tool_result in tool_results:
                     if tool_result.approval_status == ToolApprovalStatus.PENDING or tool_result.run_status == ToolRunStatus.PENDING:
                         result_content = "Tool not running"
 
-                        await pending_tool_task_service.update_status(session_id=tool_result.session_id,
-                                                                tool_id=tool_result.tool_id,
-                                                                user_token=user_token,
-                                                                result=result_content,
-                                                                approval_status=ToolApprovalStatus.APPROVED,
-                                                                run_status=ToolRunStatus.FAILED,
-                                                                )
+                        await pending_tool_task_service.update_status(
+                            session_id=tool_result.session_id,
+                            tool_id=tool_result.tool_id,
+                            user_token=user_token,
+                            result=result_content,
+                            approval_status=ToolApprovalStatus.APPROVED,
+                            run_status=ToolRunStatus.FAILED,
+                            )
 
                         tool_messages.append(
                             Message(
@@ -215,7 +195,7 @@ async def retry_message(request: Request, session_id: str, body: AddMessageReque
 
                         tool_execution_results.append(ToolExecutionResult(
                             session_id=tool_result.session_id,
-                            parent_message_id=tool_result.parent_message_id,
+                            parent_message_id=tool_result.parent_message_id or body.parent_message_id,
                             tool_id=tool_result.tool_id,
                             tool_name=tool_result.tool_name,
                             approval_status=ToolApprovalStatus.APPROVED,
@@ -223,22 +203,24 @@ async def retry_message(request: Request, session_id: str, body: AddMessageReque
                             content=result_content,
                         ))
 
-                await agent_loop.on_tool_miss(loop_config=loop_config, model_config=model_config,
+                await agent_loop.on_tool_miss(loop_config=loop_config,
+                                              session_config=session_config,
                                               tool_results=tool_execution_results)
 
                 body.messages = tool_messages
 
-
-        result: BaseResponse = await cloud_client.events.retry(
-            sub_id, session_id, body=body, headers=session_context.build_headers()
-        )
+        result: BaseResponse = await agent_loop.on_send_messages(loop_config=loop_config,
+                                                                 session_config=session_config,
+                                                                 messages=tool_messages,
+                                                                 retry_flag=True)
         logger.info("path={} status={}", request.url.path, result.code,
                     request_id=result.request_id,
                     request_date=result.request_date)
 
-    except httpx.HTTPStatusError as e:
-        raise CloudHttpError(status=e.response.status_code, message=e.response.text,
-                             headers=e.response.headers)
+    except Exception as e:
+        log_exception(e,"retry message error")
+        return Response.fail(request,msg="Request fail")
+
 
     return result
 
@@ -255,7 +237,8 @@ async def list_tree(request: Request,
 
     try:
         result: BasePageResponse = await cloud_client.messages.list_tree(session_id, page=page,
-                                                                         page_size=page_size, headers=session_context.build_headers())
+                                                                         page_size=page_size,
+                                                                         headers=session_context.build_headers())
         result = await _attach_pending_tool_tasks(request, result, session_id)
         logger.info("path={} status={}", request.url.path, result.code,
                     request_id=result.request_id,
@@ -274,8 +257,8 @@ async def _attach_pending_tool_tasks(request: Request, result: BasePageResponse,
     rows: list[RawMessageResponse] = [
         row for row in (result.rows or [])
         if row.role == GlobalMessageRole.ASSISTANT.value
-        and row.status == GlobalMessageStatus.TOOL_CALLING.value
-        and row.message_id
+           and row.status == GlobalMessageStatus.TOOL_CALLING.value
+           and row.message_id
     ]
     if not rows:
         return result
@@ -311,7 +294,7 @@ async def _attach_pending_tool_tasks(request: Request, result: BasePageResponse,
         tool_call_messages: list[RawMessageResponse] = row.tool_call_messages or []
         tool_tasks_by_id: dict[str, RawMessageResponse] = {}
 
-        tool_tasks:list[PendingToolTaskModel] = tasks_by_parent.get(str(row.message_id), [])
+        tool_tasks: list[PendingToolTaskModel] = tasks_by_parent.get(str(row.message_id), [])
         for task in tool_tasks:
             tool_tasks_by_id[task.tool_id] = RawMessageResponse(
                 id=0,
@@ -352,4 +335,3 @@ async def _attach_pending_tool_tasks(request: Request, result: BasePageResponse,
         row.tool_call_messages = merged_tool_messages
 
     return result
-

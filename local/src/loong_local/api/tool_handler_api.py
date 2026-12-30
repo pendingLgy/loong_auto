@@ -1,5 +1,5 @@
 """工具审批恢复接口：确认后异步执行工具，并保存执行结果供轮询。"""
-from copy import copy
+from copy import copy, deepcopy
 
 from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, Query, Request
@@ -16,12 +16,13 @@ from loong_contracts.utils import Response
 from loong_contracts.utils.uuid_util import uuid_str
 from loong_local.core.context import SessionContext
 from loong_local.core.logging import log_exception
-from loong_local.loop.agent_loop import AgentLoop, SubLoopModelConfig, SubLoopConfig
+from loong_local.loop.agent_loop import AgentLoop, SubLoopSessionConfig, SubLoopConfig
 from loong_local.schema.model import PendingToolTaskModel, ToolCalledResponse, SessionConfigModel
 from loong_local.schema.request import ApprovalDecisionRequest
 from loong_local.service.pending_tool_task_service import PendingToolTaskService
 from loong_local.service.session_config_service import SessionConfigService
 from loong_local.service.supplier_config_service import SupplierConfigService
+from loong_local.tools import GLOBAL_TOOL_REGISTRY
 
 router = APIRouter(prefix="/tools", tags=["工具审批"])
 
@@ -43,9 +44,9 @@ async def resume_tool_endpoint(
     sub_id = session_context.sub_id
     user_token = session_context.user_token
 
-    session_config:SessionConfigModel | None = await session_config_service.get(session_id,
+    local_session_config:SessionConfigModel | None = await session_config_service.get(session_id,
                                                       user_token=user_token)
-    if session_config is None:
+    if local_session_config is None:
         return Response.fail(request, msg="Workspace not exist")
 
     pending_task = await pending_tool_task_service.get_task(session_id=session_id, tool_id=tool_id,
@@ -91,7 +92,7 @@ async def resume_tool_endpoint(
 
     try:
 
-        llm: LLMParamRequest = copy(decision.llm)
+        llm: LLMParamRequest = deepcopy(decision.llm)
         provider_config = await supplier_config_service.get_config(llm.provider,
                                                                    user_token=user_token)
         if provider_config is None:
@@ -114,21 +115,25 @@ async def resume_tool_endpoint(
             pause_on_approval=True,
         )
 
-        model_config = SubLoopModelConfig(
+        session_config = SubLoopSessionConfig(
             tenant_id=tenant_id,
             user_id=user_id,
-            workspace_id=session_config.workspace_id,
+            session_id=session_id,
+            workspace_id=local_session_config.workspace_id,
+            parent_message_id=pending_task.parent_message_id,
             provider=llm.provider,
             model=llm.model,
             temperature=llm.temperature,
             url=llm.url,
             api_key=SecretStr(provider_config.api_key),
             thinking_level=llm.thinking_level,
+            enable_summary=request.app.state.global_config.enable_summary,
+            tools=GLOBAL_TOOL_REGISTRY.get_all_definitions(),
         )
 
-        await agent_loop.on_tool_approval_completed(session_id=session_id, tool_id=tool_id,
+        await agent_loop.on_process_tool(session_id=session_id, tool_id=tool_id,
                                                     loop_config=loop_config,
-                                                    model_config=model_config)
+                                                    session_config=session_config)
 
     except Exception as exc:
         log_exception(exc, "启动工具执行失败")

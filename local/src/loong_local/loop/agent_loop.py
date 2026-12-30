@@ -40,11 +40,12 @@ from loguru import logger
 from pydantic import SecretStr
 
 from loong_cloud_client import CloudClient
-from loong_contracts.agent.models import LoopEvent, Message, ToolCall
+from loong_contracts.agent.models import LoopEvent, Message, ToolCall, ToolDefinition
 from loong_contracts.common.llm_message_constant import GlobalMessageRole, GlobalMessageStatus
 from loong_contracts.common.tool_constant import ToolApprovalStatus, ToolRunStatus
 from loong_contracts.request.message import AddMessageRequest, LLMParamRequest
-from loong_contracts.utils.datetime_util import utcnow
+from loong_contracts.response import BaseResponse
+from loong_contracts.utils.datetime_util import utcnow, now_mills
 from loong_contracts.utils.uuid_util import uuid_str
 from loong_local.core.logging import log_exception
 from loong_local.loop.brige.cloud_sse_bridge import CloudSSEBridge
@@ -82,19 +83,25 @@ class SubLoopConfig:
     poll_timeout: float = 1.0
     heartbeat_interval: float = WORKER_HEARTBEAT_INTERVAL_SECONDS
     pause_on_approval: bool = False
-
+    max_turn: int = 10 #允许最大对话轮次
 
 @dataclass
-class SubLoopModelConfig:
+class SubLoopSessionConfig:
     tenant_id: int
     user_id: int
+    session_id: str
     workspace_id: int
+    parent_message_id: str | None
+
     provider: str
     model: str
     url: str | None = None
     api_key: SecretStr | None = field(default=None, repr=False)
     thinking_level: str | None = None
     temperature: float | None = 1.0
+    tools: list[ToolDefinition] | None = None
+
+    enable_summary: bool= True
 
 
 @dataclass
@@ -161,13 +168,13 @@ class _SubLoopWorker:
         bridge: CloudSSEBridge,
         runner: ToolRunner,
         config: SubLoopConfig,
-        model_config: SubLoopModelConfig | None,
+        session_config: SubLoopSessionConfig | None,
         pending_tool_task_service: PendingToolTaskService,
     ) -> None:
         self.bridge = bridge
         self.runner = runner
         self.config = config
-        self.model_config = model_config
+        self.session_config = session_config
         self.pending_tool_task_service: PendingToolTaskService = pending_tool_task_service
 
         self.state = SubLoopState(client_id=bridge.client_id, sub_id=config.sub_id)
@@ -175,14 +182,15 @@ class _SubLoopWorker:
         self._task: asyncio.Task | None = None
         self._bg_tasks: set[asyncio.Task] = set()
         self._stop_event = asyncio.Event()
+        self._message_turns: dict[str, int] = {}
 
     @property
     def is_running(self) -> bool:
         return self._task is not None and not self._task.done()
 
-    def set_model_config(self, model_config: SubLoopModelConfig):
-        """update model config, for support change model"""
-        self.model_config = model_config
+    def set_session_config(self, session_config: SubLoopSessionConfig):
+        """update session config, for support change model"""
+        self.session_config = session_config
 
     async def start(self) -> None:
         """订阅上游队列并启动消费协程（不主动建立 SSE 连接）。"""
@@ -219,7 +227,7 @@ class _SubLoopWorker:
         self.state.phase = LoopPhase.DONE
         logger.info("stop loop {}", self.config.sub_id)
 
-    async def on_execution_result(self, result: ToolExecutionResult | None) -> None:
+    async def _on_publish_tool_result(self, result: ToolExecutionResult | None) -> None:
         """处理 ToolRunner 返回的准入快照、RUNNING 状态或后台完成回调结果。"""
         if result is None:
             return
@@ -273,19 +281,44 @@ class _SubLoopWorker:
         """直接通过 ToolRunner 逐个推进工具调用（审核分流 / 异步执行触发）。"""
         session_id = event.session_id
         tool_calls: list[ToolCall] = list(event.remote_tool_calls or ())
-        if not session_id or not tool_calls:
+        if not session_id or not tool_calls or event.messages:
+            logger.error("not event:{}",event.to_sse())
             return
+
+        current_turn = 1
+        last_message = event.messages[-1]
+        # new message, reset turn count
+        if not last_message.parent_message_id:
+            # _message_turns keep one message turn count
+            self._message_turns.clear()
+            self._message_turns.setdefault(last_message.id,current_turn)
+        else:
+            current_turn = self._message_turns.get(last_message.parent_message_id, 1)
+
+        if current_turn >= self.config.max_turn:
+            self.state.phase = LoopPhase.ERROR
+            self.state.error = "Exceeded the maximum number of turns."
 
         try:
             for tool_call in tool_calls:
-                result = await self.runner.execute_by_id(
-                    session_id,
-                    tool_call.id,
-                    sub_id=self.config.sub_id,
-                    user_token=self.config.user_token,
-                )
+                if current_turn >= self.config.max_turn:
+                    result = await self.runner.execute_skip_by_id(
+                        session_id,
+                        tool_call.id,
+                        sub_id=self.config.sub_id,
+                        user_token=self.config.user_token,
+                        reason=f"Exceeded the maximum number of turns {self.config.max_turn}."
+                    )
+                else:
+                    result = await self.runner.execute_by_id(
+                        session_id,
+                        tool_call.id,
+                        sub_id=self.config.sub_id,
+                        user_token=self.config.user_token,
+                    )
+
                 if result is not None:
-                    await self.on_execution_result(result)
+                    await self._on_publish_tool_result(result)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -520,17 +553,19 @@ class AgentLoop:
 
         await self._try_send_tool_done_message(result, session_id, worker)
 
-        await worker.on_execution_result(result)
+        await worker._on_publish_tool_result(result)
+
 
     async def _try_send_tool_done_message(self, result: ToolExecutionResult, session_id: str,
                                           worker: _SubLoopWorker):
-        loop_config: SubLoopConfig = worker.config
-        model_config: SubLoopModelConfig | None = worker.model_config
-        parent_message_id = result.parent_message_id
 
-        if not model_config:
-            logger.error("not config model config, session:{}", session_id)
+        if worker.session_config is None:
+            logger.error("not found work session_config:{}", worker.config.sub_id)
             return
+
+        loop_config: SubLoopConfig = worker.config
+        session_config: SubLoopSessionConfig= worker.session_config
+        parent_message_id = result.parent_message_id
 
         tool_results: list[PendingToolTaskModel] = await self.pending_tool_task_service.list_results(
             session_id,
@@ -546,7 +581,7 @@ class AgentLoop:
         if not all_done or not parent_message_id:
             return
 
-        batch_key = (worker.config.sub_id, parent_message_id)
+        batch_key = (loop_config.sub_id, parent_message_id)
 
         try:
             should_submit = False
@@ -558,23 +593,6 @@ class AgentLoop:
 
             if should_submit is False:
                 logger.warning("submit exist:{}", batch_key)
-                return
-
-            api_key_secret = model_config.api_key.get_secret_value().strip() if model_config.api_key else None
-            if (
-                model_config.tenant_id is None
-                or model_config.user_id is None
-                or model_config.workspace_id is None
-                or not model_config.provider
-                or not model_config.model
-                or not api_key_secret
-            ):
-                logger.error(
-                    "provider not config session_id={} sub_id={},model_config:{}",
-                    session_id,
-                    loop_config.sub_id,
-                    model_config
-                )
                 return
 
             tool_messages: list[Message] = [
@@ -591,154 +609,11 @@ class AgentLoop:
                 for tool_result in tool_results
             ]
 
-            body = AddMessageRequest(
-                tenant_id=model_config.tenant_id,
-                user_id=model_config.user_id,
-                parent_message_id=result.parent_message_id,
-                session_id=session_id,
-                workspace_id=model_config.workspace_id,
-                llm=LLMParamRequest(
-                    provider=model_config.provider,
-                    model=model_config.model,
-                    temperature=model_config.temperature,
-                    url=model_config.url,
-                    api_key=model_config.api_key,
-                    thinking_level=model_config.thinking_level,
-                ),
-                messages=tool_messages,
-            )
-
-            await self.cloud_client.events.submit(
-                sub_id=loop_config.sub_id,
-                session_id=session_id,
-                body=body,
-                headers=loop_config.headers,
-            )
+            await self.on_send_messages(loop_config=loop_config,session_config=session_config,messages=tool_messages)
 
         finally:
             async with self._lock:
                 self._submitting_tool_batches.discard(batch_key)
-
-    async def _stop_close_monitor(self) -> None:
-        """停止后台关连监控任务，防止新提交或停止过程中误关连接。"""
-        logger.info("cancel stop close task")
-        monitor = self._close_monitor_task
-        self._close_monitor_task = None
-        if monitor is not None and not monitor.done():
-            monitor.cancel()
-            with suppress(asyncio.CancelledError):
-                await monitor
-
-    async def start_sub(self, config: SubLoopConfig,
-                        model_config: SubLoopModelConfig | None = None) -> SubLoopState:
-        """启动指定 sub_id 的 worker（已运行则幂等返回当前状态），并登记会话映射。"""
-        logger.info("start sub:{}", config.sub_id)
-        await self._stop_close_monitor()
-        self._terminated_since = None
-        self._ensure_close_monitor()
-
-        async with self._lock:
-            existing = self._workers.get(config.sub_id)
-            if existing is not None and existing.is_running:
-                return existing.state
-            worker = _SubLoopWorker(
-                bridge=self.bridge,
-                runner=self.runner,
-                config=config,
-                model_config=model_config,
-                pending_tool_task_service=self.pending_tool_task_service,
-            )
-            self._workers[config.sub_id] = worker
-
-        if self._semaphore is not None:
-            async with self._semaphore:
-                await worker.start()
-        else:
-            await worker.start()
-
-        logger.info("started sub:{}", config.sub_id)
-        return worker.state
-
-    async def submit(self, config: SubLoopConfig, model_config: SubLoopModelConfig) -> SubLoopState:
-        """建立与服务端的 SSE 连接，停止待触发的关连监控，并确保 worker 处于运行中。"""
-        await self._stop_close_monitor()
-        self._terminated_since = None
-
-        state = await self.start_sub(config)
-        worker = self._workers.get(config.sub_id)
-        if not worker:
-            raise ValueError("work not start")
-
-        await self.bridge.ensure_connected(
-            sub_id=config.sub_id,
-            headers=config.headers,
-            timeout=config.connect_timeout,
-        )
-
-        worker.set_model_config(model_config)
-
-        return state
-
-    async def stop_sub(self, sub_id: str) -> None:
-        """停止并移除指定 sub_id 的 worker 及关联的 session 映射。"""
-        logger.info("stop sub:{}", sub_id)
-
-        async with self._lock:
-            worker = self._workers.pop(sub_id, None)
-            if worker is not None:
-                self._submitting_tool_batches = {
-                    k for k in self._submitting_tool_batches if k[0] != worker.config.sub_id
-                }
-
-        if worker is not None:
-            await worker.stop()
-
-    async def stop_all(self) -> None:
-        """先取消关连监控与运行中工具任务，再并发停止全部 worker 并关闭连接。"""
-        await self._stop_close_monitor()
-
-        async with self._lock:
-            workers = list(self._workers.values())
-            self._workers.clear()
-            self._submitting_tool_batches.clear()
-        self._terminated_since = None
-
-        await self.runner.cancel_all()
-        await asyncio.gather(*(w.stop() for w in workers), return_exceptions=True)
-        await self.bridge.close_connection()
-
-    def get_state(self, sub_id: str) -> SubLoopState | None:
-        """查询指定 sub_id 当前的运行时状态快照。"""
-        worker = self._workers.get(sub_id)
-        return worker.state if worker is not None else None
-
-    async def on_tool_approval_completed(
-        self,
-        *,
-        session_id: str,
-        tool_id: str,
-        loop_config: SubLoopConfig,
-        model_config: SubLoopModelConfig,
-    ) -> None:
-        """工具审批完成后异步触发执行，后续状态更新与事件推送交由 Loop / 回调统一处理。"""
-
-        await self.submit(loop_config,model_config)
-        worker = self._workers.get(loop_config.sub_id)
-        if not worker:
-            raise ValueError("work not start")
-
-        task = asyncio.create_task(
-            self._run_approval_completed(
-                sub_id=loop_config.sub_id,
-                session_id=session_id,
-                tool_id=tool_id,
-                user_token=loop_config.user_token,
-            ),
-            name=f"tool-approval:{self.bridge.client_id}:{tool_id}",
-        )
-
-        worker._bg_tasks.add(task)
-        task.add_done_callback(worker._bg_tasks.discard)
 
     async def _run_approval_completed(
         self,
@@ -768,20 +643,186 @@ class AgentLoop:
                 f"审批后工具执行失败 client_id={self.bridge.client_id} session_id={session_id} tool_id={tool_id}",
             )
 
+    async def _stop_close_monitor(self) -> None:
+        """停止后台关连监控任务，防止新提交或停止过程中误关连接。"""
+        logger.info("cancel stop close task")
+        monitor = self._close_monitor_task
+        self._close_monitor_task = None
+        if monitor is not None and not monitor.done():
+            monitor.cancel()
+            with suppress(asyncio.CancelledError):
+                await monitor
+
+    async def _get_sub_worker(self, config: SubLoopConfig, session_config: SubLoopSessionConfig) -> _SubLoopWorker:
+        """建立与服务端的 SSE 连接，停止待触发的关连监控，并确保 worker 处于运行中。"""
+        await self._stop_close_monitor()
+        self._terminated_since = None
+
+        state = await self.start_sub(config,session_config)
+        worker = self._workers.get(config.sub_id)
+        if not worker:
+            raise ValueError("work not start")
+
+        await self.bridge.ensure_connected(
+            sub_id=config.sub_id,
+            headers=config.headers,
+            timeout=config.connect_timeout,
+        )
+
+        worker.set_session_config(session_config)
+
+        return worker
+
+    async def start_sub(self, config: SubLoopConfig,
+                        session_config: SubLoopSessionConfig | None = None) -> SubLoopState:
+        """启动指定 sub_id 的 worker（已运行则幂等返回当前状态），并登记会话映射。"""
+        logger.info("start sub:{}", config.sub_id)
+        await self._stop_close_monitor()
+        self._terminated_since = None
+        self._ensure_close_monitor()
+
+        async with self._lock:
+            existing = self._workers.get(config.sub_id)
+            if existing is not None and existing.is_running:
+                return existing.state
+            worker = _SubLoopWorker(
+                bridge=self.bridge,
+                runner=self.runner,
+                config=config,
+                session_config=session_config,
+                pending_tool_task_service=self.pending_tool_task_service,
+            )
+            self._workers[config.sub_id] = worker
+
+        if self._semaphore is not None:
+            async with self._semaphore:
+                await worker.start()
+        else:
+            await worker.start()
+
+        logger.info("started sub:{}", config.sub_id)
+        return worker.state
+
+    def get_work_state(self, sub_id: str) -> SubLoopState | None:
+        """查询指定 sub_id 当前的运行时状态快照。"""
+        worker = self._workers.get(sub_id)
+        return worker.state if worker is not None else None
+
+    async def stop_sub_event(self, sub_id: str, session_id:str) -> BaseResponse | None:
+        """停止并移除指定 sub_id 的 worker 及关联的 session 映射。"""
+        logger.info("stop sub event:{}", sub_id)
+
+        worker = self._workers.get(sub_id)
+        if not worker:
+            raise ValueError("work not start")
+
+        return await self.cloud_client.events.stop(session_id,headers=worker.config.headers)
+
+
+    async def stop_sub(self, sub_id: str) -> None:
+        """停止并移除指定 sub_id 的 worker 及关联的 session 映射。"""
+        logger.info("stop sub:{}", sub_id)
+
+        async with self._lock:
+            worker = self._workers.pop(sub_id, None)
+            if worker is not None:
+                self._submitting_tool_batches = {
+                    k for k in self._submitting_tool_batches if k[0] != worker.config.sub_id
+                }
+
+        if worker is not None:
+            await worker.stop()
+
+    async def stop_all(self) -> None:
+        """先取消关连监控与运行中工具任务，再并发停止全部 worker 并关闭连接。"""
+        await self._stop_close_monitor()
+
+        async with self._lock:
+            workers = list(self._workers.values())
+            self._workers.clear()
+            self._submitting_tool_batches.clear()
+        self._terminated_since = None
+
+        await self.runner.cancel_all()
+        await asyncio.gather(*(w.stop() for w in workers), return_exceptions=True)
+        await self.bridge.close_connection()
+
+    async def on_send_messages(
+        self,
+        *,
+        loop_config: SubLoopConfig,
+        session_config: SubLoopSessionConfig,
+        messages: list[Message],
+        retry_flag: bool = False,
+    ) -> BaseResponse:
+        """发送消息"""
+        await self._get_sub_worker(loop_config, session_config)
+
+        body = AddMessageRequest(
+            tenant_id=session_config.tenant_id,
+            user_id=session_config.user_id,
+            parent_message_id=session_config.parent_message_id,
+            session_id=session_config.session_id,
+            workspace_id=session_config.workspace_id,
+            llm=LLMParamRequest(
+                provider=session_config.provider,
+                model=session_config.model,
+                temperature=session_config.temperature,
+                url=session_config.url,
+                api_key=session_config.api_key,
+                thinking_level=session_config.thinking_level,
+            ),
+            messages=messages,
+        )
+
+        sub_id = loop_config.sub_id
+        headers = loop_config.headers
+
+        session_id = session_config.session_id
+
+        if retry_flag:
+            response: BaseResponse = await self.cloud_client.events.retry(sub_id, session_id, body,headers=headers)
+        else:
+            response: BaseResponse = await self.cloud_client.events.submit(sub_id, session_id, body,headers=headers)
+
+        return response
+
+    async def on_process_tool(
+        self,
+        *,
+        session_id: str,
+        tool_id: str,
+        loop_config: SubLoopConfig,
+        session_config: SubLoopSessionConfig,
+    ) -> None:
+        """工具审批完成后异步触发执行，后续状态更新与事件推送交由 Loop / 回调统一处理。"""
+
+        worker = await self._get_sub_worker(loop_config,session_config)
+
+        task = asyncio.create_task(
+            self._run_approval_completed(
+                sub_id=loop_config.sub_id,
+                session_id=session_id,
+                tool_id=tool_id,
+                user_token=loop_config.user_token,
+            ),
+            name=f"tool-approval:{self.bridge.client_id}:{tool_id}",
+        )
+
+        worker._bg_tasks.add(task)
+        task.add_done_callback(worker._bg_tasks.discard)
+
     async def on_tool_miss(
         self,
         *,
         loop_config: SubLoopConfig,
-        model_config: SubLoopModelConfig,
+        session_config: SubLoopSessionConfig,
         tool_results: list[ToolExecutionResult]
     ) -> None:
         """工具审批完成后异步触发执行，后续状态更新与事件推送交由 Loop / 回调统一处理。"""
 
-        await self.submit(loop_config,model_config)
-        worker = self._workers.get(loop_config.sub_id)
-        if not worker:
-            raise ValueError("work not start")
+        worker = await self._get_sub_worker(loop_config,session_config)
 
         for result in tool_results:
-            await worker.on_execution_result(result)
+            await worker._on_publish_tool_result(result)
 

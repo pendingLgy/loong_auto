@@ -242,6 +242,50 @@ class ToolRunner:
             run_status=ToolRunStatus.RUNNING,
             content="Tool running",
         )
+    async def execute_skip_by_id(
+        self,
+        session_id: str,
+        tool_id: str,
+        *,
+        sub_id: str,
+        user_token: str,
+        reason:str,
+    ) -> ToolExecutionResult | None:
+        """
+            跳过方法执行
+        """
+        pending_task = await self._pending_tool_task_service.get_task(
+            session_id=session_id,
+            tool_id=tool_id,
+            user_token=user_token,
+        )
+        if pending_task is None:
+            return None
+
+        parent_message_id = pending_task.parent_message_id or ""
+
+        await self._pending_tool_task_service.update_status(
+            session_id,
+            tool_id,
+            approval_status=ToolApprovalStatus.REJECTED,
+            run_status=ToolRunStatus.FAILED,
+            user_token=user_token,
+            result=reason,
+        )
+
+        skipToolExecutionResult = ToolExecutionResult(
+            session_id=pending_task.session_id,
+            parent_message_id=parent_message_id,
+            tool_id=pending_task.tool_id,
+            tool_name=pending_task.tool_name,
+            approval_status=ToolApprovalStatus.REJECTED,
+            run_status=ToolRunStatus.FAILED,
+            content=reason,
+        )
+
+        await self._emit_completed(sub_id, skipToolExecutionResult)
+
+        return skipToolExecutionResult
 
     def submit(
         self,

@@ -9,6 +9,7 @@ from fastapi.responses import StreamingResponse
 
 from loong_contracts.agent.models import LoopEvent
 from loong_contracts.common.llm_message_constant import GlobalMessageStatus
+from loong_contracts.utils import Response
 from loong_contracts.utils.datetime_util import utcnow
 from loong_local.core.context import SessionContext
 from loong_local.loop.agent_loop import AgentLoop, SubLoopConfig
@@ -69,3 +70,19 @@ async def subscribe(
             "X-Local-Request-ID": session_context.local_request_id,
         },
     )
+
+
+@router.post("/{session_id}/stop")
+async def stop(
+    request: Request,
+    session_id:str
+):
+    session_context: SessionContext = request.state.session_context
+    sub_id =session_context.sub_id
+    agent_loop: AgentLoop = session_context.agent_loop
+
+    result = await agent_loop.stop_sub_event(sub_id,session_id)
+    if result is None:
+        return Response.fail(request,msg="Request fail")
+
+    return result
