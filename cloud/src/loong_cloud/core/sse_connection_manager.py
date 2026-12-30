@@ -24,6 +24,7 @@ SAVE_TRIGGER_EVENTS: frozenset[str] = frozenset(
         GlobalMessageStatus.STOP.value,
         GlobalMessageStatus.TOOL_CALLING.value,
         GlobalMessageStatus.THINKING_END.value,
+        GlobalMessageStatus.ERROR.value,
     }
 )
 

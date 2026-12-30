@@ -1,8 +1,10 @@
 """提交对话消息，通过独立的 SSE 长连接推送执行结果。"""
 
 import asyncio
+import json
 from collections.abc import AsyncIterator
 from contextlib import aclosing
+from typing import List
 
 from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -10,6 +12,7 @@ from fastapi.responses import StreamingResponse
 from loguru import logger
 
 from agent.adapters import ModelError
+from agent.message_check import complete_tool_messages
 from core.sse_connection_manager import (
     HEARTBEAT_INTERVAL_SECONDS,
     SAVE_TRIGGER_EVENTS,
@@ -25,7 +28,7 @@ from loong_cloud.agent.tools import DEFAULT_LOCAL_TOOLS
 from loong_cloud.config.config_model import ModelConfig
 from loong_cloud.core.exceptions import StorageError
 from loong_cloud.core.logging import log_exception
-from loong_cloud.prompt.sys_prompt import file_markdown_prompt
+from loong_cloud.prompt.sys_prompt import file_markdown_prompt, exception_handle_prompt, role_prompt
 from loong_cloud.storage.message_store import MessageStore
 from loong_cloud.storage.session_store import SessionStore
 from loong_contracts.agent.models import LoopEvent, Message, ModelRequest, ToolDetail
@@ -210,26 +213,21 @@ async def submit_message(
             api_key=llm.api_key,
         )
         tools = body.tools
-        messages = await message_store.add_message(body)
+        messages:List[Message] | None = await message_store.add_message(body)
         if messages is None:
             channel.session_busy[session_id] = False
             return Response.fail(request, code=409, msg="not new message")
 
-        messages.insert(
-            0,
-            Message(
-                id=f"cloud_sys_{uuid_str()}",
-                role=GlobalMessageRole.SYSTEM,
-                content=file_markdown_prompt(),
-            ),
-        )
+        new_messages, supplemented = complete_tool_messages(messages, provider=llm.provider)
+
+        load_sys_prompt(new_messages)
 
         model_request = ModelRequest(
             client_id=client_id,
             sub_id=sub_id,
             session_id=session_id,
             parent_message_id=body.parent_message_id,
-            messages=messages,
+            messages=new_messages,
             tools=tools,
             enable_summary=body.enable_summary,
             thinking_level=body.llm.thinking_level,
@@ -311,14 +309,10 @@ async def retry_message(
                                                                 workspace_id=body.workspace_id,
                                                                 provider=llm.provider)
 
-        messages.insert(
-            0,
-            Message(
-                id=f"cloud_sys_{uuid_str()}",
-                role=GlobalMessageRole.SYSTEM,
-                content=file_markdown_prompt(),
-            ),
-        )
+        if not messages:
+            return Response.fail(request, msg="Not found message")
+
+        load_sys_prompt(messages)
 
         model_request = ModelRequest(
             client_id=client_id,
@@ -449,3 +443,30 @@ async def _run_dialogue(
     finally:
         channel.session_busy[session_id] = False
         channel.session_tasks.pop(session_id, None)
+
+
+def load_sys_prompt(messages: list[Message]):
+    messages.insert(
+        0,
+        Message(
+            id=f"cloud_sys_{uuid_str()}",
+            role=GlobalMessageRole.SYSTEM,
+            content=role_prompt(),
+        ),
+    )
+    messages.insert(
+        1,
+        Message(
+            id=f"cloud_sys_{uuid_str()}",
+            role=GlobalMessageRole.SYSTEM,
+            content=file_markdown_prompt(),
+        ),
+    )
+    messages.insert(
+        2,
+        Message(
+            id=f"cloud_sys_{uuid_str()}",
+            role=GlobalMessageRole.SYSTEM,
+            content=exception_handle_prompt(),
+        ),
+    )

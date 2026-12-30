@@ -4,7 +4,6 @@ import time
 from dataclasses import asdict
 from typing import Any, List
 
-from agent.message_handler import complete_tool_messages
 from loong_contracts.agent.models import Message, ToolDetail
 from loong_contracts.common.llm_message_constant import GlobalMessageRole, GlobalMessageStatus
 from loong_contracts.common.tool_constant import ToolApprovalStatus, ToolRunStatus
@@ -12,10 +11,11 @@ from loong_contracts.request.message import AddMessageRequest
 from loong_contracts.response.base import BasePageResponse
 from loong_contracts.response.message import RawMessageResponse
 from loong_contracts.utils.datetime_util import utcnow
-from sqlalchemy import and_, func, insert, or_, select, update
+from sqlalchemy import func, insert, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from loong_cloud import schema
+from loong_cloud.agent.message_check import complete_tool_messages
 from loong_cloud.core.exceptions import StorageError
 from loong_cloud.db.db_proxy import AsyncDatabaseProxy
 from loong_cloud.model import MessageRecord, ToolExecutionRecord, ToolStatusUpdate
@@ -445,19 +445,18 @@ class MessageStore:
         rows: list[RawMessageResponse],
     ) -> list[RawMessageResponse]:
         """把工具执行表的审核状态与运行状态附加到工具结果消息。"""
-        targets: list[tuple[str, str, RawMessageResponse]] = []
-        keys: set[tuple[str, str]] = set()
+        target_tool_call_messages: dict[str,RawMessageResponse] = {}
+        tool_call_ids: set[str] = set()
+
         for row in rows:
-            row_parent_id = str(row.message_id)
             for tool_message in row.tool_call_messages or []:
                 if not tool_message.tool_call_id:
                     continue
-                parent_message_id = str(tool_message.parent_message_id or row_parent_id)
-                tool_call_id = str(tool_message.tool_call_id)
-                key = (parent_message_id, tool_call_id)
-                keys.add(key)
-                targets.append((parent_message_id, tool_call_id, tool_message))
-        if not targets:
+                tool_call_id = tool_message.tool_call_id
+                tool_call_ids.add(tool_call_id)
+                target_tool_call_messages.setdefault(tool_call_id,tool_message)
+
+        if len(tool_call_ids) < 1:
             return rows
 
         async with self.db.session() as session:
@@ -467,23 +466,17 @@ class MessageStore:
                         self.tool_execution_table.c.tenant_id == tenant_id,
                         self.tool_execution_table.c.user_id == user_id,
                         self.tool_execution_table.c.session_id == session_id,
-                        or_(*[
-                            and_(
-                                self.tool_execution_table.c.parent_message_id == parent_message_id,
-                                self.tool_execution_table.c.tool_call_id == tool_call_id,
-                            )
-                            for parent_message_id, tool_call_id in keys
-                        ]),
+                        self.tool_execution_table.c.tool_call_id.in_(tool_call_ids),
                     )
                 )
             ).mappings().all()
 
         status_by_key = {
-            (str(item["parent_message_id"]), str(item["tool_call_id"])): item
+            str(item["tool_call_id"]): item
             for item in execution_rows
         }
-        for parent_message_id, tool_call_id, tool_message in targets:
-            status = status_by_key.get((parent_message_id, tool_call_id))
+        for tool_call_id, tool_message in target_tool_call_messages.items():
+            status = status_by_key.get(tool_call_id)
             if status is None:
                 continue
             tool_message.approval_status = ToolApprovalStatus(status["approval_status"])
