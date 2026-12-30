@@ -654,15 +654,32 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
       parent_msg.stop_flag = true
     } else {
       const existing = list.find((item) => item.message_id === message.id);
-      if (!existing) {
-        console.error("Not find message.", {
+      if (existing) {
+        if (existing.content && existing.content.length > 0) {
+          existing.content = existing.content + "\n" + message.content;
+        } else {
+          existing.content = message.content ?? "";
+        }
+        existing.stop_flag = true
+      } else {
+        list.push({
+          id: message.id,
           message_id: message.id,
-          payload,
-        });
-        return;
+          parent_message_id: message.parent_message_id ?? null,
+          session_id: sessionId,
+          role: MessageRoles.ASSISTANT,
+          content: message.content,
+          model: message.model ?? null,
+          created: message.created ?? Math.floor(Date.now() / 1000),
+          finish_reason: message.finish_reason ?? null,
+          status: type,
+          tool_calls: null,
+          tool_call_id: null,
+          history: true,
+          streaming: false,
+          stop_flag: true,
+        } as LocalChatMessage);
       }
-      existing.content = existing.content + message.content
-      existing.stop_flag = true
     }
 
     saveMessages(sessionId)

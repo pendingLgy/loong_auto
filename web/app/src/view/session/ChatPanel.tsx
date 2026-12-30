@@ -529,6 +529,7 @@ export function ChatPanel(props: ChatPanelProps) {
     ])
       .then(() => {
         setLoading(true);
+        setWaitingSse(false);
         do_subscribe();
         requestAnimationFrame(() => {
           scrollToBottomImmediate();

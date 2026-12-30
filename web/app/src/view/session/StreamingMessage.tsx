@@ -1,5 +1,11 @@
-import {ChatAssistantMessage, ChatToolApproval, ChatToolList, type ChatTool} from "@loong/ui";
-import type {ToolCall} from "@loong/web-api";
+import {
+  ChatAssistantMessage,
+  ChatToolApproval,
+  ChatToolList,
+  type ChatTool,
+  ChatToolCallStatus
+} from "@loong/ui";
+import {MessageStatus, ToolCall, ToolRunStatusEnum} from "@loong/web-api";
 
 import type {LocalChatMessage} from "../../runtime/session";
 
@@ -112,9 +118,9 @@ export function StreamingAssistantMessage(props: StreamingAssistantMessageProps)
   onCleanup(clearTimer);
 
   const tools = () => toChatTools(props.toolCalls, props.toolCallMessages);
-  const currentTool = () => props.status === "tool_calling"
+  const currentTool = () => props.status === MessageStatus.TOOL_CALLING
     ? tools()
-      .filter((tool) => tool.toolCallStatus === "running")
+      .filter((tool) => tool.toolCallStatus === ToolRunStatusEnum.RUNNING)
       .map((tool) => tool.description || tool.name)
       .join("、")
     : undefined;
