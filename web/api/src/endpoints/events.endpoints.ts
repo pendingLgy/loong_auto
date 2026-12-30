@@ -2,10 +2,13 @@ import {defineEndpoint} from "../core";
 import type {AddMessageRequest} from "../types";
 
 export const EVENT_ENDPOINTS = {
-  subscribe: defineEndpoint<{ clientId: string; signal?: AbortSignal }, Response>(
+  subscribe: defineEndpoint<{signal?: AbortSignal }, Response>(
     "GET",
     "/api/cloud/sse/subscribe",
-    {rawResponse: true},
+  ),
+  stop: defineEndpoint<{sessionId:string}, Response>(
+    "POST",
+    "/api/cloud/sse/{sessionId}/stop",
   ),
   submit: defineEndpoint<
     { sessionId: string; body: AddMessageRequest },

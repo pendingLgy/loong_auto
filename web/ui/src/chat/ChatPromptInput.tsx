@@ -35,6 +35,7 @@ export interface ChatPromptInputProps {
   /** 正在生成时显示暂停按钮。 */
   busy?: boolean;
   onPause?: () => void;
+  onStop: () => Promise<void>;
   /** 已上传附件列表。 */
   attachments?: ChatAttachment[];
   onRemoveAttachment?: (id: string) => void;
@@ -67,6 +68,7 @@ export function ChatPromptInput(props: ChatPromptInputProps) {
   const {t} = useUiI18n();
   const [hasContent, setHasContent] = createSignal(false);
   const [sending, setSending] = createSignal(false);
+  const [stop, setStop] = createSignal(false);
   const [permissionMenuOpen, setPermissionMenuOpen] = createSignal(false);
   let permissionRef: HTMLDivElement | undefined;
   const [internalPermission, setInternalPermission] = createSignal<ChatPermission>(props.defaultPermission ?? "read");
@@ -166,6 +168,17 @@ export function ChatPromptInput(props: ChatPromptInputProps) {
     setHasContent(false);
   };
 
+  const stop_sse = async () => {
+
+    setStop(true)
+    try {
+      await props.onStop()
+    } finally {
+      setStop(false)
+    }
+
+
+  }
   return (
     <div class="">
       <div
@@ -280,23 +293,31 @@ export function ChatPromptInput(props: ChatPromptInputProps) {
 
           </div>
 
-          <button
-            type="button"
-            onClick={send}
-            disabled={sending() || (!props.busy && !hasContent())}
-            aria-label={props.busy ? (props.pauseLabel ?? t("chat.pause", "暂停")) : (props.sendLabel ?? t("chat.send", "发送"))}
-            aria-busy={sending() ? "true" : "false"}
-            title={props.busy ? (props.pauseLabel ?? t("chat.pause", "暂停")) : (props.sendLabel ?? t("chat.send", "发送"))}
-            class={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg outline-none transition focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-50 ${
-              props.busy
-                ? "bg-slate-700 text-white hover:bg-slate-600 focus-visible:ring-slate-500/40"
-                : "bg-indigo-500 text-white hover:bg-indigo-600 focus-visible:ring-indigo-500/40"
-            }`}
-          >
-            {props.busy
-              ? <PauseIcon class="h-4 w-4"/>
-              : <SendIcon class="h-4 w-4"/>}
-          </button>
+          <Show when={!props.busy} fallback={
+            <><button
+              type="button"
+              onClick={stop_sse}
+              disabled={stop()}
+              aria-label={(props.pauseLabel ?? t("chat.pause", "暂停"))}
+              aria-busy={sending() ? "true" : "false"}
+              title={(props.pauseLabel ?? t("chat.pause", "暂停"))}
+              class={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg outline-none transition focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-50 bg-slate-700 text-white hover:bg-slate-600 focus-visible:ring-slate-500/40`}
+            >
+              <PauseIcon class="h-4 w-4"/>
+            </button></>
+          }>
+            <button
+              type="button"
+              onClick={send}
+              disabled={sending() || (!props.busy && !hasContent())}
+              aria-label={(props.sendLabel ?? t("chat.send", "发送"))}
+              aria-busy={sending() ? "true" : "false"}
+              title={(props.sendLabel ?? t("chat.send", "发送"))}
+              class={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg outline-none transition focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-50 bg-indigo-500 text-white hover:bg-indigo-600 focus-visible:ring-indigo-500/40`}
+            >
+              <SendIcon class="h-4 w-4"/>
+            </button>
+          </Show>
         </div>
 
       </div>

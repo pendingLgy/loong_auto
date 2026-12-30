@@ -20,6 +20,7 @@ import {saveSessionConfig} from "../../store/session-config";
 import {emitRefreshWorkspaceSessions} from "../../event-bus";
 import {toErrorMessage} from "../../runtime/http/http-client";
 import {useChatContext} from "../../context/ChatContext";
+import {newId} from "../../runtime/session/sse-message-util";
 
 export interface ComposePromptEditProps {
   conversationId?: string;
@@ -182,7 +183,7 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
     setAttachments((current) => [
       ...current,
       ...files.map((file) => ({
-        id: crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+        id: newId("file"),
         name: file.name,
       })),
     ]);
@@ -218,6 +219,14 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
     setWorkspaces(rows);
   }
 
+  const stopSee = async () => {
+    try {
+      const result = await serverApiClient.events.stop({sessionId: sessionId()});
+    } catch (e) {
+      setSendError(toErrorMessage(e))
+    }
+  }
+
   onSettled(() => {
     void loadWorkSpaces();
     void loadModels();
@@ -244,6 +253,7 @@ export function ComposePromptEdit(props: ComposePromptEditProps) {
         onRemoveAttachment={(id) => setAttachments((current) =>
           current.filter((attachment) => attachment.id !== id))}
         onSend={sendPrompt}
+        onStop={stopSee}
         busy={props.waitingSse ? props.waitingSse() : false}
         permission={selectedPermission()}
         onPermissionChange={setSelectedPermission}
