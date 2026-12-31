@@ -9,6 +9,9 @@
 - `cloud/src/loong_cloud/agent/adapters/openai.py`
 - `cloud/src/loong_cloud/agent/adapters/deepseek.py`
 - `cloud/src/loong_cloud/agent/adapters/claude.py`
+- `cloud/src/loong_cloud/agent/adapters/gemini.py`
+- `cloud/src/loong_cloud/agent/message_check.py`
+- `cloud/src/loong_cloud/storage/message_store.py`
 - `cloud/src/loong_cloud/core/sse_connection_manager.py`
 - `shared/contracts/src/loong_contracts/agent/models.py`
 - `shared/contracts/src/loong_contracts/common/llm_message_constant.py`
@@ -81,8 +84,9 @@ POST /api/events/chat/{sub_id}/messages/{session_id}
 1. 从 X-Client-ID 读取 client_id
 2. 按 tenant_id + user_id + client_id 查找 EventSession
 3. 检查 SSE 连接存在且当前 session 不忙碌
-4. 保存用户消息
-5. 创建 ModelRequest(
+4. 保存用户消息，并对历史消息执行工具调用链完整性检查
+5. 注入系统提示词（角色、文件说明、异常处理）
+6. 创建 ModelRequest(
        client_id=client_id,
        sub_id=sub_id,
        session_id=session_id,
@@ -92,8 +96,8 @@ POST /api/events/chat/{sub_id}/messages/{session_id}
        enable_summary=...,
        thinking_level=...
    )
-6. 创建 _run_dialogue 后台任务
-7. 将 AgentLoop 事件按 session_id 写入 EventSession 队列
+7. 创建 _run_dialogue 后台任务
+8. 将 AgentLoop 事件按 session_id 写入 EventSession 队列
 ```
 
 重试接口：
@@ -108,14 +112,39 @@ Local 侧提交入口：
 
 ```text
 POST /api/cloud/session/{session_id}/message
-  -> AgentLoop.submit(config, model_config)
+  -> AgentLoop.on_send_messages(loop_config, session_config, messages)
        -> 确保 sub_id 对应的 worker 运行
-       -> 保存本轮模型配置，供后续自动回传工具结果使用
+       -> 保存本轮模型与会话配置，供后续自动回传工具结果使用
        -> CloudSSEBridge.ensure_connected(sub_id, headers)
        -> POST /api/events/chat/{sub_id}/messages/{session_id}
 ```
 
 Cloud SSE 连接由 Local 首次提交消息时按需建立，而不是由浏览器订阅动作直接建立。
+
+### 2.3 停止生成
+
+```text
+Web
+  │ POST /api/cloud/sse/{session_id}/stop
+  ▼
+local proxy_sse_api.stop
+  └─ AgentLoop.stop_sub_event(sub_id, session_id)
+       └─ cloud_client.events.stop(session_id, headers=worker.config.headers)
+            └─ POST /api/events/chat/{session_id}/stop
+                 ├─ Header: X-Client-ID
+                 └─ channel.session_stop[session_id] = True
+```
+
+Cloud 对话循环检测到 `session_stop[session_id]` 后调用 `executor.stop_sse()`，停止当前模型流并发送 `STOP`：
+
+```text
+STOP
+  content = 已收集的文本
+  没有已收集文本时 content = ""
+  tool_calls = None
+```
+
+停止生成只中断当前会话的这一轮流式回复，不会删除会话或消息历史。
 
 ## 3. GlobalMessageStatus
 
@@ -302,13 +331,13 @@ TOOL_WAITING_APPROVED
 POST /api/tools/{session_id}/approved/{tool_id}
    ├─ approved=false
    │    -> 更新为 rejected/success
-   │    -> AgentLoop.on_tool_approval_completed()
+   │    -> AgentLoop.on_process_tool(...)
    │    -> 下游接收 TOOL_CALLED（approval_status=rejected）
    │    -> HTTP 返回工具拒绝结果
    │
    └─ approved=true
         -> 更新为 approved/running
-        -> AgentLoop.on_tool_approval_completed()
+        -> AgentLoop.on_process_tool(...)
         -> ToolRunner.execute_by_id()
         -> 下游接收 TOOL_RUNNING / TOOL_CALLED
 ```
@@ -332,9 +361,10 @@ AgentLoop._route_tool_completed()
    │    content=...
    │    approval_status=...
    │    run_status=...
-   └─ 全部完成后调用 cloud_client.events.submit(
-         sub_id, session_id, body, headers
+   └─ 全部完成后调用 on_send_messages(
+         loop_config, session_config, messages=tool_messages
       )
+        └─ cloud_client.events.submit(sub_id, session_id, body, headers)
    │
    ▼
 Cloud 再次调用模型
@@ -347,6 +377,45 @@ all_messages -> done
 ```
 
 同一轮存在多个工具时，Local AgentLoop 会等待同一个 `parent_message_id` 下的所有工具完成/拒绝后，一次性提交本轮工具结果并续跑 Cloud；同一批提交会按 `(sub_id, parent_message_id)` 去重。
+
+### 6.5 工具调用链检查
+
+Cloud 在保存、加载历史消息以及提交下一轮模型请求前，会通过 `complete_tool_messages(messages, provider)` 修复消息中的工具调用链：
+
+```text
+1. 去除孤立 TOOL 消息（没有对应 assistant TOOL_CALLING）
+2. 同一 tool_call_id 只保留第一条工具结果
+3. 检查每个 assistant.tool_calls 是否都有终态结果
+     run_status 为 success/failed 才视为完成
+     缺失或未完成时补齐失败的 TOOL 消息：
+       status = tool_called
+       approval_status = rejected
+       run_status = failed
+       content = "Tool 'xxx' result missing" 或 "incomplete status: ..."
+4. 按 assistant.tool_calls 声明顺序重排对应的 TOOL 消息
+```
+
+修复后的消息用于构造 `ModelRequest`，并在本地保存历史发生补齐时更新会话消息版本。系统提示词会在此之后注入，并按角色提示、文件说明、异常处理提示的顺序放在消息开头。
+
+### 6.6 Local 工具轮次上限
+
+Local AgentLoop 通过 `SubLoopConfig.max_turn_count` 限制单次消息的工具轮次，默认 `10`，来自 `GlobalConfig.max_turn_count`（配置项 `max_turn_count`，环境变量 `LOONG_MAX_TURN_COUNT`）。
+
+```text
+每收到一个 TOOL_CALLING
+  -> 根据 parent_message_id 累计 current_turn
+
+current_turn <= max_turn_count
+  -> 正常调用 ToolRunner.execute_by_id()
+
+current_turn > max_turn_count
+  -> worker.phase = ERROR
+  -> 跳过工具真实执行，调用 execute_skip_by_id()
+  -> 工具结果写入 rejected/failed
+  -> reason = "Exceeded the maximum number of turns {max_turn_count}."
+```
+
+轮次超限时，工具结果仍按 `TOOL_CALLED` 状态回传并参与本批工具结果提交，避免 Cloud 侧消息链缺少对应结果。
 
 ## 7. enable_summary 与 DONE
 
@@ -517,6 +586,7 @@ Cloud `HeartbeatStreamingResponse` 在发送以下事件时触发消息保存：
 stop
 tool_calling
 thinking.end
+error
 ```
 
 处理流程：
@@ -555,6 +625,8 @@ all_messages             -> 完整汇总
 done                     -> 本轮 Loop 结束
 error=true               -> 显示错误并停止加载
 ```
+
+用户主动停止生成时，Web 调用 `POST /api/cloud/sse/{session_id}/stop`；随后仍以服务端返回的 `stop`（或错误场景的 `error`）事件作为界面状态结束依据。
 
 ## 14. 当前限制
 

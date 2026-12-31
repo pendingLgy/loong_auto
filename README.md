@@ -24,7 +24,7 @@ Loong Auto 采用 Monorepo 组织云端服务、本地网关与用户界面。�
 | 工具 Loop | Local AgentLoop/ToolRunner 调度、非危险工具自动执行、危险工具人工审批、结果回传与云端续跑 |
 | Web | SolidJS 2 界面、登录、会话列表、SSE 聊天、thinking/工具执行、右侧插件面板、工作区目录与文件浏览 |
 | TUI / Electron | 工程骨架，持续建设中 |
-| LLM 与任务编排 | OpenAI Responses、DeepSeek reasoning、Claude Messages 适配器；thinking 与工具调用链路持续完善 |
+| LLM 与任务编排 | OpenAI Responses、DeepSeek reasoning、Claude Messages、Gemini 适配器；工具调用链完整性与轮次限制 |
 
 ## 整体架构
 
@@ -85,6 +85,9 @@ Web 右侧栏默认显示插件面板，不自动打开目录或文件。当前�
 - OpenAI Responses API；
 - DeepSeek Chat Completions，支持 `thinking_level` 与 reasoning；
 - Claude Messages API，支持 thinking 与工具调用。
+- Gemini API，支持 thinking 与工具调用。
+
+对话支持停止生成：Web 调用本地 `/api/cloud/sse/{session_id}/stop` 后，本地 AgentLoop 转发 Cloud 停止接口，模型适配器结束当前流并返回 `stop`。云端在模型请求前会检查并补齐工具调用链；本地默认最多执行 `max_turn_count=10` 轮工具调用，可通过 YAML 的 `max_turn_count` 或 `LOONG_MAX_TURN_COUNT` 调整。
 
 SSE 流使用 `LoopEvent.last_message_event` 表示事件类型，包含：
 
@@ -236,7 +239,7 @@ LOONG_TOKEN_CONFIG__ACCESS_TTL=3600
 LOONG_TOKEN_CONFIG__REFRESH_TTL=604800
 ```
 
-本地网关使用 YAML 配置。exe 模式从当前工作目录读取 `config.yaml` 和 `uvicorn.yaml`，不需要额外参数；`uv` 模式读取 `LOONG_LOCAL_CONFIG_PATH`。具体字段见 [本地网关构建与运行](local/BUILD.md)。
+本地网关使用 YAML 配置。exe 模式从当前工作目录读取 `config.yaml` 和 `uvicorn.yaml`，不需要额外参数；`uv` 模式读取 `LOONG_LOCAL_CONFIG_PATH`。`max_turn_count` 控制单次消息的最大工具轮次，默认 `10`，可用环境变量 `LOONG_MAX_TURN_COUNT` 覆盖。具体字段见 [本地网关构建与运行](local/BUILD.md)。
 
 进程环境变量可覆盖文件配置。真实密钥、运行日志及数据库文件不应提交到仓库。
 

@@ -1,33 +1,37 @@
 ﻿# Local AgentLoop 架构
 
-AgentLoop 位于 `local/src/loong_local/loop`，负责在一条 Cloud SSE 连接上按 `sub_id` 分发对话事件，并协调本地工具任务的持久化、审批、执行、结果回传和停止控制。
+AgentLoop 位于 `local/src/loong_local/loop`，负责管理一条 Cloud SSE 连接、按 `sub_id` 分发事件、驱动 SubLoopWorker、协调本地工具执行与工具结果回传。
 
 ## 1. 架构
 
 ```text
-                        ┌──────────────────────────────┐
-                        │        Cloud Service         │
-                        │  LLM / SSE / 消息持久化       │
-                        └───────────────┬──────────────┘
-                                        │
-                        一条 client_id SSE 连接
-                                        │
-                        ┌───────────────▼──────────────┐
-                        │      CloudSSEBridge          │
-                        │ 上下游订阅 / 事件分流          │
-                        │ 重连 / 心跳 / 终止状态         │
-                        └───────┬──────────────┬───────┘
-                                │              │
-                    upstream    │              │ downstream
+                         ┌──────────────────────────────┐
+                         │        Cloud Service         │
+                         │  LLM / SSE / 消息持久化       │
+                         └───────────────┬──────────────┘
+                                         │
+                         单条 client_id SSE 连接
+                                         │
+                         ┌───────────────▼──────────────┐
+                         │      CloudSSEBridge          │
+                         │  读取 SSE -> 单一 stream 队列  │
+                         └───────────────┬──────────────┘
+                                         │
+                         ┌───────────────▼──────────────┐
+                         │          AgentLoop           │
+                         │  stream pump / 事件分发        │
+                         │  worker 绑定 / 心跳 / 自动关连  │
+                         └───────┬──────────────┬───────┘
+                                 │              │
+                   按 sub_id 分发│              │
                                 ▼              ▼
                      ┌──────────────────┐  ┌──────────────────┐
-                     │ _SubLoopWorker   │  │ Browser SSE      │
-                     │ (按 sub_id)      │  │ consumer         │
-                     └────────┬─────────┘  └──────────────────┘
-                              │
-                              │ TOOL_CALLING
-                              ▼
-                     ┌──────────────────┐
+                     │ SubLoopWorker A  │  │ SubLoopWorker N  │
+                     │ 下游事件队列      │  │ 下游事件队列      │
+                     └────────┬─────────┘  └────────┬─────────┘
+                              │ pull_event            │
+                              ▼                       ▼
+                     ┌──────────────────┐   Web/客户端 SSE
                      │   ToolRunner     │
                      │ 准入 / 审批分流   │
                      └────────┬─────────┘
@@ -40,60 +44,68 @@ AgentLoop 位于 `local/src/loong_local/loop`，负责在一条 Cloud SSE 连接
                      ┌──────────────────┐
                      │ pending_tool_tasks│
                      └──────────────────┘
-
-               工具结果由 AgentLoop 自动提交回 Cloud
 ```
 
 ### 核心组件
 
 | 组件 | 文件 | 职责 |
 | --- | --- | --- |
-| `CloudSSEBridge` | `loop/brige/cloud_sse_bridge.py` | 维护单条 Cloud SSE 连接及各 `sub_id` 上下游订阅，负责重连、心跳、事件分流和终止状态 |
-| `SSESubscription` | `loop/brige/sse_event.py` | 单个上游/下游订阅的异步事件队列 |
-| `_SubLoopWorker` | `loop/agent_loop.py` | 每个 `sub_id` 的消费循环、工具持久化与派发、心跳、协议事件推送和回合计数 |
-| `ToolRunner` | `loop/tool/tool_runner.py` | 工具准入、危险审批分流、后台执行去重、状态回写、完成回调 |
-| `AgentLoop` | `loop/agent_loop.py` | 管理 worker、Cloud 连接、消息提交、审批恢复、工具结果回传和关闭监控 |
-| `ToolExecutor` | `tools/tool_executor.py` | 执行已准入的工具 |
-| `PendingToolTaskService` | `service/pending_tool_task_service.py` | 持久化与查询 `pending_tool_tasks` |
+| `CloudSSEBridge` | `loop/brige/cloud_sse_bridge.py` | 建立并读取单条 Cloud SSE 连接，将 `LoopEvent` 写入 `SSESubscription` stream；提供 `start()` / `close()` / `subscribe()` |
+| `SSESubscription` | `loop/brige/sse_event.py` | Cloud SSE 的异步事件队列，供 AgentLoop stream pump 消费 |
+| `AgentLoop` | `loop/agent_loop.py` | 管理 bridge、worker 绑定、事件分发、心跳、延迟关连、消息提交、工具审批恢复与工具结果回传 |
+| `SubLoopWorker` | `loop/sub_loop_worker.py` | 每个 `sub_id` 的状态和下游队列；接收事件、持久化/派发工具调用、执行回合计数并生成工具状态事件 |
+| `ToolRunner` | `loop/tool/tool_runner.py` | 工具准入、危险审批分流、后台执行去重、状态回写和完成回调 |
+| `ToolExecutor` | `tools/tool_executor.py` | 执行已准入的本地工具 |
+| `PendingToolTaskService` | `service/pending_tool_task_service.py` | 持久化及查询 `pending_tool_tasks` |
+| API 构造辅助 | `api/base.py` | `build_subLoopConfig()` / `build_subLoopSessionConfig()` 统一组装 Loop 配置 |
 
 ### 配置对象
 
 ```text
-SubLoopConfig
+SubLoopConfig（每个 sub_id）
   sub_id
   user_token
   headers
-  connect_timeout / poll_timeout / heartbeat_interval
-  pause_on_approval
+  connect_timeout
+  poll_timeout
+  heartbeat_interval
   max_turn_count（默认 10，来自 GlobalConfig.max_turn_count）
 
-SubLoopSessionConfig
+SubLoopSessionConfig（每个会话/模型配置）
   tenant_id / user_id / session_id / workspace_id
   parent_message_id
   provider / model / temperature / url / api_key / thinking_level
   tools
   enable_summary
+
+SubLoopState
+  client_id
+  sub_id
+  connected（默认 true）
+  phase（idle / running / waiting_approval / done / error）
+  pending_tool_ids
+  last_event
+  error
 ```
 
-`SubLoopState` 保存运行时状态：`client_id`、`sub_id`、`phase`、`pending_tool_ids`、`last_event`、`error`。
+`max_turn_count` 用于限制单次消息的工具调用轮次，默认 `10`；可通过本地 YAML 的 `max_turn_count` 或环境变量 `LOONG_MAX_TURN_COUNT` 配置。
 
 ### 应用装配
 
 ```text
 app.py
-  ├─ 创建 CloudSSEBridge(cloud_client, client_id)
+  ├─ 创建 CloudClient
   ├─ 创建 ToolExecutor
   ├─ 创建 AgentLoop(
-  │      bridge,
+  │      client_id,
+  │      cloud_client,
   │      executor,
   │      pending_tool_task_service,
   │      session_config_service,
-  │      cloud_client,
   │  )
-  └─ 挂载到 app.state.agent_loop
-
-SessionContext
-  └─ agent_loop
+  │    └─ 内部创建 CloudSSEBridge 和 ToolRunner
+  ├─ lifespan 启动：await agent_loop.start()
+  └─ lifespan 关闭：await agent_loop.stop()
 ```
 
 ## 2. 触发流程
@@ -104,21 +116,27 @@ SessionContext
 Web
   │ GET /api/cloud/sse/subscribe
   ▼
-local proxy_sse_api.subscribe
-  ├─ 读取 GlobalConfig.max_turn_count
-  ├─ agent_loop.start_sub(SubLoopConfig(
-  │      sub_id=session_context.sub_id,
-  │      user_token=user_token,
-  │      headers=...,
-  │      pause_on_approval=True,
-  │      max_turn_count=...,
-  │  ))
-  ├─ downstream = bridge.subscribe_downstream(sub_id)
-  ├─ 输出 connected SSE 事件
-  └─ 持续读取 downstream 队列并推送给浏览器
+proxy_sse_api.subscribe
+  ├─ loop_config = build_subLoopConfig(session_context, max_turn_count)
+  ├─ worker = await agent_loop.bind_worker(config=loop_config)
+  ├─ 返回 connected SSE 事件（带 sub_id）
+  └─ 循环调用 worker.pull_event()
+       └─ 将下游事件写入浏览器 StreamingResponse
 ```
 
-Web 断开 SSE 后，`proxy_sse_api` 在 `finally` 中调用 `agent_loop.stop_sub(sub_id)` 回收该 `sub_id` 的 worker 和订阅。该步骤不建立 Cloud SSE 连接。
+连接断开时：
+
+```text
+proxy_sse_api finally
+  ├─ worker.mark_disconnected("stream closed")
+  ├─ 延迟 10 秒
+  ├─ 如果该 sub_id 仍绑定同一个 worker 且 worker.state.connected 仍为 false
+  │    ├─ await agent_loop.unbind_worker(sub_id)
+  │    └─ await worker.stop()
+  └─ 否则保留 worker
+```
+
+这一过程只绑定 worker 和读取下游队列，不建立 Cloud SSE 连接。
 
 ### 2.2 提交消息
 
@@ -127,82 +145,171 @@ Web
   │ POST /api/cloud/session/{session_id}/message
   ▼
 proxy_message_api.submit_message
-  ├─ 读取供应商配置
-  ├─ 组装工具定义、SubLoopConfig 和 SubLoopSessionConfig
-  └─ agent_loop.on_send_messages(
-        loop_config, session_config, messages
+  ├─ 读取供应商配置、模型参数、工具定义
+  ├─ 组装 loop_config / session_config
+  ├─ await agent_loop.bind_worker(config=loop_config, session_config=session_config)
+  └─ await agent_loop.submit_message(
+         sub_id=sub_id,
+         session_config=session_config,
+         messages=body.messages,
+         retry_flag=False,
      )
-       ├─ _get_sub_worker()
-       │    ├─ start_sub(config, session_config)
-       │    ├─ bridge.ensure_connected(sub_id, headers, timeout)
-       │    └─ worker.set_session_config(session_config)
-       └─ cloud_client.events.submit(sub_id, session_id, body, headers)
+         ├─ 查找已绑定的 worker
+         ├─ bridge_connected 为 false
+         │    └─ _start_bridge(worker.config.headers)
+         │         ├─ bridge.start(headers) 建立 Cloud SSE
+         │         └─ 绑定 bridge stream 并启动 _pump_bridge_stream()
+         ├─ 构造 AddMessageRequest（含 tools、LLM 参数、消息）
+         └─ cloud_client.events.submit(sub_id, session_id, body, headers)
 ```
 
-Cloud SSE 连接在首次提交消息时按需建立。工具结果续跑也通过 `on_send_messages()` 构造 `AddMessageRequest` 并提交 Cloud；重试场景传入 `retry_flag=True`，调用 `cloud_client.events.retry(...)`。
+`submit_message` 要求 `sub_id` 已有绑定的 worker；未绑定时抛出 `ValueError("worker not bound: ...")`。`retry_flag=True` 时调用 `cloud_client.events.retry()`。
 
-### 2.3 接收 TOOL_CALLING 与工具轮次限制
+### 2.3 Cloud SSE 事件分发
 
 ```text
-Cloud SSE TOOL_CALLING（带 sub_id、session_id、remote_tool_calls）
+Cloud SSE
   │
   ▼
-CloudSSEBridge._handle_event
-  ├─ 广播给对应 sub_id 的 upstream worker
-  └─ 同时转发给对应 sub_id 的 downstream Web 订阅
+CloudSSEBridge._read_stream_loop()
+  └─ 解析 data 帧 -> response_aiter_text 逐 chunk 解析 -> LoopEvent
+       └─ 写入 bridge 内部 SSESubscription stream
   │
   ▼
-_SubLoopWorker._handle_event
+AgentLoop._pump_bridge_stream()
+  ├─ bridge stream get() 取事件
+  ├─ _on_bridge_event(event)
+  │    ├─ HEARTBEAT -> 忽略关闭任务处理
+  │    ├─ DONE / ERROR -> 调度延迟自动关闭 bridge 的任务
+  │    └─ 其他非心跳事件 -> 取消尚未触发的自动关闭任务
+  └─ _dispatch_event(event)
+       ├─ event.sub_id 有值
+       │    └─ 仅交给 _workers[sub_id] 对应 worker.handle_event(event)
+       └─ event.sub_id 为空（连接级事件）
+            └─ 交给所有未关闭 worker.handle_event(event)
+```
+
+`SubLoopWorker.handle_event(event)`：
+
+```text
+  ├─ 校验 sub_id（有值时必须匹配自身 sub_id）
+  ├─ 把事件写入 worker 下游队列
+  ├─ phase 从 IDLE -> RUNNING
+  ├─ 更新 last_event
+  ├─ TOOL_CALLING
+  │    ├─ _persist_tool_calls(event)
+  │    └─ 持久化成功后 _spawn_tool_dispatch(event)
+  └─ DONE / ERROR 更新 phase 与 error
+```
+
+### 2.4 心跳与自动关连
+
+```text
+AgentLoop.bind_worker()
+  └─ _ensure_heartbeat_task()
+       └─ 存在活跃 worker 时启动 _heartbeat_loop()
+            └─ 每 heartbeat_interval（默认 5s）
+                 ├─ 若 _bridge_stream 已绑定，跳过本地心跳
+                 ├─ 否则向每个未关闭 worker 写入 downstream heartbeat
+                 └─ 没有活跃 worker 时结束
+```
+
+Cloud SSE 自动关连：
+
+```text
+收到 DONE / ERROR
+  -> _schedule_close_bridge_task()
+  -> 等待（默认 60s）
+  -> 期间收到新的非 HEARTBEAT 事件
+       -> 取消待关闭任务
+  -> 超时仍连接
+       -> _close_bridge()
+            ├─ 解绑并取消 bridge stream pump
+            └─ bridge.close() 关闭响应和 stream 队列
+```
+
+`_close_bridge()` 只关闭 bridge 连接，不设置 AgentLoop 的 `_stop_event`，后续仍可重新提交消息重新建立连接。`unbind_worker` 在最后一个活跃 worker 被移除时会取消心跳任务。
+
+### 2.5 接收 TOOL_CALLING
+
+```text
+SubLoopWorker.handle_event(TOOL_CALLING)
   ├─ _persist_tool_calls(event)
-  │    └─ PendingToolTaskService.save_pending_task(...)
-  └─ _spawn_tool_dispatch(event)
-       └─ 后台逐个 ToolRunner.execute_by_id(...)
+  │    └─ PendingToolTaskService.save_pending_task(
+  │           tool_id, session_id, tool_name, request_data,
+  │           parent_message_id, user_token,
+  │           approval_status=pending, run_status=pending
+  │       )
+  └─ 持久化成功
+       └─ 后台 _dispatch_tool_calls(event)
 ```
 
-`_dispatch_tool_calls()` 根据 `tool_calling` 消息的 `parent_message_id` 维护 `_message_turns`，统计当前消息的工具轮次：
+`_dispatch_tool_calls` 根据 `tool_calling` 消息的 `parent_message_id` 维护 `_message_turns`：
 
 ```text
-current_turn <= max_turn_count
-  -> ToolRunner.execute_by_id(...)
+首轮（last_message.parent_message_id 为空）
+  -> _message_turns.clear()
+  -> current_turn = 1
+  -> 记录当前 assistant 消息 id
 
-current_turn > max_turn_count
-  -> worker.phase = ERROR
-  -> state.error = "Exceeded the maximum number of turns."
-  -> ToolRunner.execute_skip_by_id(...)
-       将工具标记为 rejected/failed
-       content = "Exceeded the maximum number of turns {max_turn_count}."
-  -> 跳过其余工具的实际执行
+后续轮次
+  -> previous_turn = _message_turns.get(parent_message_id, 1)
+  -> current_turn = previous_turn + 1
+  -> 更新 _message_turns[parent_message_id]
 ```
 
-`max_turn_count` 来自 `local` 全局配置，默认 `10`，可通过 `LOONG_MAX_TURN_COUNT` 或 YAML 的 `max_turn_count` 配置。
-
-### 2.4 工具准入、审批与执行
+### 2.6 工具准入、审批与执行
 
 ```text
 ToolRunner.execute_by_id(session_id, tool_id, sub_id, user_token)
   ├─ 读取 pending_tool_tasks
-  ├─ 加载 session config
-  ├─ ToolExecutor.inspect()
-  ├─ 危险操作且非全托管且未批准
-  │    ├─ 更新 pending/pending
-  │    └─ 返回 TOOL_WAITING_APPROVED 所需快照
-  └─ 允许执行
-       ├─ 更新 approved/running
-       ├─ 返回 TOOL_RUNNING 所需快照
-       └─ 后台 submit() 执行工具
+  ├─ 终态或 rejected 直接返回已有快照
+  ├─ 非危险 / 全托管 / 已批准
+  │    ├─ 更新 approved/running
+  │    ├─ 后台执行并去重
+  │    └─ 返回 running 快照
+  └─ 危险且非全托管且未批准
+       ├─ 更新 pending/pending
+       └─ 返回等待审批快照
 ```
 
-工具状态通过三类 downstream 事件区分：
+ToolRunner 结果交给 `SubLoopWorker.on_publish_tool_event(result)`：
 
 ```text
-TOOL_WAITING_APPROVED -> approval_status=pending, run_status=pending
-TOOL_RUNNING          -> approval_status=approved, run_status=running
-TOOL_CALLED           -> run_status=success/failed
+approval_status=pending + run_status=pending
+  -> TOOL_WAITING_APPROVED
+approval_status=approved + run_status=running
+  -> TOOL_RUNNING
+approval_status=approved/rejected + run_status=success/failed
+  -> TOOL_CALLED
 ```
 
-事件由 `worker._on_publish_tool_result(result)` 构造并通过 `bridge.publish_downstream(sub_id, event)` 推送 Web。
+结果同时更新 worker 的：
 
-### 2.5 人工审批
+```text
+pending_tool_ids
+phase：
+  PENDING/PENDING      -> WAITING_APPROVAL
+  approved/running     -> RUNNING
+  success/failed       -> 移除 pending_tool_id，若没有待审批项则回到 RUNNING
+```
+
+事件通过 `build_tool_result_event()` 生成 `LoopEvent`，写入 `worker._downstream_queue`，等待 Web 调用 `worker.pull_event()` 读取。
+
+工具轮次限制：
+
+```text
+current_turn > max_turn_count
+  -> worker.phase = ERROR
+  -> worker.error = "Exceeded the maximum number of turns."
+  -> 对每个 tool_call 调用 ToolRunner.execute_skip_by_id(...)
+       -> approval_status=rejected
+       -> run_status=failed
+       -> content="Exceeded the maximum number of turns {max_turn_count}."
+  -> 跳过工具实际执行
+```
+
+### 2.7 人工审批
 
 ```text
 Web 收到 TOOL_WAITING_APPROVED
@@ -210,45 +317,59 @@ Web 收到 TOOL_WAITING_APPROVED
   ▼
 POST /api/tools/{session_id}/approved/{tool_id}
   ├─ 更新 pending_tool_tasks 的 approval_status / run_status
-  └─ agent_loop.on_process_tool(
+  └─ await agent_loop.on_process_tool(
          session_id, tool_id, loop_config, session_config
      )
-         │
-         ▼
-    _get_sub_worker(loop_config, session_config)
-      ├─ 确保 worker 运行
-      ├─ bridge.ensure_connected(...)
-      ├─ worker.set_session_config(session_config)
-      └─ 创建后台任务 _run_approval_completed(...)
-           ├─ runner.execute_by_id(...)
-           └─ _route_tool_completed(sub_id, result)
 ```
 
-批准和拒绝都会触发 `on_process_tool()`；拒绝时任务状态先更新为 `rejected/success`，后续仍会发布 `TOOL_CALLED` 并参与批量回传。
+`on_process_tool` 流程：
 
-### 2.6 工具结果自动回传 Cloud
+```text
+  ├─ worker = await bind_worker(loop_config, session_config)
+  ├─ 如果 bridge 未连接 -> _start_bridge(headers)
+  ├─ result = await runner.execute_by_id(...)
+  ├─ result 存在
+  │    ├─ worker.on_publish_tool_event(result)
+  │    └─ 如果 result.approval_status == REJECTED
+  │         └─ _try_send_tool_done_message(sub_id, result)
+  └─ 如果 approved/running：
+       └─ 后台执行完成回调 -> _route_tool_completed(...)
+```
+
+拒绝分支会立即推进工具结果回传；批准分支由后台任务完成回调继续推进。
+
+### 2.8 工具结果自动回传 Cloud
 
 ```text
 ToolRunner 后台任务完成
-  │
-  ▼
-AgentLoop._route_tool_completed(sub_id, result)
-  ├─ _try_send_tool_done_message(result, session_id, worker)
-  │    ├─ 查询同一 parent_message_id 下全部 pending_tool_tasks
-  │    ├─ 只有全部进入 success/failed 才继续
-  │    ├─ 构造 tool 消息（status=TOOL_CALLED）
-  │    ├─ 按 (sub_id, parent_message_id) 批次去重
-  │    └─ on_send_messages(
-  │           loop_config, session_config, messages=tool_messages
-  │       )
-  │         └─ cloud_client.events.submit(sub_id, session_id, body, headers)
-  └─ worker._on_publish_tool_result(result)
-       └─ 推送 TOOL_CALLED 到 downstream
+  -> on_completed(sub_id, result)
+       └─ AgentLoop._route_tool_completed(sub_id, result)
+            ├─ worker.on_publish_tool_event(result)
+            │    └─ 下游接收 TOOL_CALLED
+            └─ _try_send_tool_done_message(sub_id, result)
+                 ├─ 查询同一 parent_message_id 下全部 pending_tool_tasks
+                 ├─ 只有全部 satisfied（run_status in success/failed）才继续
+                 ├─ 构造 tool 消息（role=tool, status=tool_called）
+                 └─ submit_message(
+                        sub_id, session_config, messages=tool_messages
+                    )
+                      └─ cloud_client.events.submit(...)
 ```
 
-提交工具结果时，`AddMessageRequest` 会携带当前会话的 `tools` 和模型配置。Web 端只消费 SSE 工具状态，不再负责提交工具结果。
+同一工具的后台执行由 ToolRunner 按 `(session_id, tool_id)` 维护运行任务并去重；工具结果消息会带上 `approval_status` / `run_status` 供 Cloud 侧工具链检查。
 
-### 2.7 用户停止生成
+`on_tool_miss` 用于重试时把已有的工具结果重新推送到 worker 下游队列：
+
+```text
+proxy_message_api.retry_message
+  -> 对 pending/rejected 的缺失结果做失败补齐并更新任务
+  -> agent_loop.on_tool_miss(loop_config, session_config, tool_results)
+       ├─ bind_worker(...)
+       ├─ bridge 未连接则 _start_bridge(...)
+       └─ worker.on_publish_tool_event(result)
+```
+
+### 2.9 停止生成
 
 ```text
 Web 点击停止
@@ -256,131 +377,142 @@ Web 点击停止
   ▼
 proxy_sse_api.stop
   └─ agent_loop.stop_sub_event(sub_id, session_id)
-       ├─ 查找 sub_id 对应的 worker
-       └─ cloud_client.events.stop(session_id, headers=worker.config.headers)
+       ├─ 查找绑定 worker
+       └─ cloud_client.events.stop(
+              session_id,
+              headers=worker.config.headers,
+          )
             └─ POST /api/events/chat/{session_id}/stop
-                 └─ 设置 Cloud 当前会话的 session_stop[session_id] = True
+                 └─ channel.session_stop[session_id] = True
 ```
 
-Cloud 对话循环检测到 `session_stop` 后调用 `executor.stop_sse()`，模型适配器停止当前流并输出停止事件：
+`stop_sub_event` 只发送停止控制请求，不解除 worker 绑定，也不主动关闭 bridge；Cloud 停止当前模型流并通过 SSE 返回 `STOP`。
 
-- `STOP` 消息内容为已收集的文本；
-- 没有已收集文本时，`content` 为空字符串，不再写入占位文本；
-- 客户端收到 `STOP` 后结束当前回复块的等待状态。
-
-### 2.8 回合结束与连接关闭
+### 2.10 服务关闭
 
 ```text
-Cloud SSE DONE / ERROR（带 sub_id）
-  │
-  ▼
-CloudSSEBridge
-  ├─ 转发 downstream
-  └─ 记录该 sub_id 终止状态
-  │
-  ▼
-AgentLoop._monitor_bridge_close()
-  ├─ all_subscriptions_terminated
-  ├─ 无运行中的 worker
-  ├─ 无 pending_tool_ids
-  └─ 全部满足并经过宽限期
-       └─ bridge.close_connection()
+app lifespan finally
+  └─ await agent_loop.stop()
+       ├─ _stop_event.set()
+       ├─ 取消自动关连任务
+       ├─ 停止 AgentLoop 心跳任务
+       ├─ runner.cancel_all()
+       ├─ 清空 _workers
+       └─ _close_bridge()
+            ├─ 取消 bridge stream pump
+            └─ bridge.close()
 ```
-
-默认监控间隔为 `3s`，关闭宽限期为 `10s`。Cloud 连接异常时由桥接器重连；连接关闭后按心跳间隔继续向本地 downstream 发送心跳。
 
 ## 3. AgentLoop 公共方法交互流程
 
-### 3.1 调用关系
+### 3.1 方法调用关系
 
 | 公共方法 | 调用方 | 主要参与者 |
 | --- | --- | --- |
-| `start_sub(config, session_config=None)` | `proxy_sse_api.subscribe` | worker、bridge、close monitor |
-| `on_send_messages(...)` | `proxy_message_api.submit_message` / `retry_message`、AgentLoop 自动回传 | worker、bridge、Cloud events.submit/retry |
-| `on_process_tool(...)` | `tool_handler_api` 审批接口 | worker、ToolRunner、AgentLoop 内部任务 |
-| `on_tool_miss(...)` | `proxy_message_api.retry_message` | worker、工具结果事件分发 |
+| `start()` | app lifespan 启动 | `_stop_event` |
+| `stop()` | app lifespan 关闭 | runner、workers、bridge |
+| `bind_worker(config, session_config=None)` | `proxy_sse_api.subscribe`、`proxy_message_api`、`on_process_tool`、`on_tool_miss` | worker、心跳 |
+| `unbind_worker(sub_id)` | `proxy_sse_api` 断开后的延迟清理 | worker、心跳 |
+| `submit_message(...)` | `proxy_message_api.submit_message` / `retry_message`、工具结果自动回传 | bridge、Cloud events.submit/retry |
 | `stop_sub_event(sub_id, session_id)` | `proxy_sse_api.stop` | Cloud events.stop |
-| `stop_sub(sub_id)` | `proxy_sse_api.subscribe` 的 `finally` | worker、bridge 订阅 |
-| `stop_all()` | `app.py` 本地服务关闭 | worker、ToolRunner、bridge |
-| `get_work_state(sub_id)` | 运行时状态查询 | worker state |
+| `on_process_tool(...)` | `tool_handler_api` 审批接口 | worker、bridge、ToolRunner |
+| `on_tool_miss(...)` | `proxy_message_api.retry_message` | worker、bridge、工具状态事件 |
+| `is_stopped`（属性） | 运行时状态查询 | `_stop_event` |
+| `bridge_connected`（属性） | 提交/审批/分发前检查 | bridge |
 
-### 3.2 start_sub
+### 3.2 start / stop
 
 ```text
-AgentLoop.start_sub(config, session_config=None)
-  ├─ _stop_close_monitor()
-  ├─ _terminated_since = None
-  ├─ _ensure_close_monitor()
-  ├─ 获取 _lock
-  │    ├─ sub_id 已有运行中的 worker -> 返回其 state
-  │    └─ 创建 _SubLoopWorker 并写入 _workers[sub_id]
-  ├─ 按需通过 semaphore 获取并发许可
-  └─ worker.start()
-       ├─ bridge.subscribe(sub_id) 创建 upstream 队列
-       └─ 启动消费协程 _run()
-  └─ 返回 worker.state
+start()
+  └─ _stop_event.clear()
+
+stop()
+  ├─ _stop_event.set()
+  ├─ 取消自动关连任务
+  ├─ 停止心跳任务
+  ├─ runner.cancel_all()
+  ├─ _workers.clear()
+  └─ _close_bridge()
+       ├─ 取消 bridge stream pump
+       └─ bridge.close()
 ```
 
-只启动 worker 和订阅，不建立 Cloud SSE 连接。
+`start()` 只恢复 AgentLoop 的运行标记，不主动连接 Cloud。`stop()` 是本地服务退出流程，会取消运行中的工具任务并关闭 bridge。
 
-### 3.3 on_send_messages
+### 3.3 bind_worker
 
 ```text
-AgentLoop.on_send_messages(
-    loop_config, session_config, messages, retry_flag=False
-) -> BaseResponse
-  ├─ _get_sub_worker(loop_config, session_config)
-  │    ├─ _stop_close_monitor()
-  │    ├─ start_sub(config, session_config)
-  │    ├─ bridge.ensure_connected(sub_id, headers, timeout)
-  │    └─ worker.set_session_config(session_config)
+bind_worker(*, config, session_config=None) -> SubLoopWorker
+  ├─ 校验 sub_id 非空
+  ├─ 获取 _worker_lock
+  ├─ 已存在同 sub_id worker
+  │    ├─ mark_connected()
+  │    ├─ 更新 config.headers
+  │    ├─ session_config 存在时 set_session_config()
+  │    └─ 返回原 worker
+  └─ 创建 SubLoopWorker
+       ├─ 传入 client_id、runner、config、session_config、pending_tool_task_service
+       ├─ mark_connected()
+       ├─ 保存到 _workers[sub_id]
+       ├─ _ensure_heartbeat_task()
+       └─ 返回 worker
+```
+
+### 3.4 unbind_worker
+
+```text
+unbind_worker(sub_id) -> SubLoopWorker | None
+  ├─ 获取 _worker_lock
+  ├─ _workers.pop(sub_id)
+  ├─ 若已无活跃 worker -> _cancel_heartbeat_task()
+  └─ 返回被移除的 worker
+```
+
+`proxy_sse_api` 在 Web SSE 断开后会延迟 10 秒确认 worker 仍未重新连接，再调用 `unbind_worker()` 与 `worker.stop()`。
+
+### 3.5 submit_message
+
+```text
+submit_message(*, sub_id, session_config, messages, retry_flag=False) -> BaseResponse
+  ├─ 检查 AgentLoop 未停止
+  ├─ 从 _workers 获取已绑定 worker，缺失则抛出 ValueError
+  ├─ bridge_connected 为 false -> _start_bridge(headers)
+  │    └─ bridge.start(headers) + _bind_bridge_stream()
   ├─ 构造 AddMessageRequest
-  │    ├─ tenant_id / user_id / session_id / workspace_id
-  │    ├─ parent_message_id
-  │    ├─ llm 参数
-  │    ├─ tools=session_config.tools
-  │    └─ messages
-  ├─ retry_flag=true -> cloud_client.events.retry(...)
-  └─ retry_flag=false -> cloud_client.events.submit(...)
+  └─ retry_flag
+       ├─ true  -> cloud_client.events.retry(sub_id, session_id, body, headers)
+       └─ false -> cloud_client.events.submit(sub_id, session_id, body, headers)
 ```
 
-普通消息提交、重试和自动工具结果回传都通过此方法进入 Cloud。
-
-### 3.4 on_process_tool
+### 3.6 on_process_tool
 
 ```text
-AgentLoop.on_process_tool(
-    session_id, tool_id, loop_config, session_config
-)
-  ├─ worker = _get_sub_worker(loop_config, session_config)
-  │    └─ 确保 worker、Cloud SSE 连接、会话配置
-  └─ asyncio.create_task(_run_approval_completed(...))
-       ├─ runner.execute_by_id(session_id, tool_id, sub_id, user_token)
-       └─ result 存在 -> _route_tool_completed(sub_id, result)
+on_process_tool(*, session_id, tool_id, loop_config, session_config)
+  ├─ bind_worker(config=loop_config, session_config=session_config)
+  ├─ bridge 未连接 -> _start_bridge(loop_config.headers)
+  ├─ result = await runner.execute_by_id(session_id, tool_id, sub_id, user_token)
+  ├─ result 存在
+  │    ├─ worker.on_publish_tool_event(result)
+  │    └─ result.approval_status == REJECTED
+  │         -> _try_send_tool_done_message(sub_id, result)
+  └─ approved/running 的后台完成稍后进入 _route_tool_completed()
 ```
 
-后台任务挂入 `worker._bg_tasks`，完成后自动移除；异常仅记录日志。
-
-### 3.5 on_tool_miss
+### 3.7 on_tool_miss
 
 ```text
-AgentLoop.on_tool_miss(
-    loop_config, session_config, tool_results
-)
-  ├─ worker = _get_sub_worker(loop_config, session_config)
+on_tool_miss(*, loop_config, session_config, tool_results)
+  ├─ bind_worker(config=loop_config, session_config=session_config)
+  ├─ bridge 未连接 -> _start_bridge(loop_config.headers)
   └─ 对每个 result
-       └─ worker._on_publish_tool_result(result)
-            ├─ 更新 worker.phase / pending_tool_ids
-            └─ 推送工具状态到 downstream
+       └─ worker.on_publish_tool_event(result)
 ```
 
-用于重试时重新分发已有的工具结果；`proxy_message_api.retry_message` 随后调用 `on_send_messages(..., retry_flag=True)` 完成 Cloud 重试提交。
-
-### 3.6 stop_sub_event
+### 3.8 stop_sub_event
 
 ```text
-AgentLoop.stop_sub_event(sub_id, session_id) -> BaseResponse | None
-  ├─ _workers.get(sub_id)
+stop_sub_event(sub_id, session_id) -> BaseResponse | None
+  ├─ 查找 _workers[sub_id]
   │    └─ 不存在 -> raise ValueError("work not start")
   └─ cloud_client.events.stop(
          session_id,
@@ -388,46 +520,4 @@ AgentLoop.stop_sub_event(sub_id, session_id) -> BaseResponse | None
      )
 ```
 
-这是停止生成的控制请求，不销毁本地 worker；worker 仍在等待 Cloud 返回的 STOP 等 SSE 事件。
-
-### 3.7 stop_sub
-
-```text
-AgentLoop.stop_sub(sub_id)
-  ├─ 获取 _lock
-  │    ├─ _workers.pop(sub_id)
-  │    └─ 移除该 sub_id 的 _submitting_tool_batches 记录
-  └─ worker.stop()
-       ├─ 取消后台工具派发任务
-       ├─ 取消 worker 主消费循环
-       └─ bridge.unsubscribe(sub_id)
-            ├─ 移除 upstream 订阅
-            └─ 关闭该 sub_id 的 downstream 订阅
-```
-
-按 `sub_id` 精确清理，不影响其他订阅。
-
-### 3.8 stop_all
-
-```text
-AgentLoop.stop_all()
-  ├─ _stop_close_monitor()
-  ├─ 获取 _lock
-  │    ├─ 取出并清空 _workers
-  │    └─ 清空 _submitting_tool_batches
-  ├─ runner.cancel_all()
-  ├─ await asyncio.gather(worker.stop())
-  └─ bridge.close_connection()
-```
-
-用于本地服务退出，取消所有后台工具任务后停止全部 worker 并关闭 Cloud 连接。
-
-### 3.9 get_work_state
-
-```text
-AgentLoop.get_work_state(sub_id)
-  ├─ 找到 _workers[sub_id] -> 返回 worker.state
-  └─ 未找到 -> 返回 None
-```
-
-仅读取当前内存中的 `SubLoopState`，不访问 Cloud 或数据库。
+只向 Cloud 发送停止请求，不停止worker、不关闭 bridge。
