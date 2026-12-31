@@ -47,20 +47,15 @@ export function ServerConfig(props: ParentProps) {
 
   return (
     <>
-      <Switch fallback={props.children}>
-        <Match when={serverSessionExpired()}>
-          <SessionExpiredDialog/>
-        </Match>
-        <Match when={openSeverConfig()}>
-          <ServerConfigDialog
+      <Show when={serverSessionExpired() || openSeverConfig()} fallback={props.children}>
+         <ServerConfigDialog
             checking={serverChecking}
             closable={serverConfigured}
             onClose={close}
             onTest={testConnectionFunc}
             onSave={save}
           />
-        </Match>
-      </Switch>
+      </Show>
     </>
 
   );
