@@ -1,351 +1,180 @@
-"""Cloud SSE 连接桥接：单 client_id 上游连接 + 多 sub_id 上下游 SSE 订阅管理。"""
+"""Cloud SSE 连接桥接：同步建连校验、后台 Task 持续读流、写入内存 stream 缓存并安全关闭。"""
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from contextlib import suppress
-from typing import Iterable
 
 import httpx
 from httpx import Headers
 from loguru import logger
 
 from loong_contracts.agent.models import LoopEvent
-from loong_contracts.common.llm_message_constant import GlobalMessageStatus
-from loong_contracts.utils.datetime_util import utcnow
 from loong_local.loop.brige.sse_event import SSESubscription
-
-SSE_HEARTBEAT_INTERVAL_SECONDS = 5.0
-SSE_RECONNECT_MAX_ATTEMPTS = 3
-
-_TERMINAL_EVENTS = frozenset({
-    GlobalMessageStatus.DONE,
-    GlobalMessageStatus.ERROR,
-})
-
-
-class CloudSSEConnectionError(RuntimeError):
-    """Cloud SSE 订阅尚未建立或建立失败。"""
 
 
 class CloudSSEBridge:
-    """维护一条 Cloud SSE 连接；仅暴露 all_subscriptions_terminated，关连由 Loop 决定。"""
-
-    def __init__(
-        self,
-        cloud_client,
-        client_id: str,
-        *,
-        reconnect_delay: float = 1.0,
-        max_reconnect_delay: float = 10.0,
-        heartbeat_interval: float = SSE_HEARTBEAT_INTERVAL_SECONDS,
-        max_reconnect_attempts: int = SSE_RECONNECT_MAX_ATTEMPTS,
-    ) -> None:
+    def __init__(self, cloud_client, client_id: str) -> None:
         self.cloud_client = cloud_client
         self.client_id = client_id
-        self.reconnect_delay = reconnect_delay
-        self.max_reconnect_delay = max_reconnect_delay
-        self.heartbeat_interval = heartbeat_interval
-        self.max_reconnect_attempts = max_reconnect_attempts
 
-        self._task: asyncio.Task | None = None
-        self._heartbeat_task: asyncio.Task | None = None
-        self._response: httpx.Response | None = None
-        self._running = False
-        self._cloud_closed = False
-        self._connected = False
-        self._connection_error: Exception | None = None
-        self._connected_event = asyncio.Event()
-
-        self._subscriptions: dict[str, SSESubscription] = {}
-        self._downstream_subs: dict[str, set[SSESubscription]] = {}
-        self._terminated_subs: set[str] = set()
-
+        self._response = None
+        self._stream: SSESubscription = SSESubscription(client_id)
         self._lock = asyncio.Lock()
-
-    @property
-    def running(self) -> bool:
-        return self._running and self._task is not None and not self._task.done()
+        self._connected: bool = False
+        self._reader_task: asyncio.Task | None = None
 
     @property
     def connected(self) -> bool:
-        return self.running and self._connected and not self._cloud_closed
+        return self._connected
 
-    @property
-    def all_subscriptions_terminated(self) -> bool:
-        """当前所有未关闭的上游订阅是否均已进入终止状态（且至少有过一次终止事件）。"""
-        pending_ids = {
-            sub_id
-            for sub_id, sub in self._subscriptions.items()
-            if not sub.closed and sub_id not in self._terminated_subs
-        }
-        if pending_ids:
-            return False
-        return bool(self._terminated_subs)
-
-    @property
-    def terminated_sub_ids(self) -> set[str]:
-        return set(self._terminated_subs)
-
-    @property
-    def response_headers(self) -> httpx.Headers:
-        return self._response.headers if self._response is not None else httpx.Headers()
-
-    def response_headers_for(self) -> httpx.Headers:
-        return self.response_headers
-
-    # --- 上游订阅（Loop 侧） ---
-
-    def subscribe(self, sub_id: str) -> SSESubscription:
-        if not sub_id:
-            raise ValueError("sub_id must not be empty")
-        sub = self._subscriptions.get(sub_id)
-        if sub is None or sub.closed:
-            sub = SSESubscription(sub_id)
-            self._subscriptions[sub_id] = sub
-            self._terminated_subs.discard(sub_id)
-        return sub
-
-    async def unsubscribe(self, sub_id: str) -> None:
-        # 保留 _terminated_subs，避免最后一个订阅被移除后丢失终态事实
-        logger.info("start close sub:{}", sub_id)
-        sub = self._subscriptions.pop(sub_id, None)
-        if sub is not None:
-            await sub.close()
-
-        down_subs = list(self._downstream_subs.pop(sub_id, ()))
-        for down in down_subs:
-            await down.close()
-        logger.info("closed sub:{}", sub_id)
-
-    # --- 下游订阅（客户端 SSE 侧） ---
-
-    def subscribe_downstream(self, sub_id: str) -> SSESubscription:
-        if not sub_id:
-            raise ValueError("sub_id must not be empty")
-        downstream = SSESubscription(f"{sub_id}:downstream")
-        self._downstream_subs.setdefault(sub_id, set()).add(downstream)
-        return downstream
-
-    def publish_downstream(self, sub_id: str, event: LoopEvent) -> None:
-        targets = list(self._downstream_subs.get(sub_id, ()))
-        for sub in targets:
-            if not sub.closed:
-                sub.enqueue(event)
-
-    # --- 连接生命周期 ---
+    def subscribe(self) -> SSESubscription:
+        if self._stream.closed:
+            self._stream = SSESubscription(self.client_id)
+        return self._stream
 
     async def start(self, headers: Headers) -> None:
+        """同步建立 SSE 连接并校验状态码，随后启动后台 Task 持续读取流。"""
         async with self._lock:
-            if self.running:
-                if not self._cloud_closed:
-                    return
-                await self.stop(close_subscriptions=False)
+            if (
+                self._connected
+                and self._reader_task is not None
+                and not self._reader_task.done()
+            ):
+                return
+            if self._stream.closed:
+                self._stream = SSESubscription(self.client_id)
 
-            self._cloud_closed = False
-            self._connected = False
-            self._connection_error = None
-            self._terminated_subs.clear()
-            self._connected_event.clear()
-            self._running = True
-            self._task = asyncio.create_task(
-                self._run(headers),
-                name=f"cloud-sse-bridge:{self.client_id}",
+        response = None
+        try:
+            response = await self.cloud_client.events.subscribe(headers=headers)
+            response.raise_for_status()
+        except Exception:
+            if response is not None:
+                with suppress(Exception):
+                    await response.aclose()
+            async with self._lock:
+                self._connected = False
+                self._response = None
+            raise
+
+        async with self._lock:
+            self._response = response
+            self._connected = True
+            self._reader_task = asyncio.create_task(
+                self._read_stream_loop(response),
+                name=f"cloud-sse-reader:{self.client_id}",
             )
 
-    async def ensure_connected(self, sub_id: str, headers: Headers, timeout: float = 5.0) -> None:
-        if self._subscriptions.get(sub_id) is None:
-            self.subscribe(sub_id)
+    async def close(self) -> None:
+        """关闭后台读流任务、响应流与内存 SSE 订阅。"""
+        async with self._lock:
+            self._connected = False
+            task = self._reader_task
+            self._reader_task = None
+            response = self._response
+            self._response = None
 
-        if self.connected:
-            return
-        if self.running and self._cloud_closed:
-            await self.stop(close_subscriptions=False)
-        if not self.running:
-            await self.start(headers)
+        if task is not None and not task.done() and task is not asyncio.current_task():
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
 
-        try:
-            await asyncio.wait_for(self._connected_event.wait(), timeout=timeout)
-        except asyncio.TimeoutError as exc:
-            raise CloudSSEConnectionError("Cloud SSE 订阅超时") from exc
-
-        if not self.connected:
-            raise CloudSSEConnectionError("Cloud SSE 订阅失败") from self._connection_error
-
-    async def close_connection(self) -> None:
-        """关闭底层 SSE 响应连接（由 AgentLoop 判断后调用）。"""
-        self._cloud_closed = True
-        self._connected = False
-        response = self._response
-        self._response = None
         if response is not None:
-            logger.info("close cloud sse response client_id={}", self.client_id)
             with suppress(Exception):
                 await response.aclose()
 
-    async def stop(self, *, close_subscriptions: bool = True) -> None:
-        self._running = False
-        await self._cancel_task(self._heartbeat_task)
-        self._heartbeat_task = None
-        await self._cancel_task(self._task)
-        self._task = None
-        await self.close_connection()
-        self._terminated_subs.clear()
+        await self._stream.close()
 
-        if close_subscriptions:
-            up_subs = list(self._subscriptions.values())
-            self._subscriptions.clear()
-            down_subs = [s for group in self._downstream_subs.values() for s in group]
-            self._downstream_subs.clear()
-            await asyncio.gather(
-                *(sub.close() for sub in (*up_subs, *down_subs)),
-                return_exceptions=True,
-            )
-
-    @staticmethod
-    async def _cancel_task(task: asyncio.Task | None) -> None:
-        if task is None:
-            return
-        if not task.done():
-            task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
-
-    def _broadcast_upstream(self, event: LoopEvent) -> None:
-        items = list(self._subscriptions.items())
-        for _, sub in items:
-            sub.enqueue(event)
-
-    def _broadcast_downstream(self, event: LoopEvent) -> None:
-        for subs in list(self._downstream_subs.values()):
-            for sub in list(subs):
-                if not sub.closed:
-                    sub.enqueue(event)
-
-    async def _run(self, headers: Headers) -> None:
-        delay = self.reconnect_delay
-        attempts = 0
-
-        try:
-            while self._running and not self._cloud_closed:
-                self._connected = False
-                self._connection_error = None
-                self._terminated_subs.clear()
-                self._connected_event.clear()
-
-                try:
-                    response = await self.cloud_client.events.subscribe(headers=headers)
-                    self._response = response
-                    response.raise_for_status()
-
-                    self._connected = True
-                    self._connected_event.set()
-                    attempts = 0
-                    delay = self.reconnect_delay
-
-                    async for event in self._iter_events(response):
-                        if not self._running or self._cloud_closed:
-                            break
-                        self._handle_event(event)
-
-                    if self._running and not self._cloud_closed:
-                        logger.warning("cloud sse 连接已结束，准备重连 client_id={}", self.client_id)
-
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    if not self._running or self._cloud_closed:
-                        break
-                    attempts += 1
-                    self._connection_error = exc
-                    if attempts > self.max_reconnect_attempts:
-                        logger.error(
-                            "cloud sse 重连 {} 次失败，停止重连 client_id={} error={}",
-                            self.max_reconnect_attempts,
-                            self.client_id,
-                            exc,
-                        )
-                        self._running = False
-                        self._connected_event.set()
-                        break
-                    logger.warning(
-                        "cloud sse 连接异常，第 {} 次重连 client_id={} error={}",
-                        attempts,
-                        self.client_id,
-                        exc,
-                    )
-                finally:
-                    self._connected = False
-                    response = self._response
-                    self._response = None
-                    if response is not None:
-                        with suppress(Exception):
-                            await response.aclose()
-
-                if not self._running or self._cloud_closed:
-                    break
-                await asyncio.sleep(delay)
-                delay = min(delay * 2, self.max_reconnect_delay)
-
-            if self._running and self._cloud_closed and self._heartbeat_task is None:
-                self._heartbeat_task = asyncio.create_task(
-                    self._heartbeat_loop(),
-                    name=f"cloud-sse-heartbeat:{self.client_id}",
-                )
-                with suppress(asyncio.CancelledError):
-                    await self._heartbeat_task
-        finally:
+    async def _mark_failed(self, response=None) -> None:
+        async with self._lock:
             self._connected = False
+            if self._response is response or response is None:
+                self._response = None
 
-    async def _iter_events(self, response: httpx.Response):
-        aiter_lines = getattr(response, "aiter_lines", None)
-        if callable(aiter_lines):
-            data_lines: list[str] = []
-            async for raw_line in aiter_lines():
-                line = raw_line.strip()
-                if not line:
+    async def _iter_sse_events(self, response) -> AsyncIterator[LoopEvent]:
+        buffer = ""
+        data_lines: list[str] = []
+
+        async for chunk in response.aiter_text():
+            if not chunk:
+                continue
+            buffer += chunk
+            while "\n" in buffer:
+                line, buffer = buffer.split("\n", 1)
+                stripped = line.rstrip("\r").strip()
+                if not stripped:
                     if data_lines:
                         yield LoopEvent.model_validate_json("\n".join(data_lines))
                         data_lines.clear()
                     continue
-                if line.startswith("data:"):
-                    data_lines.append(line[5:].lstrip())
-            if data_lines:
-                yield LoopEvent.model_validate_json("\n".join(data_lines))
-            return
+                if stripped.startswith("data:"):
+                    data_lines.append(stripped[5:].lstrip())
 
-        text = response.text if hasattr(response, "text") else str(response)
-        if text:
-            yield LoopEvent.model_validate_json(text)
+        tail = buffer.rstrip("\r").strip()
+        if tail.startswith("data:"):
+            data_lines.append(tail[5:].lstrip())
+        if data_lines:
+            yield LoopEvent.model_validate_json("\n".join(data_lines))
 
-    def _handle_event(self, loop_event: LoopEvent) -> None:
-        event_type = loop_event.last_message_event
-        if event_type in (GlobalMessageStatus.CONNECTED, GlobalMessageStatus.HEARTBEAT):
-            self._broadcast_upstream(loop_event)
-            self._broadcast_downstream(loop_event)
-            return
-
-        target_ids: set[str] = set()
-        if loop_event.sub_id:
-            if event_type in (GlobalMessageStatus.TOOL_CALLING):
-                self._broadcast_upstream(loop_event)
-
-            self.publish_downstream(loop_event.sub_id, loop_event)
-            target_ids = {loop_event.sub_id}
-
-        if event_type in _TERMINAL_EVENTS and target_ids:
-            self._terminated_subs.update(target_ids)
-
-    async def _heartbeat_loop(self) -> None:
-        while self._running:
-            await asyncio.sleep(self.heartbeat_interval)
-            if not self._running:
-                break
-            hb = LoopEvent(
-                client_id=self.client_id,
-                sub_id=None,
-                time=utcnow().isoformat(),
-                last_message_event=GlobalMessageStatus.HEARTBEAT,
+    async def _read_stream_loop(self, response) -> None:
+        try:
+            async for event in self._iter_sse_events(response):
+                if not self._connected or self._stream.closed:
+                    break
+                self._stream.enqueue(event)
+        except asyncio.CancelledError:
+            raise
+        except httpx.HTTPStatusError as exc:
+            err_response = exc.response
+            body = await self._read_error_body(err_response)
+            logger.error(
+                "cloud sse http status error client_id={} status={} headers={} body={} error={}",
+                self.client_id,
+                err_response.status_code,
+                dict(err_response.headers),
+                body,
+                exc,
             )
-            self._broadcast_upstream(hb)
-            self._broadcast_downstream(hb)
+        except httpx.HTTPError as exc:
+            headers_info = dict(response.headers) if response is not None else None
+            status_code = response.status_code if response is not None else None
+            body = await self._read_error_body(response) if response is not None else ""
+            logger.error(
+                "cloud sse http error client_id={} status={} headers={} body={} error={}",
+                self.client_id,
+                status_code,
+                headers_info,
+                body,
+                exc,
+            )
+        except Exception as exc:
+            logger.exception("cloud sse stream error client_id={}: {}", self.client_id, exc)
+        finally:
+            async with self._lock:
+                if self._response is response:
+                    self._response = None
+                if self._reader_task is asyncio.current_task():
+                    self._reader_task = None
+                self._connected = False
+            if response is not None:
+                with suppress(Exception):
+                    await response.aclose()
+
+    @staticmethod
+    async def _read_error_body(response, max_bytes: int = 4096) -> str:
+        if response is None:
+            return ""
+        with suppress(Exception):
+            aread = getattr(response, "aread", None)
+            if callable(aread):
+                raw = await aread()
+                if isinstance(raw, bytes):
+                    return raw[:max_bytes].decode("utf-8", errors="replace")
+                return str(raw)[:max_bytes]
+        with suppress(Exception):
+            text = getattr(response, "text", None)
+            if isinstance(text, str):
+                return text[:max_bytes]
+        return ""

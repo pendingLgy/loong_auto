@@ -14,6 +14,7 @@ from loong_contracts.request.message import LLMParamRequest
 from loong_contracts.response import BaseResponse
 from loong_contracts.utils import Response
 from loong_contracts.utils.uuid_util import uuid_str
+from loong_local.api.base import build_subLoopConfig, build_subLoopSessionConfig
 from loong_local.config.config_global import GlobalConfig
 from loong_local.core.context import SessionContext
 from loong_local.core.logging import log_exception
@@ -43,13 +44,19 @@ async def resume_tool_endpoint(
     agent_loop: AgentLoop = session_context.agent_loop
     global_config: GlobalConfig = request.app.state.global_config
 
-    sub_id = session_context.sub_id
     user_token = session_context.user_token
 
     local_session_config:SessionConfigModel | None = await session_config_service.get(session_id,
                                                       user_token=user_token)
     if local_session_config is None:
         return Response.fail(request, msg="Workspace not exist")
+
+    provider_config = await supplier_config_service.get_config(decision.llm.provider,
+                                                               user_token=user_token)
+    if provider_config is None:
+        return Response.fail(request, msg="未配置供应商")
+    if not provider_config.api_key:
+        return Response.fail(request, msg="未配置api_key")
 
     pending_task = await pending_tool_task_service.get_task(session_id=session_id, tool_id=tool_id,
                                                             user_token=user_token)
@@ -61,20 +68,19 @@ async def resume_tool_endpoint(
     # 用户拒绝：标记审核拒绝和任务完成，不执行工具。
     if not decision.approved:
         content = "User rejected the tool"
+        approval_status = ToolApprovalStatus.REJECTED
+        run_status = ToolRunStatus.FAILED
+
         await pending_tool_task_service.update_status(
             session_id,
             tool_id,
-            approval_status=ToolApprovalStatus.REJECTED,
-            run_status=ToolRunStatus.SUCCESS,
+            approval_status=approval_status,
+            run_status=run_status,
             user_token=user_token,
             result=content,
         )
 
-        approval_status = ToolApprovalStatus.REJECTED
-        run_status = ToolRunStatus.FAILED
-
     else:
-
         approval_status = ToolApprovalStatus.APPROVED
         run_status = ToolRunStatus.RUNNING
         content = "Tool is running"
@@ -83,7 +89,7 @@ async def resume_tool_endpoint(
             session_id,
             tool_id,
             approval_status=approval_status,
-            run_status=ToolRunStatus.RUNNING,
+            run_status=run_status,
             user_token=user_token,
             result=None,
         )
@@ -91,48 +97,22 @@ async def resume_tool_endpoint(
     try:
 
         llm: LLMParamRequest = deepcopy(decision.llm)
-        provider_config = await supplier_config_service.get_config(llm.provider,
-                                                                   user_token=user_token)
-        if provider_config is None:
-            return Response.fail(request, msg="未配置供应商")
-        if not provider_config.api_key:
-            return Response.fail(request, msg="未配置api_key")
-
         if provider_config.base_url:
             llm.url = provider_config.base_url.strip()
-
         llm.api_key = SecretStr(provider_config.api_key)
 
-        tenant_id = int(session_context.tenant_id) if session_context.tenant_id else 0
-        user_id = int(session_context.user_id) if session_context.user_id else 0
-
-        loop_config = SubLoopConfig(
-            sub_id=sub_id,
-            user_token=user_token,
-            headers=session_context.build_headers(),
-            pause_on_approval=True,
-            max_turn_count=global_config.max_turn_count
-        )
-
-        session_config = SubLoopSessionConfig(
-            tenant_id=tenant_id,
-            user_id=user_id,
-            session_id=session_id,
-            workspace_id=local_session_config.workspace_id,
-            parent_message_id=pending_task.parent_message_id,
-            provider=llm.provider,
-            model=llm.model,
-            temperature=llm.temperature,
-            url=llm.url,
-            api_key=SecretStr(provider_config.api_key),
-            thinking_level=llm.thinking_level,
-            enable_summary=request.app.state.global_config.enable_summary,
-            tools=GLOBAL_TOOL_REGISTRY.get_all_definitions(),
-        )
+        loop_config = build_subLoopConfig(session_context, global_config.max_turn_count)
+        session_config = build_subLoopSessionConfig(session_id=session_id,
+                                                    workspace_id=local_session_config.workspace_id,
+                                                    session_context=session_context,
+                                                    llm=llm,
+                                                    parent_message_id=pending_task.parent_message_id,
+                                                    enable_summary=request.app.state.global_config.enable_summary,
+                                                    )
 
         await agent_loop.on_process_tool(session_id=session_id, tool_id=tool_id,
-                                                    loop_config=loop_config,
-                                                    session_config=session_config)
+                                         loop_config=loop_config,
+                                         session_config=session_config)
 
     except Exception as exc:
         log_exception(exc, "启动工具执行失败")

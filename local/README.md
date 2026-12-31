@@ -58,6 +58,7 @@ http://127.0.0.1:9528
 | `enable_security_token` | 是否校验 `X-Security-Token` | `false` |
 | `security_token` | 本地网关访问令牌；为空时启动生成 | 空 |
 | `enable_summary` | SSE 结束后是否请求云端返回全量消息汇总 | `true` |
+| `max_turn_count` | 单次消息最大工具轮次；超限后跳过剩余工具执行并回传失败结果 | `10` |
 | `gateway_config.cloud_url` | 云端服务地址 | `http://127.0.0.1:9527` |
 | `gateway_config.workspace` | 默认工作目录 | 当前目录 |
 | `gateway_config.workspace_mode` | 默认工作区权限 | `read_only` |
@@ -72,6 +73,7 @@ LOONG_LOG_LEVEL=INFO
 LOONG_ENABLE_SECURITY_TOKEN=true
 LOONG_SECURITY_TOKEN=...
 LOONG_ENABLE_SUMMARY=true
+LOONG_MAX_TURN_COUNT=10
 LOONG_GATEWAY_CONFIG__CLOUD_URL=http://127.0.0.1:9527
 ```
 
@@ -94,6 +96,7 @@ LOONG_ENABLE_SUMMARY=false
 | `GET/PUT/DELETE /api/supplier-configs/options` | 模型启停选项 |
 | `POST /api/tools/{session_id}/approved/{tool_id}` | 提交工具审批 |
 | `GET /api/cloud/sse/subscribe` | 订阅云端事件流 |
+| `POST /api/cloud/sse/{session_id}/stop` | 停止当前会话的生成 |
 | `POST /api/cloud/session/{session_id}/message` | 提交对话消息 |
 | `/api/cloud/{target:path}` | 其他云端接口透明转发 |
 

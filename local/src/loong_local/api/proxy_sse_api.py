@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 
 from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
+from loguru import logger
 
 from loong_contracts.agent.models import LoopEvent
 from loong_contracts.common.llm_message_constant import GlobalMessageStatus
 from loong_contracts.utils import Response
 from loong_contracts.utils.datetime_util import utcnow
+from loong_local.api.base import build_subLoopConfig
 from loong_local.config.config_global import GlobalConfig
 from loong_local.core.context import SessionContext
 from loong_local.loop.agent_loop import AgentLoop, SubLoopConfig
+from loong_local.loop.sub_loop_worker import SubLoopWorker
 
 router = APIRouter(prefix="/sse", tags=["sse订阅转发"])
 
@@ -25,36 +29,42 @@ async def subscribe(
     session_context: SessionContext = request.state.session_context
     global_config: GlobalConfig = request.app.state.global_config
 
-    user_token =session_context.user_token
-    sub_id =session_context.sub_id
-
+    sub_id = session_context.sub_id
     client_id = session_context.client_id
-
     agent_loop: AgentLoop = session_context.agent_loop
 
-    await agent_loop.start_sub(config=SubLoopConfig(
-        sub_id=sub_id,
-        user_token=user_token,
-        headers=session_context.build_headers(),
-        pause_on_approval=True,
-        max_turn_count=global_config.max_turn_count
-    ))
+    loop_config = build_subLoopConfig(session_context, global_config.max_turn_count)
+    worker:SubLoopWorker = await agent_loop.bind_worker(config=loop_config)
 
-    downstream = agent_loop.bridge.subscribe_downstream(sub_id)
+    async def _unbind_after_delay() -> None:
+        await asyncio.sleep(10)
+        current = agent_loop._workers.get(sub_id)
+        if current is worker and not worker.state.connected:
+            await agent_loop.unbind_worker(sub_id)
+            with suppress(Exception):
+                await worker.stop()
 
     async def generate_proxy_stream():
         try:
             yield LoopEvent(
                 client_id=client_id,
+                sub_id=sub_id,
                 time=utcnow().isoformat(),
                 last_message_event=GlobalMessageStatus.CONNECTED,
             ).to_sse()
 
             while True:
                 if await request.is_disconnected():
+                    worker.mark_disconnected("client disconnected")
+                    logger.info(
+                        "client disconnected client_id={} sub_id={}",
+                        client_id,
+                        sub_id,
+                    )
                     break
+
                 try:
-                    event = await asyncio.wait_for(downstream.get(), timeout=1.0)
+                    event = await worker.pull_event()
                 except asyncio.TimeoutError:
                     continue
 
@@ -62,8 +72,18 @@ async def subscribe(
                     continue
 
                 yield event.to_sse()
+
+        except Exception as exc:
+            worker.mark_disconnected(str(exc) or "proxy stream error")
+            logger.exception(
+                "proxy stream error client_id={} sub_id={}",
+                client_id,
+                sub_id,
+            )
         finally:
-            await agent_loop.stop_sub(sub_id)
+            logger.info("client close client_id={} sub_id={}", client_id, sub_id)
+            worker.mark_disconnected("stream closed")
+            asyncio.create_task(_unbind_after_delay())
 
     return StreamingResponse(
         generate_proxy_stream(),

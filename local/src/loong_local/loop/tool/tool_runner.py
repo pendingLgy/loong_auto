@@ -224,7 +224,7 @@ class ToolRunner:
             )
 
         request_data = inspection.request.model_dump(mode="json")
-        self.submit(
+        self.run_tool(
             pending_task=pending_task,
             request_data=request_data,
             policy=policy,
@@ -287,7 +287,7 @@ class ToolRunner:
 
         return skipToolExecutionResult
 
-    def submit(
+    def run_tool(
         self,
         *,
         pending_task: PendingToolTaskModel,

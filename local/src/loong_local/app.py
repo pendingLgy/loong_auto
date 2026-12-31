@@ -97,14 +97,45 @@ def create_app() -> FastAPI:
         config_path = _get_path()
         global_config = GlobalConfig.load(config_path)
 
+    client_id: str = identifier()
+
     configure_logging(global_config.log_level, global_config.log_dir)
     logger.info("loading env:{}", config_path)
 
     security_token, server_token_source = resolve_server_token(global_config.security_token)
 
     load_tables(global_config.db_config.table_prefix)
+    init_tools()
 
     sqlite_db = AsyncSqliteDB(sqlite_config=global_config.db_config)
+
+    container = ApplicationContainer(
+        db=sqlite_db,
+        global_config=global_config,
+        service_targets=SERVICE_TARGETS,
+        wire_targets=WIRE_TARGETS)
+
+    cloud_client = CloudClient(httpx.AsyncClient(
+        base_url=global_config.cloud_url,
+        timeout=global_config.timeout,
+        follow_redirects=False, trust_env=False,
+    ))
+
+    agent_loop = AgentLoop(
+        client_id=client_id,
+        cloud_client=cloud_client,
+        executor=ToolExecutor(
+            registry=GLOBAL_TOOL_REGISTRY,
+            tool_guard=ToolGuard(
+                allowed_tools=GLOBAL_TOOL_REGISTRY.list_tool_names()),
+            permission_guard=ToolPermissionGuard(),
+            path_guard=PathGuard(),
+            sandbox_config=SandboxConfig(),
+        ),
+        pending_tool_task_service=container.PendingToolTaskService(),
+        session_config_service=container.SessionConfigService(),
+    )
+
 
     def mark_started(app: FastAPI) -> None:
         app.state.started_at = datetime.now(UTC)
@@ -115,6 +146,8 @@ def create_app() -> FastAPI:
         try:
             mark_started(app)
             await sqlite_db.start()
+            await agent_loop.start()
+
             logger.info(
                 f"本地网关已启动 | security_token={security_token} | source={server_token_source}")
 
@@ -124,19 +157,13 @@ def create_app() -> FastAPI:
             raise
         finally:
             try:
-                bridge = getattr(app.state, "cloud_sse_bridge", None)
-                if bridge is not None:
-                    await bridge.stop()
-            except Exception as exc:
-                log_exception(exc, "关闭 Cloud SSE 桥接失败")
-            try:
                 if sqlite_db.status:
                     await sqlite_db.close()
             except Exception as exc:
                 log_exception(exc, "关闭数据库失败")
 
             try:
-                await agent_loop.stop_all()
+                await agent_loop.stop()
             except Exception as exc:
                 log_exception(exc, "关闭loop失败")
 
@@ -146,53 +173,18 @@ def create_app() -> FastAPI:
 
     app.state.white_url_matcher = CompiledUrlMatcher(global_config.white_list_urls)
     app.state.ip_matcher = IpMatcher(global_config.allowed_hosts)
-
-    client_id: str = identifier()  # init client_id for start
-
     app.state.client_id = client_id
     app.state.global_config = global_config
     app.state.security_token = security_token
     app.state.enable_security_token = global_config.enable_security_token
-
-    app.state.container = ApplicationContainer(
-        db=sqlite_db,
-        global_config=global_config,
-        service_targets=SERVICE_TARGETS,
-        wire_targets=WIRE_TARGETS)
-
-    # 工具执行器随应用启动创建；先把当前提供的工具全部注册进注册表，
-    # 白名单直接取注册表里的工具名，保证"注册了什么就只允许什么"。
-    init_tools()
-
-    cloud_client = CloudClient(httpx.AsyncClient(
-        base_url=global_config.cloud_url,
-        timeout=global_config.timeout,
-        follow_redirects=False, trust_env=False,
-    ))
-
+    app.state.container = container
     app.state.cloud_client = cloud_client
-
-    agent_loop = AgentLoop(bridge=CloudSSEBridge(cloud_client, client_id),
-                           executor=ToolExecutor(
-                               registry=GLOBAL_TOOL_REGISTRY,
-                               tool_guard=ToolGuard(
-                                   allowed_tools=GLOBAL_TOOL_REGISTRY.list_tool_names()),
-                               permission_guard=ToolPermissionGuard(),
-                               path_guard=PathGuard(),
-                               sandbox_config=SandboxConfig(),
-                           ),
-                           pending_tool_task_service=app.state.container.PendingToolTaskService(),
-                           session_config_service=app.state.container.SessionConfigService(),
-                           cloud_client=cloud_client,
-                           max_concurrent_subs=32,
-                           )
-
     app.state.agent_loop = agent_loop
-
-    loading_middleware(app)
 
     app.include_router(router)
 
+    loading_middleware(app)
     register_exception_handlers(app)
+
 
     return app

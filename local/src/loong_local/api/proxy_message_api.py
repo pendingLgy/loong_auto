@@ -1,5 +1,5 @@
 """消息提交入口；认证、自动拒绝及上下文补齐交由应用服务。"""
-from copy import copy
+from copy import copy, deepcopy
 
 import httpx
 from dependency_injector.wiring import Provide, inject
@@ -19,11 +19,13 @@ from loong_contracts.utils import Response
 from loong_contracts.utils.datetime_util import to_millis
 from loong_contracts.utils.uuid_util import uuid_str
 from loong_local import schema
+from loong_local.api.base import user_info_check, build_subLoopConfig, build_subLoopSessionConfig
 from loong_local.config.config_global import GlobalConfig
 from loong_local.core.context import SessionContext
 from loong_local.core.exceptions import CloudHttpError
 from loong_local.core.logging import log_exception
-from loong_local.loop.agent_loop import SubLoopConfig, SubLoopSessionConfig
+from loong_local.loop.agent_loop import SubLoopConfig, SubLoopSessionConfig, AgentLoop
+from loong_local.loop.sub_loop_worker import SubLoopConfig, SubLoopSessionConfig
 from loong_local.loop.tool.tool_runner import ToolExecutionResult
 from loong_local.schema.model import PendingToolTaskModel
 from loong_local.service.pending_tool_task_service import PendingToolTaskService
@@ -49,51 +51,33 @@ async def submit_message(request: Request, session_id: str, body: AddMessageRequ
     if not body.llm:
         return Response.fail(request, msg="请求选择模型")
 
-    llm: LLMParamRequest = copy(body.llm)
-
-    provider_config = await supplier_config_service.get_config(llm.provider, user_token=user_token)
+    provider_config = await supplier_config_service.get_config(body.llm.provider, user_token=user_token)
     if provider_config is None:
         return Response.fail(request, msg="未配置供应商")
     if not provider_config.api_key:
         return Response.fail(request, msg="未配置api_key")
 
+    llm: LLMParamRequest = copy(body.llm)
     if provider_config.base_url:
         llm.url = provider_config.base_url.strip()
-
     llm.api_key = SecretStr(provider_config.api_key)
-    llm.temperature = 1
 
     try:
-        tenant_id = int(session_context.tenant_id) if session_context.tenant_id else 0
-        user_id = int(session_context.user_id) if session_context.user_id else 0
 
-        loop_config = SubLoopConfig(
-            sub_id=sub_id,
-            user_token=user_token,
-            headers=session_context.build_headers(),
-            pause_on_approval=True,
-            max_turn_count=global_config.max_turn_count
-        )
+        loop_config = build_subLoopConfig(session_context, global_config.max_turn_count)
+        session_config = build_subLoopSessionConfig(session_id=session_id,
+                                                    workspace_id=body.workspace_id,
+                                                    session_context=session_context,
+                                                    llm=llm,
+                                                    parent_message_id=body.parent_message_id,
+                                                    enable_summary=request.app.state.global_config.enable_summary,
+                                                    )
 
-        model_config = SubLoopSessionConfig(
-            tenant_id=tenant_id,
-            user_id=user_id,
-            workspace_id=body.workspace_id,
-            session_id=session_id,
-            parent_message_id=body.parent_message_id,
-            provider=llm.provider,
-            model=llm.model,
-            temperature=llm.temperature,
-            url=llm.url,
-            api_key=SecretStr(provider_config.api_key),
-            thinking_level=llm.thinking_level,
-            enable_summary=request.app.state.global_config.enable_summary,
-            tools=GLOBAL_TOOL_REGISTRY.get_all_definitions(),
-        )
+        await agent_loop.bind_worker(config=loop_config, session_config=session_config)
 
-        result: BaseResponse = await agent_loop.on_send_messages(loop_config=loop_config,
-                                                                 session_config=model_config,
-                                                                 messages=body.messages)
+        result: BaseResponse = await agent_loop.submit_message(sub_id=sub_id,
+                                                               session_config=session_config,
+                                                               messages=body.messages)
 
     except Exception as exc:
         logger.exception("SSE 订阅失败 session_id={} error={}", session_id, exc)
@@ -116,108 +100,47 @@ async def retry_message(request: Request, session_id: str, body: AddMessageReque
     sub_id = session_context.sub_id
     user_token = session_context.user_token
 
+    user_info_check(session_context.tenant_id,session_context.user_id)
+
     if not body.llm:
         return Response.fail(request, msg="请求选择模型")
 
-    llm: LLMParamRequest = body.llm
-
-    provider_config = await supplier_config_service.get_config(llm.provider,
+    provider_config = await supplier_config_service.get_config(body.llm.provider,
                                                                user_token=user_token)
     if provider_config is None:
         return Response.fail(request, msg="未配置供应商")
     if not provider_config.api_key:
         return Response.fail(request, msg="未配置api_key")
 
+    llm: LLMParamRequest = deepcopy(body.llm)
     llm.api_key = SecretStr(provider_config.api_key)
     if provider_config.base_url and len(provider_config.base_url.strip()):
         llm.url = provider_config.base_url.strip()
 
-    tenant_id = int(session_context.tenant_id) if session_context.tenant_id else 0
-    user_id = int(session_context.user_id) if session_context.user_id else 0
+    loop_config = build_subLoopConfig(session_context,global_config.max_turn_count)
+    session_config = build_subLoopSessionConfig(session_id=session_id,
+                                                workspace_id=body.workspace_id,
+                                                session_context=session_context,
+                                                llm=llm,
+                                                parent_message_id=body.parent_message_id,
+                                                enable_summary=request.app.state.global_config.enable_summary,
+                                                )
 
-    loop_config = SubLoopConfig(
-        sub_id=sub_id,
-        user_token=user_token,
-        headers=session_context.build_headers(),
-        pause_on_approval=True,
-        max_turn_count=global_config.max_turn_count
-    )
-
-    session_config = SubLoopSessionConfig(
-        tenant_id=tenant_id,
-        user_id=user_id,
-        session_id=session_id,
-        workspace_id=body.workspace_id,
-        parent_message_id=body.parent_message_id,
-        provider=llm.provider,
-        model=llm.model,
-        temperature=llm.temperature,
-        url=llm.url,
-        api_key=SecretStr(provider_config.api_key),
-        thinking_level=llm.thinking_level,
-        enable_summary=request.app.state.global_config.enable_summary,
-        tools=GLOBAL_TOOL_REGISTRY.get_all_definitions(),
-    )
+    await agent_loop.bind_worker(config=loop_config, session_config=session_config)
 
     try:
-        tool_messages: list[Message] = []
-
         if body.parent_message_id:
-            tool_results = await pending_tool_task_service.list_results(
-                session_id,
-                parent_message_id=body.parent_message_id,
-                user_token=user_token,
-            )
+            body.messages = await _check_tools(agent_loop=agent_loop,
+                                               parent_message_id=body.parent_message_id,
+                                               loop_config=loop_config,
+                                               session_config=session_config,
+                                               pending_tool_task_service=pending_tool_task_service)
 
-            if tool_results:
+        result: BaseResponse = await agent_loop.submit_message(sub_id=sub_id,
+                                                               session_config=session_config,
+                                                               messages=body.messages,
+                                                               retry_flag=True)
 
-                tool_execution_results: list[ToolExecutionResult] = []
-                for tool_result in tool_results:
-                    if tool_result.approval_status == ToolApprovalStatus.PENDING or tool_result.run_status == ToolRunStatus.PENDING:
-                        result_content = "Tool not running"
-
-                        await pending_tool_task_service.update_status(
-                            session_id=tool_result.session_id,
-                            tool_id=tool_result.tool_id,
-                            user_token=user_token,
-                            result=result_content,
-                            approval_status=ToolApprovalStatus.APPROVED,
-                            run_status=ToolRunStatus.FAILED,
-                            )
-
-                        tool_messages.append(
-                            Message(
-                                id=tool_result.tool_id,
-                                parent_message_id=tool_result.parent_message_id,
-                                role=GlobalMessageRole.TOOL,
-                                status=GlobalMessageStatus.TOOL_CALLED,
-                                content=result_content,
-                                tool_call_id=tool_result.tool_id,
-                                approval_status=ToolApprovalStatus.APPROVED,
-                                run_status=ToolRunStatus.FAILED,
-                            )
-                        )
-
-                        tool_execution_results.append(ToolExecutionResult(
-                            session_id=tool_result.session_id,
-                            parent_message_id=tool_result.parent_message_id or body.parent_message_id,
-                            tool_id=tool_result.tool_id,
-                            tool_name=tool_result.tool_name,
-                            approval_status=ToolApprovalStatus.APPROVED,
-                            run_status=ToolRunStatus.FAILED,
-                            content=result_content,
-                        ))
-
-                await agent_loop.on_tool_miss(loop_config=loop_config,
-                                              session_config=session_config,
-                                              tool_results=tool_execution_results)
-
-                body.messages = tool_messages
-
-        result: BaseResponse = await agent_loop.on_send_messages(loop_config=loop_config,
-                                                                 session_config=session_config,
-                                                                 messages=tool_messages,
-                                                                 retry_flag=True)
         logger.info("path={} status={}", request.url.path, result.code,
                     request_id=result.request_id,
                     request_date=result.request_date)
@@ -225,7 +148,6 @@ async def retry_message(request: Request, session_id: str, body: AddMessageReque
     except Exception as e:
         log_exception(e,"retry message error")
         return Response.fail(request,msg="Request fail")
-
 
     return result
 
@@ -340,3 +262,67 @@ async def _attach_pending_tool_tasks(request: Request, result: BasePageResponse,
         row.tool_call_messages = merged_tool_messages
 
     return result
+
+
+async def _check_tools(agent_loop: AgentLoop,
+                       parent_message_id: str,
+                       loop_config: SubLoopConfig,
+                       session_config: SubLoopSessionConfig,
+                       pending_tool_task_service: PendingToolTaskService,
+                       ) -> list[Message]:
+    session_id = session_config.session_id
+    user_token = loop_config.user_token
+
+    tool_results = await pending_tool_task_service.list_results(
+        session_id,
+        parent_message_id=parent_message_id,
+        user_token=user_token,
+    )
+
+    if not tool_results:
+        return []
+
+    tool_messages: list[Message] = []
+    tool_execution_results: list[ToolExecutionResult] = []
+
+    for tool_result in tool_results:
+        if tool_result.approval_status == ToolApprovalStatus.PENDING or tool_result.run_status == ToolRunStatus.PENDING:
+            result_content = "Tool not running"
+
+            await pending_tool_task_service.update_status(
+                session_id=tool_result.session_id,
+                tool_id=tool_result.tool_id,
+                user_token=user_token,
+                result=result_content,
+                approval_status=ToolApprovalStatus.APPROVED,
+                run_status=ToolRunStatus.FAILED,
+            )
+
+            tool_messages.append(
+                Message(
+                    id=tool_result.tool_id,
+                    parent_message_id=tool_result.parent_message_id,
+                    role=GlobalMessageRole.TOOL,
+                    status=GlobalMessageStatus.TOOL_CALLED,
+                    content=result_content,
+                    tool_call_id=tool_result.tool_id,
+                    approval_status=ToolApprovalStatus.APPROVED,
+                    run_status=ToolRunStatus.FAILED,
+                )
+            )
+
+            tool_execution_results.append(ToolExecutionResult(
+                session_id=tool_result.session_id,
+                parent_message_id=tool_result.parent_message_id or parent_message_id,
+                tool_id=tool_result.tool_id,
+                tool_name=tool_result.tool_name,
+                approval_status=ToolApprovalStatus.APPROVED,
+                run_status=ToolRunStatus.FAILED,
+                content=result_content,
+            ))
+
+    await agent_loop.on_tool_miss(loop_config=loop_config,
+                                  session_config=session_config,
+                                  tool_results=tool_execution_results)
+
+    return tool_messages
