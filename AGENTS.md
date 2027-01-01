@@ -15,7 +15,10 @@
 - [工程模块结构](docs/project-structure.md)：工程模块、子模块及依赖关系。
 - [Web 聊天执行器](web/chat-executor.md)：消息提交与 SSE 事件时序。
 - [Web 消息同步](web/message-sync.md)：历史消息加载与增量同步流程。
-- [Web 工具调用 Loop](web/tool-loop.md)：工具调用、审批、执行与续跑时序。
+- [Web 工具调用 Loop](web/tool-loop.md)：Web 工具状态展示与审批交互。
+- [Local AgentLoop 架构](local/AGENT_LOOP.md)：本地 AgentLoop、SubLoopWorker、Cloud SSE Bridge 与工具执行流程。
+- [Cloud SSE Channel Manager 流程](cloud/SSE_CHANNEL_MANAGER_FLOW.md)：Cloud 内存 SSE 通道、帧队列与会话任务管理。
+- [LLM SSE 事件状态流转](cloud/LLM_SSE_EVENT_FLOW.md)：Cloud SSE 事件协议与状态流转。
 
 文档存在冲突时，以用户最新明确要求和整体架构为依据修正相关内容，不沿用过期选型。技术栈文档中的历史 CLI 表述不构成新增 CLI 用户入口的依据。
 
@@ -23,13 +26,15 @@
 
 - 用户端仅支持 TUI、Web、Electron，不新增独立 CLI 用户入口。
 - 所有用户端业务请求必须经过 Python 本地网关访问云端，云端事件也经网关分发。
-- 本地网关统一管理云端连接、权限审批、工具执行、日志和本地状态。
+- 本地网关统一管理 Cloud SSE 连接、事件分发、工具准入、权限审批、工具执行、工具结果回传、日志和本地状态。
 - 通信采用 HTTP / HTTPS + SSE，不引入 WebSocket。
-- 云端负责 LLM 调用、上下文与任务编排；本地负责实际工具执行、风险校验与最终授权。
-- Web 负责工具审批交互、执行 Loop 组织与云端续跑；不直接执行本地命令。
+- 云端负责 LLM 调用、消息与上下文管理、工具调用链检查、SSE 通道管理和对话任务编排。
+- 本地 AgentLoop / SubLoopWorker 负责按 `sub_id` 消费事件、持久化 `pending_tool_tasks`、调用 ToolRunner 执行本地工具，并在同一 `parent_message_id` 下全部工具进入终态后自动提交工具结果续跑 Cloud。
+- Web 负责消息展示、工具状态展示与人工审批交互；不负责工具执行、工具结果回传或云端续跑，也不直接执行本地命令。
 - 工具模块不依赖界面，不承担 LLM 推理；云端不直接操作用户本地工作区。
 - 界面与本地网关的生命周期分离，关闭单个界面不应直接终止其他入口的任务。
 - 日志与可靠业务状态分别管理，不以日志代替审批或执行状态持久化。
+- 工具状态事件（`tool_waiting_approved`、`tool_running`、`tool_called`）由 Local AgentLoop 产生；工具结果以 `approval_status` / `run_status` 持久化并通过 SSE 同步。
 
 ## 技术基线
 
@@ -64,9 +69,11 @@
 - 修改前检查现有文件，保留用户已有变更；控制改动范围，不进行无关重构。
 - 网络边界校验输入；文件和命令操作遵循工作区与本地权限策略。
 - 工具调用考虑去重、超时、取消和故障恢复；断线重连不得盲目重复执行有副作用的操作。
-- 工具执行 Loop 必须等待全部工具完成后再续跑云端，不能按单个工具提前提交。
+- 工具执行 Loop 必须等待同一 `parent_message_id` 下全部工具完成/拒绝后，由 Local AgentLoop 自动续跑 Cloud，不能按单个工具提前提交，也不要由 Web 重复提交工具结果。
+- 工具审批完成后统一通过 Local AgentLoop 的 `on_process_tool` / ToolRunner 流程恢复；用户停止生成使用 Cloud SSE stop 控制，不要通过关闭全局 SSE 连接代替停止请求。
+- Cloud 在模型请求前通过 `complete_tool_messages()` 维护工具调用链；Local 通过 `max_turn_count` 限制单次消息的工具轮次。
 - 日志覆盖请求转发与执行链路，但不记录令牌、认证头或系统凭证；内容日志需要脱敏与明确策略。
 - 代码变更运行对应模块已配置的必要检查；尚未建立测试或构建命令时如实说明，不声称通过未执行的验证。
 - 纯文档修改检查引用、术语、目录层级与架构一致性，不为文档改动新增测试框架。
-- 模块实现文档放在对应模块目录，例如 Web 的执行器与工具 Loop 文档放在 `web/`。
+- 模块实现文档放在对应模块目录，例如 Web 执行器文档放在 `web/`，Local AgentLoop 架构文档放在 `local/`，Cloud SSE 协议与通道流程文档放在 `cloud/`。
 - 交付时简要说明修改内容、验证结果及尚未解决的限制。

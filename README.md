@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-%3E%3D3.12-3776AB?logo=python&logoColor=white)](pyproject.toml)
 
-Loong Auto 采用 Monorepo 组织云端服务、本地网关与用户界面。云端负责 LLM 调用与任务编排，本地网关负责授权、工具执行、日志和本地状态，Web / TUI / Electron 负责交互。
+Loong Auto 采用 Monorepo 组织云端服务、本地网关与用户界面。云端负责 LLM 调用、任务编排和 SSE 通道管理，本地网关负责 Cloud SSE 连接、按 `sub_id` 分发事件、工具调度、授权、执行和结果回传，Web / TUI / Electron 负责交互。
 
 > 项目处于分模块实现阶段。云端、本地网关与 Web 聊天链路已有可运行代码；TUI、Electron、完整任务编排和多端协同仍在建设中。
 
@@ -17,12 +17,12 @@ Loong Auto 采用 Monorepo 组织云端服务、本地网关与用户界面。�
 
 | 模块 | 当前情况 |
 | --- | --- |
-| 云端 API | 认证、用户、会话、工作区、供应商配置、消息树、工具状态与事件接口 |
+| 云端 API | 认证、用户、会话、工作区、供应商配置、消息树、工具状态、SSE 通道与事件接口 |
 | 认证与配置 | JWT、密码哈希、认证白名单、环境变量及 YAML 配置 |
 | 基础设施 | 异步数据库、SQLite 缓存、依赖注入、请求上下文日志 |
-| 本地网关 | HTTP / SSE 代理、Cloud SSE Bridge、AgentLoop、工具审批、本地工具执行、SQLite 状态存储 |
-| 工具 Loop | Local AgentLoop/ToolRunner 调度、非危险工具自动执行、危险工具人工审批、结果回传与云端续跑 |
-| Web | SolidJS 2 界面、登录、会话列表、SSE 聊天、thinking/工具执行、右侧插件面板、工作区目录与文件浏览 |
+| 本地网关 | HTTP / SSE 代理、Cloud SSE Bridge、AgentLoop/SubLoopWorker、工具审批、本地工具执行、SQLite 状态存储 |
+| 工具 Loop | Local AgentLoop/ToolRunner 调度、非危险工具自动执行、危险工具人工审批、工具结果收集与自动续跑 |
+| Web | SolidJS 2 界面、登录、会话列表、SSE 聊天、thinking/工具状态与审批、右侧插件面板、工作区目录与文件浏览 |
 | TUI / Electron | 工程骨架，持续建设中 |
 | LLM 与任务编排 | OpenAI Responses、DeepSeek reasoning、Claude Messages、Gemini 适配器；工具调用链完整性与轮次限制 |
 
@@ -34,32 +34,36 @@ TUI / Web / Electron
           v
     Python 本地网关
       |           |
-      |           +--> 权限审批 --> 本地工具 --> 用户工作区
+      |           +--> AgentLoop / SubLoopWorker
+      |           |       +--> ToolRunner --> 权限审批 --> 本地工具 --> 用户工作区
+      |           |       +--> pending_tool_tasks
       |           +--> 本地日志与状态
       |
       | HTTP / HTTPS + SSE
       v
     Python 云端服务
-      +--> 任务与上下文编排 --> LLM 供应商
+      +--> SSEChannelManager（client_id 帧队列）--> SSE 响应
+      +--> AgentLoop / 任务与上下文编排 --> LLM 供应商
       +--> 用户认证 / 数据库 / 缓存
 ```
 
-本地网关与 Web 端协同完成工具执行 Loop：
+本地 AgentLoop/ToolRunner 负责工具执行 Loop，Web 负责展示状态和人工审批：
 
 ```text
 Cloud SSE tool_calling (remote_tool_calls)
-  -> Local AgentLoop 按 sub_id 接收事件
-  -> 持久化 pending_tool_tasks
+  -> Local AgentLoop 解析 stream 并按 sub_id 分发给 SubLoopWorker
+  -> SubLoopWorker 持久化 pending_tool_tasks 并派发 ToolRunner
   -> ToolRunner 准入判断
        ├─ 非危险/已批准 -> TOOL_RUNNING -> 本地执行 -> TOOL_CALLED
        └─ 危险且非全托管 -> TOOL_WAITING_APPROVED -> 用户审批 -> TOOL_RUNNING -> TOOL_CALLED
-  -> Web 接收工具状态，全部工具完成/拒绝后回传云端
+  -> Local AgentLoop 等待同一 parent_message_id 下全部工具进入终态
+  -> 自动提交工具结果
   -> Cloud 续跑下一轮模型 -> stop / all_messages / done
 ```
 
 所有用户端业务请求经过本地网关访问云端。云端不直接操作用户工作区，本地保留工具执行的最终授权权力。通信采用 HTTP / HTTPS 与 SSE。
 
-Cloud SSE 连接按 `client_id` 复用，事件携带 `sub_id`，Local Bridge 按 `sub_id` 隔离上下游订阅；`session_id` 用于会话级消息和工具任务关联。
+Cloud SSE 连接按 `client_id` 复用，Cloud `SSEChannelManager` 维护该连接的帧队列与会话任务；事件携带 `sub_id` 和 `session_id`，Local AgentLoop 读取 bridge stream 后按 `sub_id` 分发给对应 SubLoopWorker。Cloud SSE 通道流程见 [SSE Channel Manager 流程](cloud/SSE_CHANNEL_MANAGER_FLOW.md)。
 
 ## Web 插件与右侧栏
 
@@ -102,7 +106,7 @@ stop / all_messages / done
 error
 ```
 
-`tool_waiting_approved`、`tool_running`、`tool_called` 由 Local Loop 在工具调度过程中产生并推送；工具结果后续由客户端提交给 Cloud 继续对话。事件协议与完整状态流转详见 [LLM SSE 事件状态流转](cloud/LLM_SSE_EVENT_FLOW.md)。
+`tool_waiting_approved`、`tool_running`、`tool_called` 由 Local AgentLoop 在工具调度过程中产生并推送；全部工具进入终态后由 Local AgentLoop 自动提交工具结果给 Cloud 继续对话。事件协议与完整状态流转详见 [LLM SSE 事件状态流转](cloud/LLM_SSE_EVENT_FLOW.md)。
 
 ## 技术栈
 
@@ -222,6 +226,7 @@ uv run --package loong-local python -m pytest local/tests -v
 cloud/tests/test_openai_api.py
 cloud/tests/test_deepseek_api.py
 cloud/tests/test_claude_api.py
+cloud/tests/test_gemini_api.py
 ```
 
 运行前需启动 cloud 服务，并在 `cloud/.env.api_key` 中配置对应供应商密钥。
@@ -276,6 +281,8 @@ Python 使用 uv workspace 管理，根 `pyproject.toml` 统一约束版本，�
 - [Web 消息加载与增量同步](web/message-sync.md)
 - [Web 工具调用 Loop](web/tool-loop.md)
 - [Web UI 规范](web/UI_Spec.md)
+- [Local AgentLoop 架构](local/AGENT_LOOP.md)
+- [Cloud SSE Channel Manager 流程](cloud/SSE_CHANNEL_MANAGER_FLOW.md)
 - [LLM SSE 事件状态流转](cloud/LLM_SSE_EVENT_FLOW.md)
 - [项目协作规范](AGENTS.md)
 - [Web 协作规范](web/AGENTS.md)
