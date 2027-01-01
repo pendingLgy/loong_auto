@@ -2,6 +2,7 @@
 from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, Request
 
+from core.context import RequestContext
 from loong_cloud.agent import AgentLoop, ModelExecutor
 from loong_cloud.agent.tools import DEFAULT_LOCAL_TOOLS
 from loong_cloud.config.config_model import ModelConfig
@@ -27,11 +28,13 @@ async def chat_complete(
     """保存本轮消息并同步执行一轮模型对话。"""
     supplier = request.app.state.supplier
     if not body.llm:
-        return Response.fail(request, msg="请求模型未配置")
+        return Response.fail(request, msg="请求模型供应商未配置")
+
+    request_context: RequestContext = request.state.request_context
 
     body.session_id = session_id
-    body.tenant_id = request.state.tenant_id
-    body.user_id = request.state.identity.id
+    body.tenant_id = request_context.tenant_id
+    body.user_id = request_context.user_id
 
     llm_messages: list[Message] | None = await message_store.add_message(body)
     if llm_messages is None:

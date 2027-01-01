@@ -2,6 +2,8 @@
 
 from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, Query, Request
+
+from core.context import RequestContext
 from loong_contracts.request.working_directory import (
     CreateWorkingDirectoryRequest,
     UpdateWorkingDirectoryRequest,
@@ -23,7 +25,9 @@ async def list_workspaces(
     store: WorkspaceStore = Depends(Provide["WorkspaceStore"]),
 ):
     """分页查询当前用户的工作目录。"""
-    result = await store.list_page(request.state.tenant_id, request.state.identity.id, page, page_size)
+    request_context: RequestContext = request.state.request_context
+
+    result = await store.list_page(request_context.tenant_id, request_context.user_id, page, page_size)
     return PageResponse.ok(request, result)
 
 
@@ -35,9 +39,11 @@ async def create_workspace(
     store: WorkspaceStore = Depends(Provide["WorkspaceStore"]),
 ):
     """创建工作目录。"""
+    request_context: RequestContext = request.state.request_context
+
     item = await store.create(
-        request.state.tenant_id,
-        request.state.identity.id,
+        request_context.tenant_id,
+        request_context.user_id,
         body.name,
         body.path,
     )
@@ -52,7 +58,9 @@ async def get_workspace(
     store: WorkspaceStore = Depends(Provide["WorkspaceStore"]),
 ):
     """查询单个工作目录。"""
-    item = await store.get(request.state.tenant_id, request.state.identity.id, workspace_id)
+    request_context: RequestContext = request.state.request_context
+
+    item = await store.get(request_context.tenant_id, request_context.user_id, workspace_id)
     if item is None:
         return Response.fail(request, code=404, msg="工作目录不存在")
     return Response.ok(request, item)
@@ -67,9 +75,11 @@ async def update_workspace(
     store: WorkspaceStore = Depends(Provide["WorkspaceStore"]),
 ):
     """更新工作目录。"""
+    request_context: RequestContext = request.state.request_context
+
     item = await store.update(
-        request.state.tenant_id,
-        request.state.identity.id,
+        request_context.tenant_id,
+        request_context.user_id,
         workspace_id,
         body.name,
         body.path,
@@ -85,7 +95,9 @@ async def delete_workspace(
     store: WorkspaceStore = Depends(Provide["WorkspaceStore"]),
 ):
     """删除工作目录（逻辑删除）。"""
-    deleted = await store.delete(request.state.tenant_id, request.state.identity.id, workspace_id)
+    request_context: RequestContext = request.state.request_context
+
+    deleted = await store.delete(request_context.tenant_id, request_context.user_id, workspace_id)
     if not deleted:
         return Response.fail(request, code=404, msg="工作目录不存在")
     return Response.ok(request, {"deleted": True})

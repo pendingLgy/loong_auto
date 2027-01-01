@@ -20,7 +20,7 @@ class AgentLoop:
         self,
         executor: ModelExecutor,
         config: ModelConfig,
-        local_executor: dict[str, Callable[[ToolCall], Awaitable[str]]],
+        local_executor: dict[str, Callable[[ToolCall], Awaitable[str]]] | None,
         request: ModelRequest,
     ):
         self.executor = executor
@@ -35,6 +35,9 @@ class AgentLoop:
 
     async def _execute_local(self, call: ToolCall) -> str:
         """从本地执行器集合中选择支持该工具的执行器。"""
+        if not self.local_executors:
+            raise ValueError(f"未配置本地工具执行器: {call.name}")
+
         executor = self.local_executors.get(call.name)
         if executor is None:
             raise ValueError(f"未找到本地工具执行器: {call.name}")

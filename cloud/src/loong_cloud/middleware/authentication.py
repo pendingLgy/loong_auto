@@ -1,6 +1,8 @@
 """HTTP Bearer 认证；白名单支持大小写敏感的 glob 路径匹配。"""
 
 from fastapi import HTTPException, Request
+
+from core.context import RequestContext
 from loong_contracts.response.login import UserInfoResponse
 from loong_contracts.utils import Response
 from loong_contracts.utils.ant_url import CompiledUrlMatcher
@@ -40,9 +42,13 @@ class AuthenticationMiddleware:
             await response(scope, receive, send)
             return
 
-        # 登录过的用户使用登录信息的tenant_id覆盖tenant_resolve解析出来的tenant_id
-        request.state.tenant = identity.tenant_id
-        request.state.identity = identity
-        request.state.access_token = token
+        platform = request.headers.get("X-Platform", "web")
+
+        request.state.request_context = RequestContext(supplier=request.app.state.supplier,
+                                                       tenant_id=identity.tenant_id,
+                                                       user_id=identity.id,
+                                                       identity=identity,
+                                                       access_token=token,
+                                                       platform=platform)
 
         await self.app(scope, receive, send)

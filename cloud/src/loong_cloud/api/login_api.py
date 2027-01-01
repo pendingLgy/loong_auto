@@ -1,5 +1,7 @@
 from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, Request
+
+from core.context import RequestContext
 from loong_contracts.request.login import LoginRequest, RefreshTokenRequest, RegisterRequest
 from loong_contracts.response import BaseResponse
 from loong_contracts.response.login import LoginResponse, UserInfoResponse
@@ -43,16 +45,22 @@ async def login(request: Request, body: LoginRequest, user_store: UserStore = De
 @router.get("/me", response_model=BaseResponse[UserInfoResponse])
 @inject
 async def get_user_info(request: Request, user_store: UserStore = Depends(Provide["UserStore"])):
-    user = await user_store.get_user_info(request.state.tenant_id, request.state.identity.id)
+
+    request_context: RequestContext = request.state.request_context
+
+    user = await user_store.get_user_info(request_context.tenant_id, request_context.user_id)
     return Response.ok(request, user)
 
 
 @router.post("/logout", response_model=BaseResponse[None])
 @inject
 async def logout(request: Request, token_service: TokenService = Depends(Provide["TokenService"]), user_store: UserStore = Depends(Provide["UserStore"])):
-    await token_service.logout(request.state.access_token)
+
+    request_context: RequestContext = request.state.request_context
+
+    await token_service.logout(request_context.access_token)
     await user_store.logout(
-        request.state.identity,
+        request_context.identity,
         ip=request.client.host if request.client else None,
         user_agent=request.headers.get("user-agent"),
     )

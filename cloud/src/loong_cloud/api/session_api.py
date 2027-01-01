@@ -2,6 +2,8 @@
 
 from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, Query, Request
+
+from core.context import RequestContext
 from loong_contracts.request.session import CreateSessionRequest, UpdateSessionRequest
 from loong_contracts.utils import Response
 from loong_contracts.utils.response import PageResponse
@@ -21,9 +23,12 @@ async def list_sessions(
     store: SessionStore = Depends(Provide["SessionStore"]),
 ):
     """分页查看当前用户的会话，可按工作目录过滤。"""
+
+    request_context: RequestContext = request.state.request_context
+
     result = await store.page(
-        request.state.tenant_id,
-        request.state.identity.id,
+        request_context.tenant_id,
+        request_context.user_id,
         workspace_id,
         page,
         page_size,
@@ -39,10 +44,11 @@ async def create_session(
     store: SessionStore = Depends(Provide["SessionStore"]),
 ):
     """新增会话。"""
+    request_context: RequestContext = request.state.request_context
 
     item = await store.create(
-        request.state.tenant_id,
-        request.state.identity.id,
+        request_context.tenant_id,
+        request_context.user_id,
         body.session_id,
         body.session_title,
         body.workspace_id,
@@ -60,7 +66,9 @@ async def get_session(
     store: SessionStore = Depends(Provide["SessionStore"]),
 ):
     """查看会话详情。"""
-    item = await store.get(request.state.tenant_id, request.state.identity.id, session_id, workspace_id)
+    request_context: RequestContext = request.state.request_context
+
+    item = await store.get(request_context.tenant_id, request_context.user_id, session_id, workspace_id)
     if item is None:
         return Response.fail(request, code=404, msg="会话不存在")
     return Response.ok(request, item)
@@ -75,8 +83,11 @@ async def update_session(
     store: SessionStore = Depends(Provide["SessionStore"]),
 ):
     """编辑会话标题或所属工作目录。"""
-    tenant_id = request.state.tenant_id
-    user_id = request.state.identity.id
+
+    request_context: RequestContext = request.state.request_context
+
+    tenant_id = request_context.tenant_id
+    user_id = request_context.user_id
 
     if await store.get(tenant_id, user_id, session_id, body.workspace_id) is None:
         return Response.fail(request, code=404, msg="会话不存在")

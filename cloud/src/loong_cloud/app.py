@@ -7,6 +7,9 @@ from time import monotonic
 
 from fastapi import FastAPI
 from loguru import logger
+
+from agent import sse_channel_manager
+from agent.sse_channel_manager import SSEChannelManager
 from loong_contracts.utils.ant_url import CompiledUrlMatcher
 
 from loong_cloud.agent.supply.supplier import ModelSupplier, load_supplier
@@ -63,6 +66,12 @@ def create_app() -> FastAPI:
     db_proxy = AsyncDatabaseProxy(global_config.db_config)
     cache_proxy = CacheProxy(global_config.cache_config)
 
+    container = ApplicationContainer(global_config=global_config, cache_proxy=cache_proxy,
+                                     db_proxy=db_proxy, service_targets=SERVICE_TARGETS,
+                                     wire_targets=WIRE_TARGETS)
+
+    sse_channel_manager = SSEChannelManager()
+
     def mark_started(app: FastAPI) -> None:
         app.state.started_at = datetime.now(timezone.utc)
         app.state.started_monotonic = monotonic()
@@ -73,6 +82,7 @@ def create_app() -> FastAPI:
             mark_started(app)
             await db_proxy.start_proxy()
             await cache_proxy.start_proxy()
+            await sse_channel_manager.start()
             yield
         except Exception as exc:
             log_exception(exc, "云端服务生命周期异常")
@@ -101,10 +111,9 @@ def create_app() -> FastAPI:
 
     app.state.white_url_matcher = CompiledUrlMatcher(global_config.white_list_urls)
     app.state.supplier = supplier
-
-    container = ApplicationContainer(global_config=global_config, cache_proxy=cache_proxy, db_proxy=db_proxy, service_targets=SERVICE_TARGETS, wire_targets=WIRE_TARGETS)
-
     app.state.container = container
+    app.state.sse_channel_manager = sse_channel_manager
+
     app.include_router(router)
 
     loading_middleware(app)

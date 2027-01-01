@@ -4,6 +4,7 @@ from dependency_injector.wiring import Provide, inject
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.params import Path
 
+from core.context import RequestContext
 from loong_contracts.response.base import BasePageResponse
 from loong_contracts.response.message import RawMessageResponse
 from loong_contracts.utils.response import PageResponse
@@ -23,9 +24,12 @@ async def list_messages(
     message_store: MessageStore = Depends(Provide["MessageStore"]),
 ):
     """分页查询指定会话的消息。"""
+
+    request_context: RequestContext = request.state.request_context
+
     result = await message_store.list_messages(
-        request.state.tenant_id,
-        request.state.identity.id,
+        request_context.tenant_id,
+        request_context.user_id,
         session_id,
         page,
         page_size,
@@ -43,9 +47,12 @@ async def list_tree_messages(
     message_store: MessageStore = Depends(Provide["MessageStore"]),
 ):
     """分页查询消息，并返回按父消息组装后的结果。"""
+
+    request_context: RequestContext = request.state.request_context
+
     result = await message_store.list_tree_message(
-        request.state.tenant_id,
-        request.state.identity.id,
+        request_context.tenant_id,
+        request_context.user_id,
         session_id,
         page,
         page_size,
