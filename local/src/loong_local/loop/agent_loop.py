@@ -221,16 +221,15 @@ class AgentLoop:
     ) -> None:
         """延迟指定秒数后关闭 bridge；若期间收到新事件被取消则中止关闭。"""
 
-        logger.info("ready auto close bridge client_id={}, delay_s={}", self.client_id,
-                    delay_seconds)
+        logger.info("auto closing bridge after {}s delay client_id={}", delay_seconds, self.client_id)
+
         try:
             if delay_seconds > 0:
                 await asyncio.sleep(delay_seconds)
             if self._stop_event.is_set() or not self.bridge_connected:
                 return
             logger.info(
-                "auto closing bridge after {}s delay client_id={}",
-                delay_seconds,
+                "auto closed bridge client_id={}",
                 self.client_id,
             )
             await self._close_bridge()
