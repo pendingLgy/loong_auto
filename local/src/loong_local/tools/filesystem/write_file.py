@@ -10,7 +10,7 @@ from loong_local.tools.security import PathPermission
 class WriteFileParameters(BaseToolParameters):
     path: str = Field(min_length=1,
                       description="Target file path within the workspace; parent directory must already exist")
-    content: str = Field(default="", description="Text content to write, UTF-8 encoded")
+    content: str = Field(description="Text content to write, UTF-8 encoded")
     overwrite: bool = Field(default=False,
                             description="Must be explicitly set to true if the target file already exists")
 
