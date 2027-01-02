@@ -5,9 +5,9 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-%3E%3D3.12-3776AB?logo=python&logoColor=white)](pyproject.toml)
 
-Loong Auto 采用 Monorepo 组织云端服务、本地网关与用户界面。云端负责 LLM 调用、任务编排和 SSE 通道管理，本地网关负责 Cloud SSE 连接、按 `sub_id` 分发事件、工具调度、授权、执行和结果回传，Web / TUI / Electron 负责交互。
+Loong Auto 采用 Monorepo 组织云端服务、本地网关与用户界面。云端负责 LLM 调用、任务编排和 SSE 通道管理，本地网关负责 Cloud SSE 连接、按 `sub_id` 分发事件、工具调度、授权、执行和结果回传，Web / Electron 负责交互。
 
-> 项目处于分模块实现阶段。云端、本地网关与 Web 聊天链路已有可运行代码；TUI、Electron、完整任务编排和多端协同仍在建设中。
+> 项目处于分模块实现阶段。云端、本地网关与 Web 聊天链路已有可运行代码；Electron、完整任务编排和多端协同仍在建设中。
 
 ## 演示
 
@@ -23,13 +23,13 @@ Loong Auto 采用 Monorepo 组织云端服务、本地网关与用户界面。�
 | 本地网关 | HTTP / SSE 代理、Cloud SSE Bridge、AgentLoop/SubLoopWorker、工具审批、本地工具执行、SQLite 状态存储 |
 | 工具 Loop | Local AgentLoop/ToolRunner 调度、非危险工具自动执行、危险工具人工审批、工具结果收集与自动续跑 |
 | Web | SolidJS 2 界面、登录、会话列表、SSE 聊天、thinking/工具状态与审批、右侧插件面板、工作区目录与文件浏览 |
-| TUI / Electron | 工程骨架，持续建设中 |
+| Electron | 工程骨架，持续建设中 |
 | LLM 与任务编排 | OpenAI Responses、DeepSeek reasoning、Claude Messages、Gemini 适配器；工具调用链完整性与轮次限制 |
 
 ## 整体架构
 
 ```text
-TUI / Web / Electron
+Web / Electron
           |
           v
     Python 本地网关
@@ -115,7 +115,6 @@ error
 | 云端 | Python、uv、FastAPI、SQLAlchemy、SQLite、Loguru、dependency-injector、PyJWT |
 | 本地网关 | Python、asyncio、FastAPI、HTTP / SSE、SQLite |
 | Web | TypeScript、SolidJS 2、Solid Router、Kobalte、Tailwind CSS 4、Effect、Vite、Bun |
-| TUI | TypeScript、SolidJS、@opentui/solid、Bun |
 | 桌面 | Electron，共享 Web 界面 |
 | 共享契约 | Pydantic、OpenAPI |
 
@@ -258,7 +257,6 @@ loong_auto/
 │   ├── app/        # @loong/web
 │   ├── api/        # @loong/web-api
 │   └── ui/         # @loong/ui
-├── tui/            # 终端界面
 ├── desktop/        # Electron 桌面端
 ├── shared/         # 共享契约与客户端
 ├── dsh-plugins/    # DeepSeek Harness 插件
