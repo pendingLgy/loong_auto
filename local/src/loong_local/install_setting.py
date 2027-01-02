@@ -13,7 +13,6 @@ from loong_local.tools.filesystem import (
 from loong_local.tools.browser import ApiCrawlerTool, PlaywrightTool
 from loong_local.tools.registry import GLOBAL_TOOL_REGISTRY
 from loong_local.tools.shell import ShellTool
-from loong_local.tools.web_auto.flow_tool_register import WebAutoFlowTool
 
 # 服务注册
 SERVICE_TARGETS = [
