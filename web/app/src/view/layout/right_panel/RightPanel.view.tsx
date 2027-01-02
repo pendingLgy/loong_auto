@@ -8,7 +8,6 @@ import {PlusIcon} from "../../../assets/icons/PlusIcon";
 import {useLocaleContext} from "../../../context/LocaleContext";
 import {DirectoryBrowserPage} from "../../plugins/file/DirectoryBrowserPage";
 import {FileContentBrowser} from "../../plugins/file/FileContentBrowser";
-import {WebAutoPluginPage} from "../../plugins/web-auto/WebAutoPluginPage";
 import {PLUGINS} from "../../plugins";
 import {PluginPanel} from "./PluginPanel";
 import {useRightPanelContext} from "../../../context/RightPanelContext";
@@ -285,17 +284,7 @@ export function RightPanel(props: RightPanelProps) {
         <Show when={pluginsOpen() || (!activePlugin() && openWorkspacePlugins().length === 0 && !activeFile())}>
           <PluginPanel/>
         </Show>
-        <For each={openWebAutoPlugins()}>
-          {(workspace) => (
-            <div class={`${
-              activePlugin() === "web-auto" && pluginWorkspace()?.id === workspace.id
-                ? "flex"
-                : "hidden"
-            } min-h-0 flex-1 flex-col`}>
-              <WebAutoPluginPage workspace={workspace}/>
-            </div>
-          )}
-        </For>
+
         <For each={openWorkspacePlugins()}>
           {(workspace) => (
             <div class={`${

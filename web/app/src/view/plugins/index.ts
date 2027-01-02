@@ -1,6 +1,5 @@
 import type {MessageKey} from "../../runtime/i18n/en-US";
 import {FolderOpenIcon} from "../../assets/icons/FolderOpenIcon";
-import {GlobeIcon} from "../../assets/icons/GlobeIcon";
 
 export interface PluginDefinition {
   key: string;
@@ -22,14 +21,5 @@ export const PLUGINS: PluginDefinition[] = [
     descriptionFallback: "选择工作区并浏览目录与文件",
     icon: FolderOpenIcon,
     action: "workspace-directory",
-  },
-  {
-    key: "web-auto",
-    titleKey: "plugins.webAuto.title",
-    titleFallback: "Web 自动化",
-    descriptionKey: "plugins.webAuto.description",
-    descriptionFallback: "编辑、校验、发布并记录声明式浏览器流程",
-    icon: GlobeIcon,
-    action: "web-auto",
   },
 ];
