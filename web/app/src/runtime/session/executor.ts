@@ -237,7 +237,7 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
           messages: [chat_msg]
         }
 
-        appendErrorEvent(payload)
+        appendErrorMessage(payload)
         publish_listener(pending.session_id)
       }
 
@@ -343,31 +343,6 @@ export function createChatExecutor(options: ChatExecutorOptions): ChatExecutor {
     }, SSE_CHECK_INTERVAL_MS);
     connection = current;
   };
-
-  const appendErrorEvent = (payload: LoopEvent) => {
-    if (!Array.isArray(payload.messages)) return;
-    if (!payload.session_id) return;
-
-    const sessionId = payload.session_id;
-    const message: LoopChatMessage = payload.messages[0]
-    const list = getMessages(sessionId);
-
-    list.push({
-      id: message.id,
-      message_id: message.id,
-      parent_message_id: message.parent_message_id,
-      session_id: sessionId,
-      model: message.model ?? null,
-      created: message.created ?? Math.floor(Date.now() / 1000),
-      status: MessageStatus.ERROR,
-      role: MessageRoles.ASSISTANT,
-      content: message.content ?? "",
-      history: false,
-      streaming: false,
-    });
-
-    saveMessages(sessionId);
-  }
 
   const appendThinkingEvent = (payload: LoopEvent) => {
     if (!Array.isArray(payload.messages)) return;
