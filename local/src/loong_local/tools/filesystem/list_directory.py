@@ -55,7 +55,7 @@ class ListDirectoryTool(ABSTool[ListDirectoryParameters, ListDirectoryResult]):
             return str(target_abs / child.name)
         return str(child.resolve())
 
-    async def execute(self, context: ToolContext,
+    async def execute(self,session_id:str, context: ToolContext,
                       request: ListDirectoryParameters) -> ListDirectoryResult:
         target = context.path("path")
         if not target.is_dir():

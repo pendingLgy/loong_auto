@@ -44,7 +44,7 @@ class MoveFileTool(ABSTool[MoveFileParameters, MoveFileResult]):
         """按模型厂商（provider）生成参数 JSON Schema；默认走 request_model，可由子类覆写。"""
         return cls.request_model.model_json_schema()
 
-    async def execute(self, context: ToolContext, request: MoveFileParameters) -> MoveFileResult:
+    async def execute(self, session_id:str, context: ToolContext, request: MoveFileParameters) -> MoveFileResult:
         source = context.path("source")
         destination = context.path("destination")
 

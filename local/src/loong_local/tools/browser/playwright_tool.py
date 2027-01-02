@@ -63,7 +63,7 @@ class PlaywrightTool(ABSTool[PlaywrightParameters, PlaywrightResult]):
             ),
         }
 
-    async def execute(self, context: ToolContext, request: PlaywrightParameters) -> PlaywrightResult:
+    async def execute(self, session_id:str, context: ToolContext, request: PlaywrightParameters) -> PlaywrightResult:
         if request.action == "close":
             await close_browser()
             return PlaywrightResult(action="close")

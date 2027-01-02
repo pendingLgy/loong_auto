@@ -40,7 +40,7 @@ class CreateDirectoryTool(ABSTool[CreateDirectoryParameters, CreateDirectoryResu
         return cls.request_model.model_json_schema()
 
 
-    async def execute(self, context: ToolContext,
+    async def execute(self, session_id:str,  context: ToolContext,
                       request: CreateDirectoryParameters) -> CreateDirectoryResult:
         target = context.path("path")
         if target.exists():

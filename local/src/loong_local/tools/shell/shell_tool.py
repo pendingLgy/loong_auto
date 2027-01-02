@@ -64,7 +64,7 @@ class ShellTool(ABSTool[ShellParameters, ShellResult]):
         return cls.request_model.model_json_schema()
 
 
-    async def execute(self, context: ToolContext, request: ShellParameters) -> ShellResult:
+    async def execute(self, session_id:str, context: ToolContext, request: ShellParameters) -> ShellResult:
         command = request.command
         arguments = ["-c"]
         if os.name == "nt":

@@ -77,7 +77,7 @@ def inspect_tool(executor: ToolExecutor, session: Session, tool_name: str, argum
 
 async def run_tool(executor: ToolExecutor, session: Session, call: ToolCallRequest, *,
                    approved: bool = False):
-    return await executor.execute(call, approved=approved,
+    return await executor.execute(session_id="sesesion_id",call=call, approved=approved,
                                   policy=session.policy, workspaces=session.workspaces)
 
 

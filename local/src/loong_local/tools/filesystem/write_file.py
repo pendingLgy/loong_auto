@@ -40,7 +40,7 @@ class WriteFileTool(ABSTool[WriteFileParameters, WriteFileResult]):
         return cls.request_model.model_json_schema()
 
 
-    async def execute(self, context: ToolContext, request: WriteFileParameters) -> WriteFileResult:
+    async def execute(self, session_id:str, context: ToolContext, request: WriteFileParameters) -> WriteFileResult:
         target = context.path("path")
         if target.is_symlink():
             raise ToolExecutionError(f"Writing to symlinks is not supported: {target}")

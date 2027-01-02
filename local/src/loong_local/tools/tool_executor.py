@@ -153,7 +153,7 @@ class ToolExecutor:
                               risk_reason=risk_reason)
 
     # ------------------------------------------------------------------ 执行
-    async def execute(self, call: ToolCallRequest, *, approved: bool = False,
+    async def execute(self, session_id:str, call: ToolCallRequest, *, approved: bool = False,
                       policy: WorkspacePolicy,
                       workspaces: Iterable[Path]):
         """执行一次工具调用；高危操作未授权时抛 ToolSuspendedError。"""
@@ -172,7 +172,7 @@ class ToolExecutor:
             )
 
         try:
-            result = await inspection.tool.execute(inspection.context, inspection.request)
+            result = await inspection.tool.execute(session_id, inspection.context, inspection.request)
         except Exception as exc:
             logger.error("工具执行失败 tool={} tool_id={} error={}", call.tool_name, call.tool_id, exc, exc_info=True)
             AuditLogger.tool_call(tool_name=call.tool_name, tool_id=call.tool_id,

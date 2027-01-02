@@ -138,6 +138,7 @@ class WebAutoFlowTool(ABSTool[WebAutoFlowParameters, WebAutoFlowResult]):
 
     async def execute(
         self,
+        session_id: str,
         context: ToolContext,
         request: WebAutoFlowParameters,
     ) -> WebAutoFlowResult:

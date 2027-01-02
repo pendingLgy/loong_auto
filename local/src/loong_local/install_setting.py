@@ -40,6 +40,7 @@ TOOL_CLASSES = (
     CreateDirectoryTool,
     MoveFileTool,
     CopyFileTool,
+    ApiCrawlerTool,
     # PlaywrightTool,
 )
 

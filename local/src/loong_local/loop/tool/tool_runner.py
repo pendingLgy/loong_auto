@@ -362,7 +362,8 @@ class ToolRunner:
         parent_message_id = pending_task.parent_message_id or ""
         try:
             result = await self._executor.execute(
-                ToolCallRequest(
+                session_id=pending_task.session_id,
+                call=ToolCallRequest(
                     tool_id=pending_task.tool_id,
                     tool_name=pending_task.tool_name,
                     arguments=request_data,

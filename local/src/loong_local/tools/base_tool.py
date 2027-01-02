@@ -156,7 +156,7 @@ class ABSTool(ABC, Generic[InputT, OutputT]):
         return {}
 
     @abstractmethod
-    async def execute(self, context: ToolContext, request: InputT) -> OutputT:
+    async def execute(self, session_id:str, context: ToolContext, request: InputT) -> OutputT:
         """执行工具；不得绕过 context 访问文件系统或启动进程。"""
         ...
 

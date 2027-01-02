@@ -34,7 +34,7 @@ class DeleteFileTool(ABSTool[DeleteFileParameters, DeleteFileResult]):
         """按模型厂商（provider）生成参数 JSON Schema；默认走 request_model，可由子类覆写。"""
         return cls.request_model.model_json_schema()
 
-    async def execute(self, context: ToolContext, request: DeleteFileParameters) -> DeleteFileResult:
+    async def execute(self, session_id:str, context: ToolContext, request: DeleteFileParameters) -> DeleteFileResult:
         target = context.path("path")
         if target.is_dir():
             raise ToolExecutionError(
